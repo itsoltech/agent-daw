@@ -1,0 +1,142 @@
+//! Expose Cadenza's detailed editing and query APIs through the same revision
+//! boundary. File producers, playback and lifecycle have dedicated CLI commands.
+use crate::Context;
+use anyhow::{Result, ensure};
+use cadenza_mcp::CadenzaServer;
+use serde_json::{Value, json};
+
+fn available(name: &str) -> bool {
+    matches!(
+        name,
+        "get_project"
+            | "get_clip_notes"
+            | "list_devices"
+            | "get_device_info"
+            | "create_track"
+            | "update_track"
+            | "set_track_folder"
+            | "delete_track"
+            | "set_channel"
+            | "add_send"
+            | "remove_send"
+            | "list_presets"
+            | "load_preset"
+            | "capture_plugin_state"
+            | "set_sidechain"
+            | "set_midi_input"
+            | "set_modulators"
+            | "set_output_routes"
+            | "insert_device"
+            | "remove_device"
+            | "set_device_params"
+            | "set_bypass"
+            | "set_param"
+            | "set_automation"
+            | "add_midi_clip"
+            | "set_controller_events"
+            | "draw_controller_curve"
+            | "get_controller_events"
+            | "add_notes"
+            | "set_note_bend"
+            | "set_note_expression"
+            | "remove_notes"
+            | "transpose_notes"
+            | "quantize_notes"
+            | "humanize_notes"
+            | "move_clip"
+            | "resize_clip"
+            | "delete_clip"
+            | "duplicate_clip"
+            | "list_factory_samples"
+            | "load_sample"
+            | "set_zone"
+            | "set_pad"
+            | "import_audio"
+            | "get_audio_info"
+            | "set_clip_fades"
+            | "audio_to_midi"
+            | "detect_audio_notes"
+            | "analyze_vocal"
+            | "get_audio_notes"
+            | "tune_audio_notes"
+            | "edit_audio_notes"
+            | "split_audio_note"
+            | "merge_audio_notes"
+            | "import_midi"
+            | "write_chord_progression"
+            | "write_drum_pattern"
+            | "scale_info"
+            | "snap_to_scale"
+            | "library_search"
+            | "library_get"
+            | "apply_pattern"
+            | "apply_form"
+            | "set_tempo"
+            | "set_time_signature"
+            | "remove_time_signature"
+            | "add_marker"
+            | "remove_marker"
+            | "list_missing_files"
+            | "unfreeze_track"
+            | "compare_to_reference"
+            | "match_eq"
+            | "mix_targets"
+            | "apply_mix_moves"
+    )
+}
+
+pub async fn run(ctx: &mut Context, argv: &[String]) -> Result<Value> {
+    let name = argv.get(1).map_or("", String::as_str);
+    if argv[0] == "tools" {
+        ensure!(argv.len() <= 2, "usage: tools [NAME]");
+        let definitions = CadenzaServer::new().tool_definitions();
+        if name.is_empty() {
+            return Ok(json!(
+                definitions
+                    .iter()
+                    .filter(|d| available(&d.name))
+                    .map(|d| &d.name)
+                    .collect::<Vec<_>>()
+            ));
+        }
+        if let Some(d) = definitions
+            .into_iter()
+            .find(|d| available(&d.name) && d.name == name)
+        {
+            return Ok(
+                json!({"name":d.name,"description":d.description,"inputSchema":d.input_schema}),
+            );
+        }
+        anyhow::bail!("unknown tool {name}");
+    }
+    ensure!(
+        available(name) && argv.len() <= 3,
+        "usage: tool NAME [JSON], see tools for available names"
+    );
+    let payload: Value = serde_json::from_str(argv.get(2).map_or("{}", String::as_str))?;
+    ensure!(payload.is_object(), "tool arguments must be a JSON object");
+    if matches!(name, "match_eq" | "compare_to_reference") {
+        crate::export::validate(ctx)?;
+    }
+    let shared = std::mem::take(&mut ctx.session).into_shared();
+    let server = CadenzaServer::with_shared_session(shared.clone());
+    let result = server.call_tool_json(name, payload).await;
+    ctx.session = std::mem::take(
+        &mut *shared
+            .lock()
+            .map_err(|_| anyhow::anyhow!("session poisoned"))?,
+    );
+    let value = result.map_err(anyhow::Error::msg)?;
+    if matches!(name, "match_eq" | "compare_to_reference")
+        && value
+            .get("warnings")
+            .and_then(Value::as_array)
+            .is_some_and(|v| !v.is_empty())
+    {
+        return Err(crate::error(
+            30,
+            format!("analysis warnings: {}", value["warnings"]),
+        ));
+    }
+    Ok(value)
+}

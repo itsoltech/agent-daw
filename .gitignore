@@ -10,3 +10,11 @@ __pycache__/
 .cadenza/
 .DS_Store
 packaging/windows/ChineseSimplified.isl
+
+# Agent DAW
+/.plugins/
+/.local/
+/.agent-daw/
+*.pyc
+/dist/
+/docs/*-research-*.md

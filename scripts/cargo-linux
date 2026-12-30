@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Prefer the system ALSA development package. A minimal headless Linux machine
+# may only have libasound.so.2. alsa-sys ships generated bindings for this ABI.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [[ $(uname -s) == Linux ]] && ! pkg-config --exists alsa; then
+    library=$(cc -print-file-name=libasound.so.2)
+    if [[ ! -f $library || $library != /* ]]; then
+        echo 'Install libasound2-dev and pkg-config before building.' >&2
+        exit 1
+    fi
+    dir="$PWD/target/alsa-runtime"
+    mkdir -p "$dir"
+    ln -sfn "$library" "$dir/libasound.so"
+    cat > "$dir/alsa.pc" <<EOF
+Name: ALSA
+Description: Locally installed ALSA runtime
+Version: 1.0
+Libs: -L$dir -lasound
+EOF
+    export PKG_CONFIG_PATH="$dir${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+fi
+exec cargo "$@"

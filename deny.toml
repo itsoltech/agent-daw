@@ -39,6 +39,7 @@ allow = [
 ]
 # Cadenza's own crates are GPL-3.0-or-later; dependencies stay on the list above.
 exceptions = [
+	{ crate = "agent-daw", allow = ["GPL-3.0-or-later"] },
 	{ crate = "cadenza-agent", allow = ["GPL-3.0-or-later"] },
 	{ crate = "cadenza-analysis", allow = ["GPL-3.0-or-later"] },
 	{ crate = "cadenza-app", allow = ["GPL-3.0-or-later"] },

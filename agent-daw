@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Preserve the caller's current directory for audio paths and exports.
+set -euo pipefail
+root=$(cd -- "$(dirname -- "$0")" && pwd)
+binary="$root/target/release/agent-daw"
+if [[ ! -x "$binary" ]]; then
+    "$root/scripts/cargo-linux" build --release --locked --features desktop
+fi
+exec "$binary" "$@"

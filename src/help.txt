@@ -1,0 +1,41 @@
+agent-daw  •  Music production from the terminal
+
+  agent-daw [--home DIR] [--json] COMMAND [--rev N] [--epoch N] [--request-id ID]
+  Session persists in AGENT_DAW_HOME or ~/.local/state/agent-daw
+  Time in beats (quarter notes), gains in dB, pan from -1 to 1.
+
+Start
+  project new NAME [--tempo 120] [--meter 4/4]      project open FILE.cdz
+  project save [FILE.cdz] [--force]                 project validate --strict
+  project tempo BPM [--at BEAT]                     project meter N/D [--bar N]
+  marker add NAME --at BEAT                         marker list
+  project list | restore EPOCH [--at-rev N] | missing | collect | relink DIR
+  snapshot --compact                                inspect @t1
+  history | undo | redo                             diff --since REV
+
+Compose
+  audio import PATH --at 0                          track add Piano --type midi
+  track add Synth --instrument builtin:poly_synth    track add Room --type bus
+  midi clip add @t1 --start 0 --length 4            midi import FILE.mid
+  midi notes add @c1 --note 60,0,1,100 --note 67,1,1,92
+  midi quantize @c1 --grid 1/16 --strength 0.85     midi notes list @c1
+  clip duplicate @c1 --at 4 --linked                midi export FILE.mid
+
+Mix
+  plugin scan [--path DIR]                          plugin list --format clap
+  fx add @t1 builtin:reverb                         inspect @f1 --params
+  fx set @f1 @param1 VALUE                          mix send @t1 @b1 -16dB
+  automation set @t1 volume --point 0,-6 --point 16,-3 --unit dB
+  apply --atomic --op "gain @t1 -6dB" --op "pan @t1 -0.25"
+  analyze mix --cache                               analyze track @t1 --from @r1
+  mix suggest --target-lufs -14                     mix apply @plan1 --atomic
+  analyze compare --before @r1 --after current
+  master --target-lufs -14 --true-peak -1 --dry-run (omit --dry-run to apply)
+  Master supports gain, pan, inserts and automation.
+
+Deliver
+  render Song.wav --sample-rate 48000 --strict      export stems Stems --format wav
+  devices | play | record                           gui [FILE.cdz] (desktop build)
+  mcp                                               tools [NAME] | tool NAME JSON
+
+See docs/ for more commands, including recording, MIDI controllers and mastering.
