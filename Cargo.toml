@@ -115,6 +115,7 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 tokio = { version = "1", features = ["full"] }
 uuid = { version = "1", features = ["serde", "v4"] }
 hound = "3.5"
+flacenc = { version = "0.5.1", default-features = false }
 tempfile = "3"
 shell-words = "1"
 sha2 = "0.11"

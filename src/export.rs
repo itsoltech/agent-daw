@@ -4,6 +4,7 @@
 use std::{
     collections::{BTreeMap, HashSet},
     fs::{self, File},
+    io::{Seek, SeekFrom, Write},
     path::{Path, PathBuf},
 };
 
@@ -18,7 +19,7 @@ use cadenza_model::{ClipContent, DeviceKind, Project, TrackKind};
 use cadenza_plugin_host::{self as plugins, FileStamp};
 use serde_json::{Value, json};
 use symphonia::core::{
-    codecs::audio::AudioDecoderOptions,
+    codecs::audio::{AudioDecoderOptions, well_known::CODEC_ID_FLAC},
     formats::{FormatOptions, TrackType, probe::Hint},
     io::MediaSourceStream,
     meta::MetadataOptions,
@@ -68,6 +69,7 @@ fn verify_audio(path: &Path, output: Option<(u32, u32, u64)>) -> Result<(f64, Op
         .context("missing channel layout")?
         .count();
     ensure!(rate > 0 && channels > 0, "invalid audio stream");
+    let require_checksum = output.is_some() && params.codec == CODEC_ID_FLAC;
     if let Some((hz, bits, _)) = output {
         ensure!(channels == 2 && rate == hz, "expected stereo at {hz} Hz");
         ensure!(
@@ -103,9 +105,11 @@ fn verify_audio(path: &Path, output: Option<(u32, u32, u64)>) -> Result<(f64, Op
         }
         frames += block.frames() as u64;
     }
+    let checksum = decoder.finalize().verify_ok;
+    ensure!(checksum != Some(false), "audio checksum mismatch");
     ensure!(
-        decoder.finalize().verify_ok != Some(false),
-        "audio checksum mismatch"
+        !require_checksum || checksum == Some(true),
+        "missing FLAC checksum"
     );
     ensure!(frames > 0, "empty audio stream");
     // Some compressed containers include trailing padding beyond the playable length.
@@ -131,6 +135,89 @@ fn verify_audio(path: &Path, output: Option<(u32, u32, u64)>) -> Result<(f64, Op
     });
     let playable = declared.filter(|n| *n > 0).unwrap_or(frames).min(frames);
     Ok((playable as f64 / rate as f64, stats))
+}
+
+// flacenc 0.5.1 can select Rice parameters that expand a 4096-sample
+// block to hundreds of MB. Its frame writer reserves count_bits() for
+// the CRC buffer, so compare against verbatim *before* serialization.
+fn write_flac24(
+    path: &Path,
+    buffer: &audio::AudioBuffer,
+    dither: Dither,
+    tags: &Metadata,
+) -> Result<()> {
+    use flacenc::{
+        bitsink::ByteSink,
+        component::{BitRepr, Stream},
+        config::Encoder,
+        error::Verify,
+        source::{Context as PcmContext, Fill, FrameBuf},
+    };
+
+    ensure!(buffer.num_channels() == 2, "expected stereo FLAC input");
+    let mut config = Encoder::default();
+    let mut verbatim = config.clone();
+    verbatim.subframe_coding.use_fixed = false;
+    verbatim.subframe_coding.use_lpc = false;
+    // The encoder sums up to 4096 u32 Rice quotients per channel in
+    // usize. Avoid its predictor arithmetic on narrow targets.
+    if usize::BITS < 64 {
+        config = verbatim.clone();
+    }
+    let config = config.into_verified().map_err(|(_, e)| e)?;
+    let verbatim = verbatim.into_verified().map_err(|(_, e)| e)?;
+    let block = config.block_size;
+    let mut stream = Stream::new(buffer.sample_rate() as usize, 2, 24)?;
+    let mut input = FrameBuf::with_size(2, block)?;
+    let mut context = PcmContext::new(24, 2);
+    let mut sink = ByteSink::new();
+
+    // Stream each frame directly to staging. Reserve space for STREAMINFO
+    // and comments, then fill in the frame sizes and PCM digest at EOF.
+    stream.write(&mut sink)?;
+    let mut header = sink.as_slice().to_vec();
+    if !tags.is_empty() {
+        audio::tags::flac_insert_comments(&mut header, tags)?;
+    }
+    let mut out = File::create_new(path)?;
+    out.write_all(&header)?;
+    let samples = audio::export::quantize(buffer, 24, dither);
+    for (number, pcm) in samples.chunks(2 * block).enumerate() {
+        (&mut input, &mut context)
+            .fill_interleaved(pcm)
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        let encode = |cfg| {
+            flacenc::encode_fixed_size_frame(cfg, &input, number, stream.stream_info())
+                .map_err(|e| anyhow::anyhow!("{e}"))
+        };
+        let mut frame = encode(&config)?;
+        // Two independent 8-bit subframe headers and a 16-bit frame CRC.
+        let limit = frame.header().count_bits() + 2 * 8 + pcm.len() * 24 + 16;
+        if frame.count_bits() > limit {
+            frame = encode(&verbatim)?;
+        }
+        ensure!(frame.count_bits() <= limit, "oversized FLAC frame {number}");
+        sink.clear();
+        frame.write(&mut sink)?;
+        ensure!(
+            sink.len() == frame.count_bits(),
+            "incorrect FLAC frame size"
+        );
+        out.write_all(sink.as_slice())?;
+        stream.stream_info_mut().update_frame_info(&frame);
+    }
+
+    // Fixed-block streams exclude the final short block from the minimum.
+    let info = stream.stream_info_mut();
+    info.set_block_sizes(block, block)?;
+    info.set_md5_digest(&context.md5_digest());
+    sink.clear();
+    info.write(&mut sink)?;
+    // Skip the FLAC marker and metadata block header, preserving the
+    // last-block flag and any Vorbis comments inserted by Cadenza.
+    out.seek(SeekFrom::Start(8))?;
+    out.write_all(sink.as_slice())?;
+    Ok(())
 }
 
 #[derive(Default)]
@@ -874,7 +961,11 @@ impl Job {
             if file.track_id.is_some() && !tags.title.is_empty() {
                 tags.title.push_str(&format!(" - {}", file.name));
             }
-            audio::export_with_metadata(&buffer, path, &self.encoding, &tags)?;
+            if matches!(self.encoding.format, audio::ExportFormat::Flac { .. }) && self.bits == 24 {
+                write_flac24(path, &buffer, self.encoding.dither, &tags)?;
+            } else {
+                audio::export_with_metadata(&buffer, path, &self.encoding, &tags)?;
+            }
             fs::remove_file(&file.path)?;
         }
         File::open(path)?.sync_all()?;
@@ -1129,6 +1220,75 @@ mod tests {
         fs::remove_file(source)?;
         assert!(stage(&p, &dest, false, "").is_err());
         assert_eq!(tmp.path().read_dir()?.count(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn flac24_bounds_rice_expansion_and_preserves_pcm_and_compression() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        // A 256-sample noise burst followed by silence makes flacenc 0.5.1
+        // select a Rice-coded frame of over 300 MB. Never serialize it.
+        let mut samples = vec![0.0; 2 * 4096];
+        let mut seed = 0x789000_u32;
+        for sample in &mut samples[..2 * 256] {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            *sample = (seed >> 8) as f32 / 8_388_608.0 - 1.0;
+        }
+        // Include ordinary compressible blocks and a short final block.
+        for i in 0..12_000 {
+            let tone = (std::f32::consts::TAU * i as f32 / 48.0).sin() * 0.5;
+            samples.extend([tone, -tone]);
+        }
+        let buffer = audio::AudioBuffer::from_interleaved(48_000, 2, &samples)?;
+        let path = tmp.path().join("master.flac");
+        let tags = Metadata {
+            title: "Test mix".into(),
+            ..Default::default()
+        };
+        write_flac24(&path, &buffer, Dither::Tpdf, &tags)?;
+        let mut bytes = fs::read(&path)?;
+        let max_frame = u32::from_be_bytes([0, bytes[15], bytes[16], bytes[17]]);
+        assert!(max_frame <= 4096 * 6 + 16);
+        if usize::BITS >= 64 {
+            assert!(bytes.len() < samples.len() * 3);
+        }
+        assert_eq!(audio::tags::read_flac_comments(&bytes), ["TITLE=Test mix"]);
+        verify_audio(&path, Some((48_000, 24, buffer.frames() as u64)))?;
+        let decoded = audio::decode_file(&path)?;
+        assert_eq!(
+            audio::export::quantize(&decoded, 24, Dither::None),
+            audio::export::quantize(&buffer, 24, Dither::Tpdf)
+        );
+        // A bad STREAMINFO checksum must still fail strict verification.
+        assert_ne!(&bytes[26..42], &[0; 16]);
+        bytes[26] ^= 1;
+        fs::write(&path, &bytes)?;
+        assert!(
+            verify_audio(&path, None)
+                .unwrap_err()
+                .to_string()
+                .contains("checksum")
+        );
+        bytes[26..42].fill(0);
+        fs::write(&path, bytes)?;
+        assert!(verify_audio(&path, Some((48_000, 24, buffer.frames() as u64))).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn flac24_round_trips_short_and_exact_blocks_without_dither() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        for frames in [1, 25, 4095, 4096, 4097, 8192] {
+            let path = tmp.path().join(format!("{frames}.flac"));
+            let mut pcm = vec![0.0; frames * 2];
+            pcm[0] = -0.5;
+            pcm[frames * 2 - 1] = 0.125;
+            let buffer = audio::AudioBuffer::from_interleaved(48_000, 2, &pcm)?;
+            write_flac24(&path, &buffer, Dither::None, &Metadata::default())?;
+            verify_audio(&path, Some((48_000, 24, frames as u64)))?;
+            let decoded = audio::decode_file(&path)?;
+            assert_eq!(decoded.channels(), buffer.channels());
+        }
         Ok(())
     }
 

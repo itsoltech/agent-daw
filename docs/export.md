@@ -60,6 +60,14 @@ pierwszeństwo ma pułap true peak. Jeśli pułap ogranicza wzmocnienie, raport
 wyjaśnia uzyskaną głośność. Uzyskanie wyższej głośności może wymagać pracy
 z dynamiką w projekcie. Dla ciszy wzmocnienie pozostaje na poziomie 0 dB.
 
+Przy eksporcie FLAC 24-bit CLI i MCP porównują rozmiar każdej ramki
+z kosztem zapisania jej próbek wprost. Zbyt dużą ramkę koder zapisuje
+bez predykcji. Pozostałe ramki nadal korzystają z kompresji. Na platformach
+32-bitowych CLI i MCP wyłączają predykcję dla całego pliku FLAC 24-bit.
+Program sprawdza długość i sumę kontrolną zdekodowanego PCM przed publikacją
+pliku FLAC. Zapis przebiega ramkami, ale bufor próbek PCM nadal zajmuje
+pamięć proporcjonalną do długości materiału.
+
 **Zabezpieczenie mastera** obejmuje także miks dołączony do stemów. Próbka
 o wartości bezwzględnej co najmniej 1 lub true peak powyżej 0 dBTP blokuje
 publikację całego zadania z kodem 30. Program nie ścisza automatycznie

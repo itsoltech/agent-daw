@@ -150,6 +150,7 @@ dependencies = [
  "cadenza-model",
  "cadenza-plugin-host",
  "cadenza-theory",
+ "flacenc",
  "hound",
  "rmcp",
  "rusqlite",
