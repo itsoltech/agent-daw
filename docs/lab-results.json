@@ -1,0 +1,1208 @@
+{
+  "date": "2026-12-30",
+  "platform": "Ubuntu 24.04 x86_64",
+  "server": "agent-daw 0.1.0",
+  "mcp_sdk": "mcp 1.30.0",
+  "transport": "stdio",
+  "protocol": "2025-11-25",
+  "configurations": 28,
+  "statuses": {
+    "signal": 5,
+    "pass": 20,
+    "silent": 2,
+    "partial": 1
+  },
+  "songs": [
+    {
+      "title": "Neon Relay",
+      "slug": "neon_relay",
+      "end_beat": 152,
+      "tempo": 122.0,
+      "snapshot": "@p1 Neon Relay rev=113 epoch=1\n122bpm 4/4 37bars markers=7\n@t1 audio Kick -3dB ->@b1 clips=1\n@t2 audio Tops -3.1dB @f1 ->@b1 @s1->@b2=-17dB clips=1\n@t3 midi Pulse 4.4dB @i1 @f10 @f11 @s2->@b2=-10dB clips=6\n@t4 midi Motor -1.5dB @i2 @f4 @f6 clips=7\n@t5 midi Chrome -6.5dB pan=-0.19 @i3 @f8 @s3->@b2=-14dB clips=6\n@t6 midi Halo -10dB pan=0.09 @i4 @f5 @f7 @s4->@b2=-12dB clips=7\n@t7 midi Prism -3.5dB pan=0.34 @i5 @f9 @s5->@b2=-9dB clips=5\n@b1 bus Kit -6.5dB @f2\n@b2 bus Plate 0dB @f3\nmaster 0dB\n@f1 builtin Parametric EQ\n@i1 CLAP Surge XT\n@f10 builtin Chorus\n@f11 builtin Delay\n@i2 builtin Poly Synth\n@f4 builtin Saturator\n@f6 builtin Compressor\n@i3 builtin Poly Synth\n@f8 builtin Chorus\n@i4 builtin Poly Synth\n@f5 builtin Parametric EQ\n@f7 builtin Compressor\n@i5 builtin Poly Synth\n@f9 builtin Delay\n@f2 VST3 Compressor Stereo\n@f3 builtin Reverb",
+      "target_lufs": -13,
+      "calls": {
+        "daw_help": 1,
+        "daw_command": 110,
+        "daw_apply": 18,
+        "daw_snapshot": 1
+      },
+      "protocol": "2025-11-25",
+      "duration": 74.75410416666666,
+      "mix": {
+        "band_energy_db": {
+          "high": -43.404144287109375,
+          "high_mid": -41.97518539428711,
+          "low": -23.926095962524414,
+          "low_mid": -30.03365707397461,
+          "mid": -33.18620681762695
+        },
+        "clipped_samples": 0,
+        "crest_factor_db": 15.160152435302734,
+        "lufs_integrated": -20.00065040588379,
+        "lufs_short_term_max": -18.666553497314453,
+        "peak_db": -6.171415328979492,
+        "rms_db": -21.331567764282227,
+        "stereo_correlation": 0.9553981423377991,
+        "true_peak_db": -6.15041971206665
+      },
+      "master": {
+        "band_energy_db": {
+          "high": -36.143592834472656,
+          "high_mid": -35.289405822753906,
+          "low": -17.213729858398438,
+          "low_mid": -22.984111785888672,
+          "mid": -26.20878028869629
+        },
+        "clipped_samples": 0,
+        "crest_factor_db": 13.092981338500977,
+        "lufs_integrated": -13.130622863769531,
+        "lufs_short_term_max": -11.970900535583496,
+        "peak_db": -1.4093326330184937,
+        "rms_db": -14.502313613891602,
+        "stereo_correlation": 0.9522318840026855,
+        "true_peak_db": -1.4062538146972656
+      },
+      "recall": {
+        "slug": "neon_relay",
+        "frames": 3588197,
+        "ffmpeg": {
+          "lufs_integrated": -13.1,
+          "true_peak_db": -1.4
+        },
+        "master_recall_max_error": 1.760645318427123e-07,
+        "mix_recall_relative_error": 0.0,
+        "groups": [
+          "Pulse.flac",
+          "Motor.flac",
+          "Chrome.flac",
+          "Halo.flac",
+          "Prism.flac",
+          "Kit.flac",
+          "Plate.flac"
+        ],
+        "sum_relative_error": 0.0,
+        "portable_relative_error": 0.00027035464881919324,
+        "portable_lufs": -13.130626678466797
+      },
+      "flac_sha256": "cece23cc4af702f4b0590652f0b084168376936a6bf593566464a64a9b4e5c5c"
+    },
+    {
+      "title": "Glass Orchard",
+      "slug": "glass_orchard",
+      "end_beat": 102,
+      "tempo": 84.0,
+      "snapshot": "@p1 Glass Orchard rev=61 epoch=1\n84bpm 6/8 32bars markers=5\n@b1 bus Chamber 0dB @f4\n@b2 bus Orangery 0dB @f5 @f6\n@t1 midi Crystal 6dB pan=0.07 @i1 @f1 ->@b1 @s1->@b2=-1dB clips=5\n@t2 midi Tines -3dB pan=-0.37 @i2 ->@b1 @s2->@b2=-5dB clips=5\n@t3 midi Cello -4.6dB pan=-0.05 @i3 @f3 ->@b1 @s3->@b2=-12dB clips=5\n@t4 midi Violas -8dB pan=0.32 @i4 @f2 ->@b1 @s4->@b2=-3dB clips=4\n@t5 midi Harp -4dB pan=0.44 @i5 ->@b1 @s5->@b2=-1dB clips=3\nmaster 0dB\n@f4 builtin Compressor\n@f5 builtin Parametric EQ\n@f6 CLAP TAL Reverb 4 Plugin\n@i1 CLAP Dexed\n@f1 builtin Delay\n@i2 builtin Electric Piano\n@i3 builtin Poly Synth\n@f3 builtin Parametric EQ\n@i4 builtin Poly Synth\n@f2 builtin Chorus\n@i5 builtin Poly Synth",
+      "target_lufs": -16,
+      "calls": {
+        "daw_help": 1,
+        "daw_command": 57,
+        "daw_apply": 17,
+        "daw_snapshot": 1
+      },
+      "protocol": "2025-11-25",
+      "duration": 72.85714583333333,
+      "mix": {
+        "band_energy_db": {
+          "high": -55.47663497924805,
+          "high_mid": -40.92335510253906,
+          "low": -30.259939193725586,
+          "low_mid": -29.340492248535156,
+          "mid": -29.713584899902344
+        },
+        "clipped_samples": 0,
+        "crest_factor_db": 17.33053970336914,
+        "lufs_integrated": -20.171524047851562,
+        "lufs_short_term_max": -17.148996353149414,
+        "peak_db": -5.452848434448242,
+        "rms_db": -22.783388137817383,
+        "stereo_correlation": 0.8728128671646118,
+        "true_peak_db": -5.441990375518799
+      },
+      "master": {
+        "band_energy_db": {
+          "high": -51.179962158203125,
+          "high_mid": -36.788272857666016,
+          "low": -26.186004638671875,
+          "low_mid": -25.116689682006836,
+          "mid": -25.597787857055664
+        },
+        "clipped_samples": 0,
+        "crest_factor_db": 17.19668960571289,
+        "lufs_integrated": -16.004188537597656,
+        "lufs_short_term_max": -13.456514358520508,
+        "peak_db": -1.4248764514923096,
+        "rms_db": -18.621566772460938,
+        "stereo_correlation": 0.8740331530570984,
+        "true_peak_db": -1.4239981174468994
+      },
+      "recall": {
+        "slug": "glass_orchard",
+        "frames": 3497143,
+        "ffmpeg": {
+          "lufs_integrated": -16.0,
+          "true_peak_db": -1.4
+        },
+        "master_recall_max_error": 1.7764978110790253e-07,
+        "mix_recall_relative_error": 0.0,
+        "groups": [
+          "Chamber.flac",
+          "Orangery.flac"
+        ],
+        "sum_relative_error": 0.0,
+        "portable_relative_error": 0.0002134634560206905,
+        "portable_lufs": -16.004179000854492
+      },
+      "flac_sha256": "8be8c48206209d4fce7177d182732e306475f3d3615afbf763081b915e52b163"
+    },
+    {
+      "title": "Low Tide Radio",
+      "slug": "low_tide",
+      "end_beat": 112,
+      "tempo": 84.0,
+      "snapshot": "@p1 Low Tide Radio rev=65 epoch=1\n84bpm 4/4 28bars markers=6\n@t1 audio Thump -9.5dB clips=1\n@t2 audio Rim -8.5dB pan=-0.05 @f7 @s1->@b1=-9dB @s2->@b2=-27dB clips=1\n@t3 audio Sand -9.5dB @s3->@b1=-15dB clips=1\n@t4 audio Reed -13.6dB pan=-0.09 @f5 @f6 @s4->@b1=-5dB @s5->@b2=-13dB clips=1\n@t5 midi Anchor -4.8dB @i1 @f1 clips=6\n@t6 midi Skank -5.3dB pan=-0.48 @i2 @f2 @f3 @s6->@b1=-9dB @s7->@b2=-16dB clips=6\n@t7 midi Bubble -7dB pan=0.55 @i3 @f4 @s8->@b1=-10dB @s9->@b2=-20dB clips=6\n@b1 bus Room 0dB @f8\n@b2 bus Tape 0dB @f9 @f10 @s10->@b1=-12dB\nmaster 0dB\n@f7 builtin Saturator\n@f5 builtin Parametric EQ\n@f6 builtin Chorus\n@i1 builtin Poly Synth\n@f1 builtin Saturator\n@i2 builtin Electric Piano\n@f2 builtin Chorus\n@f3 builtin Parametric EQ\n@i3 builtin Poly Synth\n@f4 builtin Chorus\n@f8 builtin Reverb\n@f9 CLAP Tape Echo 2\n@f10 builtin Parametric EQ",
+      "target_lufs": -14,
+      "calls": {
+        "daw_help": 1,
+        "daw_command": 63,
+        "daw_apply": 15,
+        "daw_snapshot": 1
+      },
+      "protocol": "2025-11-25",
+      "duration": 80.0,
+      "mix": {
+        "band_energy_db": {
+          "high": -39.807918548583984,
+          "high_mid": -44.981327056884766,
+          "low": -24.762371063232422,
+          "low_mid": -31.972097396850586,
+          "mid": -35.64308547973633
+        },
+        "clipped_samples": 0,
+        "crest_factor_db": 16.529987335205078,
+        "lufs_integrated": -21.008615493774414,
+        "lufs_short_term_max": -20.0908260345459,
+        "peak_db": -5.967196941375732,
+        "rms_db": -22.49718475341797,
+        "stereo_correlation": 0.9632037878036499,
+        "true_peak_db": -5.964570045471191
+      },
+      "master": {
+        "band_energy_db": {
+          "high": -33.3914680480957,
+          "high_mid": -37.908634185791016,
+          "low": -17.909143447875977,
+          "low_mid": -25.015758514404297,
+          "mid": -28.658327102661133
+        },
+        "clipped_samples": 0,
+        "crest_factor_db": 14.20998477935791,
+        "lufs_integrated": -14.125744819641113,
+        "lufs_short_term_max": -13.245630264282227,
+        "peak_db": -1.4005613327026367,
+        "rms_db": -15.610546112060547,
+        "stereo_correlation": 0.962856650352478,
+        "true_peak_db": -1.3619509935379028
+      },
+      "recall": {
+        "slug": "low_tide",
+        "frames": 3840000,
+        "ffmpeg": {
+          "lufs_integrated": -14.1,
+          "true_peak_db": -1.4
+        },
+        "master_recall_max_error": 1.7671845853328705e-07,
+        "mix_recall_relative_error": 0.0,
+        "groups": [
+          "Thump.flac",
+          "Rim.flac",
+          "Sand.flac",
+          "Reed.flac",
+          "Anchor.flac",
+          "Skank.flac",
+          "Bubble.flac",
+          "Room.flac",
+          "Tape.flac"
+        ],
+        "sum_relative_error": 2.4506848106398138e-08,
+        "portable_relative_error": 0.00032073119655251503,
+        "portable_lufs": -14.12574291229248
+      },
+      "flac_sha256": "c64bd480c1cd3e9762b1ddb652627cca5a3fbe01ef4c4f45f44bd5c5ffcaf11c"
+    },
+    {
+      "title": "Prąd",
+      "slug": "prad",
+      "end_beat": 148,
+      "tempo": 132.0,
+      "snapshot": "@p1 Prąd rev=58 epoch=1\n132bpm 4/4 36bars markers=6\n@t1 audio Sylaby -12dB @f1 @f2 @f3 @s1->@b1=-8dB clips=1\n@t2 midi Break -9dB @i1 @s3->@b1=-19dB clips=6\n@t3 midi Rubber -4dB @i2 @f4 clips=4\n@t4 midi Velvet -5dB pan=-0.28 @i3 @f5 @s2->@b1=-9dB clips=6\n@t5 midi Wire -9dB pan=0.38 @i4 @s4->@b1=-5dB clips=6\n@b1 bus Space 0dB @f6\nmaster 0dB\n@f1 CLAP ADT\n@f2 VST3 ZL Equalizer 2\n@f3 builtin Delay\n@i1 builtin Drum Machine\n@i2 builtin Poly Synth\n@f4 CLAP Fire\n@i3 builtin Electric Piano\n@f5 builtin Chorus\n@i4 builtin Poly Synth\n@f6 builtin Reverb",
+      "target_lufs": -13.5,
+      "calls": {
+        "daw_help": 1,
+        "daw_command": 55,
+        "daw_apply": 16,
+        "daw_snapshot": 1
+      },
+      "protocol": "2025-11-25",
+      "duration": 67.27272916666666,
+      "mix": {
+        "band_energy_db": {
+          "high": -43.97414016723633,
+          "high_mid": -48.121925354003906,
+          "low": -21.60505485534668,
+          "low_mid": -32.620059967041016,
+          "mid": -41.595863342285156
+        },
+        "clipped_samples": 0,
+        "crest_factor_db": 14.334238052368164,
+        "lufs_integrated": -19.096776962280273,
+        "lufs_short_term_max": -18.003700256347656,
+        "peak_db": -6.127326965332031,
+        "rms_db": -20.461565017700195,
+        "stereo_correlation": 0.9903253316879272,
+        "true_peak_db": -6.127326965332031
+      },
+      "master": {
+        "band_energy_db": {
+          "high": -38.4996223449707,
+          "high_mid": -42.349300384521484,
+          "low": -16.005048751831055,
+          "low_mid": -27.01692771911621,
+          "mid": -35.73894500732422
+        },
+        "clipped_samples": 0,
+        "crest_factor_db": 13.376383781433105,
+        "lufs_integrated": -13.519712448120117,
+        "lufs_short_term_max": -12.52108097076416,
+        "peak_db": -1.492540717124939,
+        "rms_db": -14.868924140930176,
+        "stereo_correlation": 0.9899826049804688,
+        "true_peak_db": -1.385021448135376
+      },
+      "recall": {
+        "slug": "prad",
+        "frames": 3229091,
+        "ffmpeg": {
+          "lufs_integrated": -13.5,
+          "true_peak_db": -1.4
+        },
+        "master_recall_max_error": 1.778826117515564e-07,
+        "mix_recall_relative_error": 0.0,
+        "groups": [
+          "Sylaby.flac",
+          "Break.flac",
+          "Rubber.flac",
+          "Velvet.flac",
+          "Wire.flac",
+          "Space.flac"
+        ],
+        "sum_relative_error": 0.0,
+        "portable_relative_error": 0.0002916310913860798,
+        "portable_lufs": -13.519715309143066
+      },
+      "flac_sha256": "98a1c41ccb3d7e3eef0a955d1f9dac27cdf536b843af66f359f7e30a2f0cc5af"
+    }
+  ],
+  "chain": [
+    {
+      "name": "Surge XT",
+      "format": "clap",
+      "kind": "instrument",
+      "comparison": "parameter edit",
+      "rms_dbfs": -33.372,
+      "relative_delta": 1.4000111,
+      "relative_recall_delta": 0.0,
+      "relative_repeat_delta": 0.0,
+      "identical_recall": true,
+      "edits": {
+        "A Osc 1 Pitch": 0.55
+      },
+      "recall_rms_change_db": 0.0,
+      "recall_within_0_1_percent": true,
+      "version": "1.4.2",
+      "status": "signal"
+    },
+    {
+      "name": "Dexed",
+      "format": "clap",
+      "kind": "instrument",
+      "comparison": "parameter edit",
+      "rms_dbfs": -36.597,
+      "relative_delta": 1.3698565,
+      "relative_recall_delta": 0.0,
+      "relative_repeat_delta": 0.0,
+      "identical_recall": true,
+      "edits": {
+        "Transpose": 0.75
+      },
+      "recall_rms_change_db": 0.0,
+      "recall_within_0_1_percent": true,
+      "version": "1.1.1",
+      "status": "signal"
+    },
+    {
+      "name": "TAL-Reverb-4",
+      "format": "clap",
+      "kind": "effect",
+      "comparison": "bypass",
+      "rms_dbfs": -36.641,
+      "relative_delta": 0.4727347,
+      "relative_recall_delta": 0.2585894,
+      "relative_repeat_delta": 0.2005463,
+      "identical_recall": false,
+      "edits": {
+        "Wet": 0.41,
+        "Dry": 0.85,
+        "Size": 0.55,
+        "Low Cut Freq": 0.34
+      },
+      "recall_rms_change_db": -0.6602,
+      "last_second_rms": [
+        0.0,
+        0.00036706,
+        0.00036705,
+        0.00036705
+      ],
+      "recall_within_0_1_percent": false,
+      "no_modulation_probe": {
+        "name": "TAL-Reverb-4 static",
+        "format": "clap",
+        "kind": "effect",
+        "comparison": "bypass",
+        "rms_dbfs": -36.46,
+        "relative_delta": 0.44965,
+        "relative_recall_delta": 0.3106042,
+        "relative_repeat_delta": 0.2792994,
+        "identical_recall": false,
+        "edits": {
+          "Wet": 0.41,
+          "Dry": 0.85,
+          "Size": 0.55,
+          "Low Cut Freq": 0.34,
+          "Modulation Depth": 0
+        },
+        "recall_rms_change_db": -0.9297,
+        "last_second_rms": [
+          0.0,
+          0.00032572,
+          0.00032571,
+          0.00032571
+        ],
+        "recall_within_0_1_percent": false
+      },
+      "version": "4.0.4",
+      "status": "signal"
+    },
+    {
+      "name": "Tape Echo 2",
+      "format": "clap",
+      "kind": "effect",
+      "comparison": "bypass",
+      "rms_dbfs": -32.992,
+      "relative_delta": 0.3613441,
+      "relative_recall_delta": 0.0001407,
+      "relative_repeat_delta": 0.0,
+      "identical_recall": false,
+      "edits": {
+        "Mode": 3,
+        "Echo Volume": 0.68,
+        "Intensity": 0.35,
+        "Mix": 0.38
+      },
+      "recall_rms_change_db": 0.0001,
+      "recall_within_0_1_percent": true,
+      "version": "1.1.0",
+      "status": "signal"
+    },
+    {
+      "name": "LSP Compressor Stereo",
+      "format": "vst3",
+      "kind": "effect",
+      "comparison": "bypass",
+      "rms_dbfs": -40.287,
+      "relative_delta": 0.5560124,
+      "relative_recall_delta": 0.0,
+      "relative_repeat_delta": 0.0,
+      "identical_recall": true,
+      "edits": {
+        "Attack threshold": "-31dB",
+        "Ratio": 4,
+        "Attack time": 9,
+        "Release time": 178
+      },
+      "recall_rms_change_db": 0.0,
+      "recall_within_0_1_percent": true,
+      "version": "1.2.38",
+      "status": "signal"
+    }
+  ],
+  "instruments": [
+    {
+      "name": "Cardinal Synth",
+      "version": "26.02-1kxstudio1",
+      "format": "vst3",
+      "status": "pass",
+      "measurement": {
+        "preset_count": 0,
+        "default": {
+          "rms": 0.12079131398522937,
+          "peak": 0.31495898962020874,
+          "pre_note_peak": 0.0,
+          "note_hz": [
+            220.0,
+            440.0
+          ]
+        },
+        "before": {
+          "rms": 0.12079131398522937,
+          "peak": 0.31495898962020874,
+          "pre_note_peak": 0.0,
+          "note_hz": [
+            220.0,
+            440.0
+          ]
+        },
+        "reopened": {
+          "rms": 0.12079131398522937,
+          "peak": 0.31495898962020874,
+          "pre_note_peak": 0.0,
+          "note_hz": [
+            220.0,
+            440.0
+          ]
+        },
+        "reopen_max_error": 0.0
+      },
+      "key": "vst3:2046504473616C63536E436400000000",
+      "comment": "Domyślny instrument, bez wczytywania zewnętrznego presetu."
+    },
+    {
+      "name": "Cardinal Synth",
+      "version": "26.02-1kxstudio1",
+      "format": "clap",
+      "status": "silent",
+      "measurement": {
+        "preset_count": 0,
+        "default": {
+          "rms": 0.0,
+          "peak": 0.0,
+          "pre_note_peak": 0.0,
+          "note_hz": [
+            0.0,
+            0.0
+          ]
+        },
+        "before": {
+          "rms": 0.0,
+          "peak": 0.0,
+          "pre_note_peak": 0.0,
+          "note_hz": [
+            0.0,
+            0.0
+          ]
+        },
+        "reopened": {
+          "rms": 0.0,
+          "peak": 0.0,
+          "pre_note_peak": 0.0,
+          "note_hz": [
+            0.0,
+            0.0
+          ]
+        },
+        "reopen_max_error": 0.0
+      },
+      "key": "clap:studio.kx.distrho.cardinal#synth",
+      "comment": "Skan pliku CardinalSynth.clap i zapis działają, oba rendery są ciche. W lokalnym układzie KXStudio CLAP nie znajduje manifestów systemowych. VST3 korzysta z zasobów w Contents/Resources."
+    },
+    {
+      "name": "sfizz",
+      "version": "2.0.0-dev-de59af1",
+      "format": "clap",
+      "status": "pass",
+      "measurement": {
+        "preset_count": 1,
+        "default": {
+          "rms": 0.1632218353437733,
+          "peak": 0.2939928472042084,
+          "pre_note_peak": 0.0,
+          "note_hz": [
+            220.0,
+            440.0
+          ]
+        },
+        "before": {
+          "rms": 0.06581450474558946,
+          "peak": 0.1176043301820755,
+          "pre_note_peak": 0.0,
+          "note_hz": [
+            330.0,
+            660.0
+          ]
+        },
+        "reopened": {
+          "rms": 0.06581450474558946,
+          "peak": 0.1176043301820755,
+          "pre_note_peak": 0.0,
+          "note_hz": [
+            330.0,
+            660.0
+          ]
+        },
+        "reopen_max_error": 0.0
+      },
+      "key": "clap:tools.sfz.sfizz",
+      "comment": "SFZ_PATH → list_presets → load_preset. Własny SFZ i zewnętrzny WAV."
+    },
+    {
+      "name": "sfizz",
+      "version": "2.0.0-dev-de59af1",
+      "format": "vst3",
+      "status": "pass",
+      "measurement": {
+        "preset_count": 2048,
+        "default": {
+          "rms": 0.16322234418187656,
+          "peak": 0.29399314522743225,
+          "pre_note_peak": 0.0,
+          "note_hz": [
+            220.0,
+            440.0
+          ]
+        },
+        "before": {
+          "rms": 0.16322234418187656,
+          "peak": 0.29399314522743225,
+          "pre_note_peak": 0.0,
+          "note_hz": [
+            220.0,
+            440.0
+          ]
+        },
+        "reopened": {
+          "rms": 0.16322234418187656,
+          "peak": 0.29399314522743225,
+          "pre_note_peak": 0.0,
+          "note_hz": [
+            220.0,
+            440.0
+          ]
+        },
+        "reopen_max_error": 0.0
+      },
+      "key": "vst3:E8FAB71815ED46E38B5983101E12993F",
+      "comment": "Domyślny instrument, bez wczytywania zewnętrznego presetu."
+    },
+    {
+      "name": "Shortcircuit XT",
+      "version": "0.9.361.c0bf018b",
+      "format": "clap",
+      "status": "partial",
+      "measurement": {
+        "preset_count": 0,
+        "default": {
+          "rms": 0.0,
+          "peak": 0.0,
+          "pre_note_peak": 0.0,
+          "note_hz": [
+            0.0,
+            0.0
+          ]
+        },
+        "load_sample_code": 2,
+        "before": {
+          "rms": 0.1183764634448154,
+          "peak": 0.2645663022994995,
+          "pre_note_peak": 0.0,
+          "note_hz": [
+            330.0,
+            660.0
+          ]
+        },
+        "zone_saved": true,
+        "reopened": {
+          "rms": 0.1183764634448154,
+          "peak": 0.2645663022994995,
+          "pre_note_peak": 0.0,
+          "note_hz": [
+            330.0,
+            660.0
+          ]
+        },
+        "reopen_max_error": 0.0
+      },
+      "key": "clap:org.surge-synth-team.shortcircuit-xt",
+      "comment": "Domyślnie cisza. load_sample obsługuje wbudowane samplery. Dźwięk i odczyt z testowego CDZ ze strefą WAV przygotowaną poza MCP w stanie wtyczki."
+    },
+    {
+      "name": "Shortcircuit XT",
+      "version": "0.9.361.c0bf018b",
+      "format": "vst3",
+      "status": "silent",
+      "measurement": {
+        "preset_count": 2048,
+        "default": {
+          "rms": 0.0,
+          "peak": 0.0,
+          "pre_note_peak": 0.0,
+          "note_hz": [
+            0.0,
+            0.0
+          ]
+        },
+        "program": "Program 1",
+        "program_peak": 0.0,
+        "load_sample_code": 2,
+        "extra_outputs": 15,
+        "before": {
+          "rms": 0.0,
+          "peak": 0.0,
+          "pre_note_peak": 0.0,
+          "note_hz": [
+            0.0,
+            0.0
+          ]
+        },
+        "zone_saved": true,
+        "reopened": {
+          "rms": 0.0,
+          "peak": 0.0,
+          "pre_note_peak": 0.0,
+          "note_hz": [
+            0.0,
+            0.0
+          ]
+        },
+        "reopen_max_error": 0.0
+      },
+      "key": "vst3:7B791499693F5465B590BA9435E6D873",
+      "comment": "Cisza dla Program 1 i CDZ ze strefą WAV przygotowaną poza MCP, również po zsumowaniu dostępnych wyjść i ponownym otwarciu. Wtyczka zgłasza 21 wyjść, host udostępnia główne i 15 dodatkowych. Przyczyna ciszy nieustalona. load_sample odrzuca zewnętrzny sampler."
+    }
+  ],
+  "zl": [
+    {
+      "name": "ZL Equalizer 2",
+      "version": "1.4.2",
+      "format": "vst3",
+      "edits": {
+        "Filter Status0": 1,
+        "Gain0": 0.3
+      },
+      "status": "pass",
+      "measurement": {
+        "latency_samples": 0,
+        "edited_dbtp": -8.699,
+        "bypass_rms": 0.2110766639940414,
+        "wet_rms": 0.10054895409221463,
+        "delta_rms": 0.14353756560104086,
+        "edited_vs_bypass": 0.680025744603832,
+        "edited_vs_default": 0.680025744603832,
+        "bypass_vs_bare": 0.0,
+        "bypass_max_error": 0.0,
+        "parameter_count": 611,
+        "reopened_vs_edited": 0.0,
+        "reopen_max_error": 0.0
+      },
+      "comment": "Zmiana poziomu 1 kHz wyniosła -12.00 dB."
+    },
+    {
+      "name": "ZL Compressor",
+      "version": "0.6.1",
+      "format": "vst3",
+      "edits": {
+        "Threshold (dB)": 0.38,
+        "Ratio": 0.65
+      },
+      "status": "pass",
+      "measurement": {
+        "latency_samples": 0,
+        "edited_dbtp": -20.67,
+        "bypass_rms": 0.2110766639940414,
+        "wet_rms": 0.007948092396404842,
+        "delta_rms": 0.2054034563619614,
+        "edited_vs_bypass": 0.9731225256040612,
+        "edited_vs_default": 0.8550996223000823,
+        "bypass_vs_bare": 0.0,
+        "bypass_max_error": 0.0,
+        "parameter_count": 83,
+        "reopened_vs_edited": 0.0,
+        "reopen_max_error": 0.0
+      },
+      "comment": "Różnica poziomów RMS głośnego i cichego fragmentu spadła z 18.84 do 3.03 dB."
+    },
+    {
+      "name": "ZL Limiter",
+      "version": "0.1.1",
+      "format": "vst3",
+      "edits": {
+        "Output Ceiling": 0.4
+      },
+      "status": "pass",
+      "measurement": {
+        "latency_samples": 682,
+        "edited_dbtp": -7.2,
+        "bypass_rms": 0.2110766639940414,
+        "wet_rms": 0.13761139328956495,
+        "delta_rms": 0.07446064073498651,
+        "edited_vs_bypass": 0.352765859219229,
+        "edited_vs_default": 0.352765859219229,
+        "bypass_vs_bare": 0.0,
+        "bypass_max_error": 0.0,
+        "parameter_count": 15,
+        "reopened_vs_edited": 0.0,
+        "reopen_max_error": 0.0
+      },
+      "comment": "Różnica poziomów RMS głośnego i cichego fragmentu spadła z 18.84 do 14.92 dB. Po zmianie dwóch parametrów wykryto różnice w pierwszych 250 ms w 0 z 6 prób. Dalej próbki były identyczne. We wcześniejszych testach wersji 0.1.1 i 0.1.0 zaobserwowano sporadyczny błąd początku sygnału do 0,074516 FS.",
+      "dual_parameter_probe": {
+        "edits": {
+          "Input Gain": 0.4,
+          "Output Ceiling": 0.68
+        },
+        "trials": [
+          {
+            "different_samples": 0,
+            "last_frame": null,
+            "max_error": 0.0,
+            "after_250ms_max_error": 0.0
+          },
+          {
+            "different_samples": 0,
+            "last_frame": null,
+            "max_error": 0.0,
+            "after_250ms_max_error": 0.0
+          },
+          {
+            "different_samples": 0,
+            "last_frame": null,
+            "max_error": 0.0,
+            "after_250ms_max_error": 0.0
+          },
+          {
+            "different_samples": 0,
+            "last_frame": null,
+            "max_error": 0.0,
+            "after_250ms_max_error": 0.0
+          },
+          {
+            "different_samples": 0,
+            "last_frame": null,
+            "max_error": 0.0,
+            "after_250ms_max_error": 0.0
+          },
+          {
+            "different_samples": 0,
+            "last_frame": null,
+            "max_error": 0.0,
+            "after_250ms_max_error": 0.0
+          }
+        ],
+        "full_render_mismatches": 0,
+        "status": "pass"
+      }
+    },
+    {
+      "name": "Fire",
+      "version": "2.1.1",
+      "format": "clap",
+      "edits": {
+        "2971441127": 0.4
+      },
+      "status": "pass",
+      "measurement": {
+        "latency_samples": 83,
+        "edited_dbtp": -2.219,
+        "bypass_rms": 0.2110766639940414,
+        "wet_rms": 0.4034731373660354,
+        "delta_rms": 0.2061841597527653,
+        "edited_vs_bypass": 0.9768211978117382,
+        "edited_vs_default": 0.9768211978117382,
+        "bypass_vs_bare": 0.0,
+        "bypass_max_error": 0.0,
+        "parameter_count": 7740,
+        "reopened_vs_edited": 0.0,
+        "reopen_max_error": 0.0
+      },
+      "comment": "Po zwiększeniu Drive składowa 3 kHz osiągnęła -23.69 dBFS."
+    }
+  ],
+  "color": [
+    {
+      "name": "master_me",
+      "version": "1.3.1",
+      "format": "clap",
+      "edits": {
+        "Target": -14,
+        "eq tilt gain": 2.5
+      },
+      "status": "pass",
+      "measurement": {
+        "bare_lufs": -21.77,
+        "parameter_count": 61,
+        "default_lufs": -20.46,
+        "edited_lufs": -19.52,
+        "latency_samples": 0,
+        "edited_dbtp": -2.174,
+        "bypass_lufs": -21.77,
+        "bypass_vs_bare": 0.0,
+        "edited_vs_bypass": 0.41806420975168934,
+        "edited_vs_default": 0.21522283732181735,
+        "reopened_lufs": -19.52,
+        "reopened_vs_edited": 0.0
+      }
+    },
+    {
+      "name": "master_me",
+      "version": "1.3.1",
+      "format": "vst3",
+      "edits": {
+        "Target": -14,
+        "eq tilt gain": 2.5
+      },
+      "status": "pass",
+      "measurement": {
+        "bare_lufs": -21.77,
+        "parameter_count": 61,
+        "default_lufs": -20.46,
+        "edited_lufs": -19.52,
+        "latency_samples": 0,
+        "edited_dbtp": -2.174,
+        "bypass_lufs": -21.77,
+        "bypass_vs_bare": 0.0,
+        "edited_vs_bypass": 0.41806420975168934,
+        "edited_vs_default": 0.21522283732181735,
+        "reopened_lufs": -19.52,
+        "reopened_vs_edited": 0.0
+      }
+    },
+    {
+      "name": "Airwindows Consolidated",
+      "version": "2026-12-23-3117e4a",
+      "format": "clap",
+      "edits": {
+        "Bigness": 0.34,
+        "Brightness": 0.65,
+        "Dry/Wet": 0.3,
+        "Detune": 0
+      },
+      "status": "pass",
+      "measurement": {
+        "bare_lufs": -21.77,
+        "parameter_count": 13,
+        "default_lufs": -27.792,
+        "edited_lufs": -28.406,
+        "latency_samples": 0,
+        "edited_dbtp": -15.214,
+        "bypass_lufs": -21.77,
+        "bypass_vs_bare": 0.0,
+        "edited_vs_bypass": 0.7827910746839141,
+        "edited_vs_default": 1.3409696722636486,
+        "reopened_lufs": -28.406,
+        "reopened_vs_edited": 5.617809289527924e-06
+      },
+      "comment": "W Galactic porównujemy próbki przy Detune=0. Przy domyślnym Detune=0,5 sprawdzamy ustawienia i głośność (±0,5 LU), przebieg może się zmienić.",
+      "detune_0.5": {
+        "bare_lufs": -21.77,
+        "parameter_count": 13,
+        "default_lufs": -27.792,
+        "edited_lufs": -28.104,
+        "latency_samples": 0,
+        "edited_dbtp": -15.13,
+        "repeat_lufs": -28.104,
+        "repeat_vs_edited": 0.0,
+        "bypass_lufs": -21.77,
+        "bypass_vs_bare": 0.0,
+        "edited_vs_bypass": 0.793125531437228,
+        "edited_vs_default": 1.352040548447978,
+        "saved_lufs": -28.131,
+        "saved_vs_edited": 0.3121657961623495,
+        "reopened_lufs": -28.131,
+        "reopened_vs_edited": 0.3121657961623495,
+        "reopened_vs_saved": 0.0,
+        "reopen_drift_lu": -0.027
+      }
+    },
+    {
+      "name": "Airwindows Consolidated",
+      "version": "2026-12-23-3117e4a",
+      "format": "vst3",
+      "edits": {
+        "Bigness": 0.34,
+        "Brightness": 0.65,
+        "Dry/Wet": 0.3,
+        "Detune": 0
+      },
+      "status": "pass",
+      "measurement": {
+        "bare_lufs": -21.77,
+        "parameter_count": 13,
+        "default_lufs": -27.723,
+        "edited_lufs": -28.406,
+        "latency_samples": 0,
+        "edited_dbtp": -15.214,
+        "bypass_lufs": -21.77,
+        "bypass_vs_bare": 0.0,
+        "edited_vs_bypass": 0.7827910767581227,
+        "edited_vs_default": 1.3211307552819018,
+        "reopened_lufs": -28.406,
+        "reopened_vs_edited": 4.7742198475916174e-06
+      },
+      "comment": "W Galactic porównujemy próbki przy Detune=0. Przy domyślnym Detune=0,5 sprawdzamy ustawienia i głośność (±0,5 LU), przebieg może się zmienić.",
+      "detune_0.5": {
+        "bare_lufs": -21.77,
+        "parameter_count": 13,
+        "default_lufs": -27.744,
+        "edited_lufs": -28.24,
+        "latency_samples": 0,
+        "edited_dbtp": -15.228,
+        "repeat_lufs": -28.269,
+        "repeat_vs_edited": 0.40153231598598205,
+        "bypass_lufs": -21.77,
+        "bypass_vs_bare": 0.0,
+        "edited_vs_bypass": 0.7910383524410545,
+        "edited_vs_default": 1.3284136413566643,
+        "saved_lufs": -28.189,
+        "saved_vs_edited": 0.5554469040544373,
+        "reopened_lufs": -28.169,
+        "reopened_vs_edited": 0.6302738772755342,
+        "reopened_vs_saved": 0.4956889623269911,
+        "reopen_drift_lu": 0.071
+      }
+    },
+    {
+      "name": "ZaMultiCompX2",
+      "version": "4.5",
+      "format": "clap",
+      "edits": {
+        "ZamComp 1 ON": 1,
+        "Threshold 1": -30,
+        "ZamComp 2 ON": 1,
+        "Threshold 2": -29,
+        "ZamComp 3 ON": 1,
+        "Threshold 3": -34
+      },
+      "status": "pass",
+      "measurement": {
+        "bare_lufs": -21.77,
+        "parameter_count": 28,
+        "default_lufs": -21.77,
+        "edited_lufs": -26.903,
+        "latency_samples": 0,
+        "edited_dbtp": -8.849,
+        "bypass_lufs": -21.77,
+        "bypass_vs_bare": 0.0,
+        "edited_vs_bypass": 0.5985869082501495,
+        "edited_vs_default": 0.5985869094871091,
+        "reopened_lufs": -26.903,
+        "reopened_vs_edited": 0.0
+      }
+    },
+    {
+      "name": "ZaMultiCompX2",
+      "version": "4.5",
+      "format": "vst3",
+      "edits": {
+        "ZamComp 1 ON": 1,
+        "Threshold 1": -30,
+        "ZamComp 2 ON": 1,
+        "Threshold 2": -29,
+        "ZamComp 3 ON": 1,
+        "Threshold 3": -34
+      },
+      "status": "pass",
+      "measurement": {
+        "bare_lufs": -21.77,
+        "parameter_count": 28,
+        "default_lufs": -21.77,
+        "edited_lufs": -26.903,
+        "latency_samples": 0,
+        "edited_dbtp": -8.849,
+        "bypass_lufs": -21.77,
+        "bypass_vs_bare": 0.0,
+        "edited_vs_bypass": 0.5985869082501495,
+        "edited_vs_default": 0.5985869094871091,
+        "reopened_lufs": -26.903,
+        "reopened_vs_edited": 0.0
+      }
+    },
+    {
+      "name": "ZaMaximX2",
+      "version": "4.5",
+      "format": "clap",
+      "edits": {
+        "Input Gain": 4,
+        "Threshold": -10,
+        "Release": 45
+      },
+      "status": "pass",
+      "measurement": {
+        "bare_lufs": -21.77,
+        "parameter_count": 3,
+        "default_lufs": -21.77,
+        "edited_lufs": -20.643,
+        "latency_samples": 480,
+        "edited_dbtp": -9.431,
+        "bypass_lufs": -21.77,
+        "bypass_vs_bare": 0.0,
+        "edited_vs_bypass": 0.28444592675828206,
+        "edited_vs_default": 0.28444592675828206,
+        "reopened_lufs": -20.643,
+        "reopened_vs_edited": 0.0
+      }
+    },
+    {
+      "name": "ZaMaximX2",
+      "version": "4.5",
+      "format": "vst3",
+      "edits": {
+        "Input Gain": 4,
+        "Threshold": -10,
+        "Release": 45
+      },
+      "status": "pass",
+      "measurement": {
+        "bare_lufs": -21.77,
+        "parameter_count": 3,
+        "default_lufs": -21.77,
+        "edited_lufs": -20.643,
+        "latency_samples": 480,
+        "edited_dbtp": -9.431,
+        "bypass_lufs": -21.77,
+        "bypass_vs_bare": 0.0,
+        "edited_vs_bypass": 0.28444592675828206,
+        "edited_vs_default": 0.28444592675828206,
+        "reopened_lufs": -20.643,
+        "reopened_vs_edited": 0.0
+      }
+    }
+  ],
+  "voice": [
+    {
+      "name": "QPitch",
+      "version": "2.1.1",
+      "format": "clap",
+      "edits": {
+        "Correction On": 1,
+        "Retune Speed": 0,
+        "Note Transition": 0,
+        "Formant On": 1,
+        "T-Pain": 0.66
+      },
+      "measurement": {
+        "bypass_rms": 0.08363967530484648,
+        "wet_rms": 0.08516854951407432,
+        "delta_rms": 0.11892789538610822,
+        "edit_delta_rms": 0.11892789538610822,
+        "latency_samples": 2624,
+        "bypass_max_error": 0.0,
+        "reopen_max_error": 0.0,
+        "reopen_relative_rms": 0.0,
+        "first_pitch_hz": 200.3173828125,
+        "corrected_pitch_hz": 195.9228515625
+      },
+      "status": "pass",
+      "comment": "Dla pierwszej samogłoski szczyt widma w pobliżu G3 przesunął się z 200,3 na 195,9 Hz.",
+      "demo_start_s": 4
+    },
+    {
+      "name": "ZL Spectrum Equalizer",
+      "version": "0.1.2",
+      "format": "vst3",
+      "edits": {
+        "Filter Status0": 1,
+        "Freq0": 0.68,
+        "Dynamic ON0": 1,
+        "Target Gain0": 0.25,
+        "Threshold Band (dB)0": 0.28,
+        "Q0": 0.54
+      },
+      "measurement": {
+        "bypass_rms": 0.08363967530484648,
+        "wet_rms": 0.08106702752006428,
+        "delta_rms": 0.007459317078121397,
+        "edit_delta_rms": 0.007459318096109355,
+        "latency_samples": 4096,
+        "bypass_max_error": 0.0,
+        "reopen_max_error": 0.0,
+        "reopen_relative_rms": 0.0,
+        "sibilant_change_db": -12.97942436284817
+      },
+      "status": "pass",
+      "comment": "Poziom RMS pierwszego „s” w paśmie 5–9 kHz spadł o 13,0 dB.",
+      "demo_start_s": 8
+    },
+    {
+      "name": "This Is The Voice",
+      "version": "1.0.0",
+      "format": "clap",
+      "edits": {
+        "Compress": 54,
+        "Tone Air": 3,
+        "De-Ess": 50,
+        "Plate": 30,
+        "Saturate": 15,
+        "Double": 30
+      },
+      "measurement": {
+        "bypass_rms": 0.08363967530484648,
+        "wet_rms": 0.08589471468698912,
+        "delta_rms": 0.0785901755148291,
+        "edit_delta_rms": 0.045917023011431635,
+        "latency_samples": 0,
+        "bypass_max_error": 0.0,
+        "reopen_max_error": 0.004495613276958466,
+        "reopen_relative_rms": 0.001576449129876452,
+        "stereo_correlation": 0.5408280984692303
+      },
+      "status": "pass",
+      "comment": "Korelacja L/R zmieniła się z 1,00 na 0,54. Po ponownym otwarciu RMS różnicy wyniósł 0,16% RMS sygnału.",
+      "demo_start_s": 12
+    },
+    {
+      "name": "ADT",
+      "version": "0.2.2",
+      "format": "clap",
+      "edits": {
+        "Pan Spread": 85,
+        "Lowpass": 6500,
+        "Delay Spread": 27,
+        "Pitch Spread": 18,
+        "Wet": -3
+      },
+      "measurement": {
+        "bypass_rms": 0.08363967530484648,
+        "wet_rms": 0.03562820760831086,
+        "delta_rms": 0.05696750668904679,
+        "edit_delta_rms": 0.02639197133970968,
+        "latency_samples": 0,
+        "bypass_max_error": 0.0,
+        "reopen_max_error": 0.0,
+        "reopen_relative_rms": 0.0,
+        "stereo_correlation": 0.7755770328470728
+      },
+      "status": "pass",
+      "comment": "Korelacja L/R zmieniła się z 1,00 na 0,78.",
+      "demo_start_s": 16
+    },
+    {
+      "name": "TAL-Vocoder-2",
+      "version": "3.0.3",
+      "format": "vst3",
+      "edits": {
+        "inputmode": 0.75
+      },
+      "measurement": {
+        "no_carrier_rms": 0.0,
+        "bypass_rms": 0.08363967530484648,
+        "wet_rms": 0.04079246366191257,
+        "delta_rms": 0.09334427929387507,
+        "edit_delta_rms": 0.04079246366191257,
+        "latency_samples": 0,
+        "bypass_max_error": 0.0,
+        "reopen_max_error": 0.0,
+        "reopen_relative_rms": 0.0
+      },
+      "status": "pass",
+      "comment": "Po odłączeniu nośnika z drugiej ścieżki wyjście zamilkło. Test obejmuje VST3 z wejściem sidechain przed tłumikiem, bez chorusa.",
+      "demo_start_s": 20
+    }
+  ]
+}

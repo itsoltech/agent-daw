@@ -212,6 +212,8 @@ fn stdio_mcp_shares_state_with_cli() {
             json!({"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}),
         );
         assert!(info["capabilities"]["tools"].is_object());
+        assert_eq!(info["serverInfo"]["name"], "agent-daw");
+        assert_eq!(info["serverInfo"]["version"], env!("CARGO_PKG_VERSION"));
         rpc(0, "notifications/initialized", json!({}));
         let list = rpc(2, "tools/list", json!({}));
         assert!(

@@ -3,7 +3,7 @@ use crate::{args::Request, failure, request};
 use rmcp::{
     ServerHandler, ServiceExt,
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
-    model::{CallToolResult, ServerCapabilities, ServerConfig},
+    model::{CallToolResult, Implementation, ServerCapabilities, ServerConfig},
     tool, tool_handler, tool_router,
 };
 use schemars::JsonSchema;
@@ -116,6 +116,10 @@ impl Studio {
 impl ServerHandler for Studio {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(
+                Implementation::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"))
+                    .with_title("Agent DAW"),
+            )
             .with_instructions("Agent DAW. Use daw_snapshot and daw_help first. Projects persist across connections. Check epoch and rev, use request_id for retries and validate before a final render.")
     }
 }

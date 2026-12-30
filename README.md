@@ -85,6 +85,7 @@ Poniższy przykład tworzy nowy projekt bez dodatkowych wtyczek. Nuty zapisano j
 | WAV, FLAC, dithering, normalizacja i osobne ścieżki | [Eksport](docs/export.md) |
 | Krótkie ID, stronicowanie, inspekcja i różnice | [Odczyt projektu](docs/references.md) |
 | Klient AI, sesje, historia, błędy i bezpieczeństwo zmian | [CLI i MCP](docs/session.md) |
+| Cztery utwory przez MCP, testy 28 konfiguracji CLAP i VST3 | [Utwory i testy wtyczek](docs/lab.md) |
 | Testy odbiorcze, pomiary i ograniczenia | [Weryfikacja](docs/verification.md) |
 
 ## Źródła i licencja
