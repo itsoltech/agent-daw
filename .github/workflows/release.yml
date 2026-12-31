@@ -85,16 +85,30 @@ jobs:
       - name: Build Windows installer and verify the portable ZIP
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          # Use the same CRT for Rust, SQLite, LAME and Signalsmith. Keep build
+          # scripts and proc macros on the host's default dynamic runtime.
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
         run: |
-          cargo build --release --locked --bins -p agent-daw --features desktop,stretch,mp3
+          $target = "x86_64-pc-windows-msvc"
+          cargo build --target $target --release --locked --bins -p agent-daw --features desktop,stretch,mp3
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           if (!(Test-Path "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe") -and !(Test-Path "$env:ProgramFiles/Inno Setup 7/ISCC.exe")) {
             choco install innosetup -y --no-progress
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
-          ./packaging/windows/package.ps1 -Version $env:VERSION -BinDir target/release -OutDir dist
+          ./packaging/windows/package.ps1 -Version $env:VERSION -BinDir "target/$target/release" -OutDir dist
           $name = "agent-daw-$env:VERSION-windows-x86_64"
           Expand-Archive -LiteralPath "dist/$name.zip" -DestinationPath $env:RUNNER_TEMP
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $dumpbin = & $vswhere -latest -products '*' -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
+          if (!$dumpbin) { throw "Missing MSVC dumpbin" }
+          foreach ($binary in "agent-daw.exe", "agent-daw-gui.exe") {
+            $imports = & $dumpbin /nologo /dependents "$env:RUNNER_TEMP/$name/$binary"
+            if ($LASTEXITCODE -or !($imports -match 'kernel32\.dll')) { throw "Cannot inspect $binary" }
+            $crt = $imports -match '(msvcp|vcruntime|concrt)\d.*\.dll'
+            if ($crt) { throw "$binary requires the MSVC redistributable ($crt)" }
+          }
           python tests/platform/smoke.py --bin "$env:RUNNER_TEMP/$name/agent-daw.exe"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python tests/platform/gui.py --bin "$env:RUNNER_TEMP/$name/agent-daw.exe"

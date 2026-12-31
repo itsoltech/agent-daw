@@ -83,4 +83,12 @@ python3 tests/platform/gui.py --bin target/release/agent-daw
 
 Dla wersji linuksowej z JACK dopisz `,audio-jack` do listy funkcji. Na Windows użyj `python` i dopisz `.exe` do ścieżki. Test GUI na Linuksie potrzebuje Xvfb, xdotool i sterownika Vulkan. Oddzielny test edytorów wtyczek w sesji graficznej Windows lub macOS uruchamia się poleceniem `cargo test --release --locked -p cadenza-plugin-host --test editor_native -- --ignored --nocapture --test-threads=1`.
 
+Proces pakowania wersji Windows dołącza bibliotekę uruchomieniową MSVC statycznie. Sprawdza zależności obu programów w ZIP-ie za pomocą `dumpbin`. Własna kompilacja z domyślnymi opcjami Rust i niektóre wtyczki mogą wymagać [Microsoft Visual C++ Redistributable x64](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist). Aby odtworzyć kompilację paczki w osobnej sesji PowerShell, użyj poniższych poleceń.
+
+```powershell
+$env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = "-C target-feature=+crt-static"
+cargo build --target x86_64-pc-windows-msvc --release --locked --bins -p agent-daw --features desktop,stretch,mp3
+python tests/platform/smoke.py --bin target/x86_64-pc-windows-msvc/release/agent-daw.exe
+```
+
 [CI](../.github/workflows/ci.yml) uruchamia testy projektu i integracji, a [proces pakowania](../.github/workflows/release.yml) dodatkowo sprawdza rozpakowane binaria. Polecenia dla każdej platformy są w skryptach [Linux](../packaging/linux/package.sh), [Windows](../packaging/windows/package.ps1) oraz [macOS](../packaging/macos/package.sh). Pakiet macOS wymaga osobnego skompilowania obu programów dla `aarch64-apple-darwin` i `x86_64-apple-darwin`.
