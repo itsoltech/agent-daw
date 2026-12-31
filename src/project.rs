@@ -24,7 +24,15 @@ pub fn run(ctx: &mut Context, argv: &[String]) -> Result<Value> {
     let [group, sub, rest @ ..] = argv else {
         bail!("missing project or marker operation")
     };
-    let a = Args::parse(rest, &["--dry-run", "--factory", "--force"])?;
+    let a = Args::parse(
+        rest,
+        &[
+            "--dry-run",
+            "--factory",
+            "--force",
+            "--preserve-plugin-state",
+        ],
+    )?;
     if group == "marker" {
         match sub.as_str() {
             "list" => {
@@ -91,7 +99,7 @@ pub fn run(ctx: &mut Context, argv: &[String]) -> Result<Value> {
             );
         }
         "save" => {
-            a.check(1, &["--force"])?;
+            a.check(1, &["--force", "--preserve-plugin-state"])?;
             let path = match a.optional(0) {
                 Some(path) => std::path::absolute(path)?,
                 None => ctx
@@ -107,7 +115,9 @@ pub fn run(ctx: &mut Context, argv: &[String]) -> Result<Value> {
                 "destination exists. To replace it and keep a .bak use --force"
             );
             let mut warnings = vec![];
-            if cadenza_mcp::session::uses_plugins(ctx.project()) {
+            if !a.has("--preserve-plugin-state")
+                && cadenza_mcp::session::uses_plugins(ctx.project())
+            {
                 let captured = presets::capture_all(&mut ctx.session)?;
                 for w in captured.warnings {
                     if w.contains("does not save state") {

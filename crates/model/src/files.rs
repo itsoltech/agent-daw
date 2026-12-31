@@ -175,6 +175,14 @@ impl FileRef {
 
 /// The last component of an audio or sample path saved on any supported OS.
 pub fn reference_name(path: &Path) -> String {
+	#[cfg(unix)]
+	if path.is_absolute() {
+		return path
+			.file_name()
+			.unwrap_or_default()
+			.to_string_lossy()
+			.into_owned();
+	}
 	path.to_string_lossy()
 		.rsplit(['/', '\\'])
 		.next()
@@ -184,9 +192,20 @@ pub fn reference_name(path: &Path) -> String {
 
 fn device_zone_refs(track: Option<TrackId>, device: &Device, out: &mut Vec<FileRef>) {
 	for (i, z) in device.zones.iter().enumerate() {
+		let sample = &z.sample;
+		let name = if sample.name.is_empty()
+			|| sample
+				.path
+				.file_name()
+				.is_some_and(|n| n == sample.name.as_str())
+		{
+			reference_name(&sample.path)
+		} else {
+			reference_name(Path::new(&sample.name))
+		};
 		out.push(FileRef {
-			path: z.sample.path.clone(),
-			name: reference_name(Path::new(&z.sample.display_name())),
+			path: sample.path.clone(),
+			name,
 			used_by: FileUse::SampleZone {
 				track,
 				device: device.id,
@@ -325,7 +344,11 @@ impl Project {
 	}
 }
 
-/// `path` relative to `base` with `/` separators when it lies inside `base`.
+fn drive_prefix(part: &str) -> bool {
+	matches!(part.as_bytes(), [b'a'..=b'z' | b'A'..=b'Z', b':', ..])
+}
+
+/// Store portable paths inside the project with forward slashes.
 pub fn relativize(path: &Path, base: &Path) -> Option<PathBuf> {
 	if !path.is_absolute() {
 		return None;
@@ -334,10 +357,19 @@ pub fn relativize(path: &Path, base: &Path) -> Option<PathBuf> {
 	if rel.as_os_str().is_empty() || rel.components().any(|c| !matches!(c, Component::Normal(_))) {
 		return None;
 	}
-	let parts: Vec<String> = rel
+	let parts: Vec<&str> = rel
 		.components()
-		.map(|c| c.as_os_str().to_string_lossy().into_owned())
-		.collect();
+		.map(|c| c.as_os_str().to_str())
+		.collect::<Option<_>>()?;
+	// On Unix these are legal literal names. Their relative spelling could be
+	// misread as a legacy Windows path, so keep the unambiguous absolute path.
+	#[cfg(unix)]
+	if parts
+		.iter()
+		.any(|part| part.contains('\\') || drive_prefix(part))
+	{
+		return None;
+	}
 	Some(PathBuf::from(parts.join("/")))
 }
 
@@ -351,11 +383,18 @@ pub fn absolutize(path: &Path, base: &Path) -> Option<PathBuf> {
 	// Path::is_absolute is native to this OS. A drive or UNC path on Unix and
 	// a Unix root on Windows must not silently become project-relative. Also
 	// prevent a drive component from replacing the base during PathBuf::push.
-	if text.starts_with(['/', '\\'])
-		|| text.split(['/', '\\']).any(|part| {
-			let bytes = part.as_bytes();
-			bytes.get(1) == Some(&b':') && bytes[0].is_ascii_alphabetic()
-		}) {
+	if text.starts_with(['/', '\\']) || drive_prefix(&text) {
+		return None;
+	}
+	#[cfg(unix)]
+	{
+		// Earlier Unix saves used '/' between components even when a component
+		// contained a literal backslash. Never substitute a different nested file.
+		if text.contains('/') && !text.split('/').any(|p| p.len() == 2 && drive_prefix(p)) {
+			return Some(base.join(path));
+		}
+	}
+	if text.split(['/', '\\']).any(drive_prefix) {
 		return None;
 	}
 	let mut out = base.to_path_buf();
@@ -364,6 +403,15 @@ pub fn absolutize(path: &Path, base: &Path) -> Option<PathBuf> {
 		.filter(|p| !p.is_empty() && *p != ".")
 	{
 		out.push(part);
+	}
+	#[cfg(unix)]
+	if text.contains('\\') {
+		// With only backslashes, either spelling could be the legacy source.
+		// Leave conflicting paths unresolved instead of choosing one file.
+		let literal = base.join(path);
+		if literal.try_exists().ok()? {
+			return (!out.try_exists().ok()?).then_some(literal);
+		}
 	}
 	Some(out)
 }
@@ -457,6 +505,45 @@ mod tests {
 			assert!(absolutize(Path::new(p), root).is_none());
 		}
 		assert!(!ProjectLayout::new(file).contains(&root.join("../outside.wav")));
+	}
+
+	#[test]
+	#[cfg(unix)]
+	fn unix_literal_names_never_switch_to_a_different_file() {
+		let tmp = tempfile::tempdir().unwrap();
+		let root = tmp.path();
+		let file = root.join("Song.cdz");
+		let literal = root.join(r"Audio/A\Tone.wav");
+		let colon = root.join("Audio/C:Tone.wav");
+		let nested = root.join("Audio/A/Tone.wav");
+		std::fs::create_dir_all(nested.parent().unwrap()).unwrap();
+		for p in [&literal, &colon, &nested] {
+			std::fs::write(p, b"audio").unwrap();
+		}
+		let p = project(&literal, &colon, &literal);
+		p.save_json(&file).unwrap();
+		let stored = Project::from_json_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+		assert_eq!(stored, p);
+		let loaded = Project::load_json(&file).unwrap();
+		assert_eq!(loaded, p);
+		assert_eq!(loaded.file_refs()[0].name, r"A\Tone.wav");
+		assert_eq!(loaded.file_refs()[2].name, r"A\Tone.wav");
+		let regular = root.join("Audio/C4:Tone.wav");
+		assert_eq!(relativize(&regular, root), Some("Audio/C4:Tone.wav".into()));
+
+		// Legacy mixed spellings use the literal Unix component, even if it is missing.
+		let legacy = Path::new(r"Audio/A\Tone.wav");
+		assert_eq!(absolutize(legacy, root).as_ref(), Some(&literal));
+		assert_eq!(absolutize(Path::new("Audio/C:Tone.wav"), root), Some(colon));
+		std::fs::remove_file(&literal).unwrap();
+		assert_eq!(absolutize(legacy, root), Some(literal));
+
+		let windows = Path::new(r"Audio\A\Tone.wav");
+		assert_eq!(absolutize(windows, root), Some(nested.clone()));
+		std::fs::write(root.join(windows), b"other").unwrap();
+		assert_eq!(absolutize(windows, root), None);
+		std::fs::remove_file(nested).unwrap();
+		assert_eq!(absolutize(windows, root), Some(root.join(windows)));
 	}
 
 	#[test]

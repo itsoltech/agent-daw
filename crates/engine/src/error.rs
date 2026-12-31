@@ -9,7 +9,7 @@ pub enum EngineError {
 	WavWrite { path: PathBuf, message: String },
 	#[error("could not write audio file '{path}': {message}")]
 	Export { path: PathBuf, message: String },
-	#[error("no audio output device available")]
+	#[error("no audio output device available on {}", crate::default_audio_host())]
 	NoOutputDevice,
 	#[error("audio device error: {0}")]
 	Audio(String),

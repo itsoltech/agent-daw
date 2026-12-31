@@ -658,11 +658,22 @@ fn dropped_instances_exit_cleanly_and_release_their_mapping() {
 }
 
 #[cfg(target_os = "linux")]
+fn assert_sandbox_reaped(pid: u32, name: &str, deadline: Instant) {
+	// Reaped: no /proc entry (not even a zombie).
+	while std::path::Path::new(&format!("/proc/{pid}")).exists() {
+		assert!(Instant::now() < deadline, "sandbox {pid} not reaped");
+		std::thread::sleep(Duration::from_millis(10));
+	}
+	let path = std::path::Path::new("/dev/shm").join(name.trim_start_matches('/'));
+	assert!(!path.exists(), "shared memory {name} left behind");
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn dropped_instances_leave_no_processes_or_shared_memory() {
 	// Checks this test's own shared memory names (other tests running in
 	// parallel create and unlink theirs meanwhile).
-	let (pids, names): (Vec<u32>, Vec<String>) = (0..3)
+	let children: Vec<_> = (0..3)
 		.map(|_| {
 			let p = sandboxed(GAIN_ID, None);
 			let pid = p.pid().unwrap();
@@ -670,21 +681,54 @@ fn dropped_instances_leave_no_processes_or_shared_memory() {
 			drop(p);
 			(pid, name)
 		})
-		.unzip();
-	let started = Instant::now();
-	for pid in pids {
-		// Reaped: no /proc entry (not even a zombie).
-		while std::path::Path::new(&format!("/proc/{pid}")).exists() {
-			assert!(
-				started.elapsed() < Duration::from_secs(5),
-				"sandbox {pid} not reaped"
-			);
-			std::thread::sleep(Duration::from_millis(10));
-		}
+		.collect();
+	let deadline = Instant::now() + Duration::from_secs(5);
+	for (pid, name) in children {
+		assert_sandbox_reaped(pid, &name, deadline);
 	}
-	for name in names {
-		let path = std::path::Path::new("/dev/shm").join(name.trim_start_matches('/'));
-		assert!(!path.exists(), "shared memory {name} left behind");
+}
+
+#[cfg(unix)]
+#[test]
+fn init_deadline_covers_a_child_that_never_reads_the_state() {
+	use std::os::unix::fs::PermissionsExt;
+
+	let dir = tempfile::tempdir().unwrap();
+	let exe = dir.path().join("stalled-sandbox");
+	// A finite sleep keeps a regression from hanging the test suite. Use
+	// exec so terminating the child also terminates the sleeper.
+	std::fs::write(
+		&exe,
+		"#!/bin/sh\necho \"$$ $2\" > \"$0.info\"\nexec sleep 2\n",
+	)
+	.unwrap();
+	std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+	let timeout = Duration::from_millis(150);
+	let options = SandboxOptions {
+		executable: Some(exe),
+		control_timeout: timeout,
+		..sandbox_options()
+	};
+	let desc = descriptor(GAIN_ID);
+	let state = vec![1; 2 << 20];
+	let start = Instant::now();
+	let err = instantiate_sandboxed(desc, SR, 64, Some(&state), ProcessMode::Realtime, options)
+		.err()
+		.unwrap();
+	let elapsed = start.elapsed();
+	assert!(
+		(timeout..Duration::from_secs(1)).contains(&elapsed),
+		"{elapsed:?}: {err}"
+	);
+	assert!(
+		matches!(&err, PluginError::Sandbox { reason, .. } if reason.contains("did not answer in time")),
+		"{err}"
+	);
+	#[cfg(target_os = "linux")]
+	{
+		let info = std::fs::read_to_string(dir.path().join("stalled-sandbox.info")).unwrap();
+		let (pid, name) = info.trim().split_once(' ').unwrap();
+		assert_sandbox_reaped(pid.parse().unwrap(), name, start + Duration::from_secs(1));
 	}
 }
 

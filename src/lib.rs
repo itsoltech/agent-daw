@@ -235,7 +235,7 @@ fn scan_child(plugin: &Path, path: &Path) -> Result<ExitCode> {
 }
 
 #[cfg(feature = "desktop")]
-fn desktop(home: &Path, r: &Request) -> Result<ExitCode> {
+fn desktop(home: &Path, r: &Request, launcher: bool) -> Result<ExitCode> {
     ensure!(r.args.len() <= 2, "gui [PATH.cdz]");
     if let Some(path) = r.args.get(1) {
         cadenza_app::run(Some(cadenza_core::paths::real_path(path)?))?;
@@ -254,6 +254,15 @@ fn desktop(home: &Path, r: &Request) -> Result<ExitCode> {
     if std::fs::read(&path)? == original {
         return Ok(ExitCode::SUCCESS);
     }
+    let reply = merge_desktop(home, &path, epoch, rev)?;
+    if launcher && let Some(message) = reply["error"].as_str() {
+        cadenza_app::show_launch_error(message);
+    }
+    Ok(show(reply, r.json))
+}
+
+#[cfg(feature = "desktop")]
+fn merge_desktop(home: &Path, path: &Path, epoch: u64, rev: u64) -> Result<Value> {
     let merge = Request {
         args: vec![
             "project".into(),
@@ -264,7 +273,15 @@ fn desktop(home: &Path, r: &Request) -> Result<ExitCode> {
         rev: Some(rev),
         ..Default::default()
     };
-    Ok(show(runtime()?.block_on(request(home, merge)), r.json))
+    let mut reply = runtime()?.block_on(request(home, merge));
+    if let Some(message) = reply["error"].as_str() {
+        reply["error"] = json!(format!(
+            "{message}\nOpen the saved working copy to recover your edits.\n{}",
+            path.display()
+        ));
+        reply["working_copy"] = json!(path);
+    }
+    Ok(reply)
 }
 
 fn runtime() -> Result<tokio::runtime::Runtime> {
@@ -274,7 +291,7 @@ fn runtime() -> Result<tokio::runtime::Runtime> {
         .build()?)
 }
 
-fn run(mut r: Request) -> Result<ExitCode> {
+fn run(mut r: Request, _launcher: bool) -> Result<ExitCode> {
     let home = std::path::absolute(match r.home.take() {
         Some(p) => p,
         None => default_home()?,
@@ -295,7 +312,7 @@ fn run(mut r: Request) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         #[cfg(feature = "desktop")]
-        Some("gui") => desktop(&home, &r),
+        Some("gui") => desktop(&home, &r, _launcher),
         #[cfg(not(feature = "desktop"))]
         Some("gui") => bail!("build desktop support with cargo build --features desktop"),
         Some("--version" | "-V") => {
@@ -315,6 +332,7 @@ pub fn entry(gui: bool) -> ExitCode {
     }
     if let [plugin, out, path] = argv.as_slice()
         && out == "--output"
+        && cadenza_plugin_host::discovery::plugin_format(Path::new(plugin)).is_some()
     {
         return scan_child(Path::new(plugin), Path::new(path)).unwrap_or_else(|e| {
             eprintln!("{e:#}");
@@ -345,23 +363,44 @@ pub fn entry(gui: bool) -> ExitCode {
                 Request::parse(argv)
             }
         })
-        .and_then(run)
+        .and_then(|r| run(r, gui))
         .unwrap_or_else(|e| {
-            #[cfg(windows)]
+            #[cfg(feature = "desktop")]
             if gui {
-                use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MessageBoxW};
-                let message: Vec<u16> = format!("{e:#}").encode_utf16().chain([0]).collect();
-                // SAFETY: Both strings are NUL-terminated and live through the synchronous call.
-                unsafe {
-                    MessageBoxW(
-                        std::ptr::null_mut(),
-                        message.as_ptr(),
-                        windows_sys::w!("Agent DAW"),
-                        MB_ICONERROR,
-                    );
-                }
-                return ExitCode::FAILURE;
+                cadenza_app::show_launch_error(&format!("{e:#}"));
             }
             show(failure(e, (0, 0)), json)
         })
+}
+
+#[cfg(all(test, feature = "desktop"))]
+#[test]
+fn desktop_merge_conflict_reports_the_preserved_working_copy() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let home = dir.path();
+    let rt = runtime()?;
+    let send = |op: &[&str]| {
+        rt.block_on(request(
+            home,
+            Request {
+                args: op.iter().map(|s| s.to_string()).collect(),
+                ..Default::default()
+            },
+        ))
+    };
+    assert_eq!(send(&["project", "new", "Etude"])["ok"], true);
+    let (path, epoch, rev) = store::desktop_copy(home)?.unwrap();
+    let saved = std::fs::read(&path)?;
+    assert_eq!(send(&["project", "tempo", "82"])["ok"], true);
+    let conflict = merge_desktop(home, &path, epoch, rev)?;
+    assert_eq!(conflict["code"], 12);
+    assert_eq!(conflict["working_copy"], json!(path));
+    assert!(
+        conflict["error"]
+            .as_str()
+            .unwrap()
+            .contains(path.to_str().unwrap())
+    );
+    assert_eq!(std::fs::read(path)?, saved);
+    Ok(())
 }

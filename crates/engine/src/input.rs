@@ -27,7 +27,7 @@
 //! performer heard the song (see `crate::record`).
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
@@ -540,7 +540,9 @@ fn no_device(host: &cpal::Host, input: bool) -> EngineError {
 	let hint = match backend {
 		"JACK" => ". Check the JACK client library and start the JACK server",
 		"ASIO" => ". Check the ASIO driver and close other applications using it",
-		_ if !input => return EngineError::NoOutputDevice,
+		_ if !input && backend == crate::default_audio_host() => {
+			return EngineError::NoOutputDevice;
+		}
 		_ => "",
 	};
 	EngineError::Audio(format!("no {backend} {kind} device available{hint}"))
@@ -638,9 +640,30 @@ pub(crate) fn find_device(
 		})
 }
 
+/// One latch per stream. CPAL may report errors on a realtime thread, so only
+/// publish a flag here. The control thread closes and reopens the devices.
+#[derive(Debug, Default)]
+pub(crate) struct StreamFault(AtomicBool);
+
+impl StreamFault {
+	pub(crate) fn report(&self, kind: cpal::ErrorKind) {
+		use cpal::ErrorKind::*;
+		// CPAL has already rerouted DeviceChanged. An xrun or refused
+		// priority boost also leaves the stream running.
+		if !matches!(kind, Xrun | DeviceChanged | RealtimeDenied) {
+			self.0.store(true, Ordering::Relaxed);
+		}
+	}
+
+	pub(crate) fn failed(&self) -> bool {
+		self.0.load(Ordering::Relaxed)
+	}
+}
+
 /// A running cpal input stream and the ring ends the output side consumes.
 pub(crate) struct OpenInput {
 	pub stream: cpal::Stream,
+	pub fault: Arc<StreamFault>,
 	pub info: InputInfo,
 	pub ring: Consumer<f32>,
 	pub stamps: Consumer<InputStamp>,
@@ -710,7 +733,7 @@ pub(crate) fn open_input(
 	}
 	let channels = config.channels as usize;
 	let ((tx, stx), (ring, stamps)) = input_rings(channels, config.sample_rate);
-	let stream = match format {
+	let (stream, fault) = match format {
 		SampleFormat::F32 => build_input::<f32>(&device, &config, tx, stx, stats),
 		SampleFormat::I16 => build_input::<i16>(&device, &config, tx, stx, stats),
 		SampleFormat::I24 => build_input::<cpal::I24>(&device, &config, tx, stx, stats),
@@ -731,6 +754,7 @@ pub(crate) fn open_input(
 		};
 	Ok(OpenInput {
 		stream,
+		fault,
 		info: InputInfo {
 			device: device_name,
 			channels: config.channels,
@@ -748,12 +772,14 @@ fn build_input<T: SizedSample>(
 	mut ring: Producer<f32>,
 	mut stamps: Producer<InputStamp>,
 	stats: Arc<InputStats>,
-) -> Result<cpal::Stream, cpal::Error>
+) -> Result<(cpal::Stream, Arc<StreamFault>), cpal::Error>
 where
 	f32: FromSample<T>,
 {
 	let channels = config.channels as usize;
-	device.build_input_stream(
+	let fault = Arc::new(StreamFault::default());
+	let errors = fault.clone();
+	let stream = device.build_input_stream(
 		*config,
 		move |data: &[T], info: &cpal::InputCallbackInfo| {
 			let frames = data.len() / channels.max(1);
@@ -777,9 +803,10 @@ where
 				chunk.fill_from_iter(data[..take * channels].iter().map(|s| s.to_sample::<f32>()));
 			}
 		},
-		|_err| {},
+		move |err| errors.report(err.kind()),
 		None,
-	)
+	)?;
+	Ok((stream, fault))
 }
 
 #[cfg(test)]

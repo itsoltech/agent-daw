@@ -52,12 +52,34 @@ fn import_preferences(legacy: &Path, current: &Path) -> io::Result<()> {
 	}
 }
 
+pub(crate) fn gui_diagnostics() -> bool {
+	std::env::var_os("AGENT_DAW_GUI_DIAGNOSTICS").as_deref() == Some(std::ffi::OsStr::new("1"))
+}
+
+/// A shell launcher usually has no terminal to display startup or merge errors.
+pub fn show_launch_error(message: &str) {
+	eprintln!("{APP_NAME}: {message}");
+	if gui_diagnostics() {
+		return;
+	}
+	rfd::MessageDialog::new()
+		.set_title(APP_NAME)
+		.set_level(rfd::MessageLevel::Error)
+		.set_description(message)
+		.show();
+}
+
 /// Opens the main window (optionally with a project) and runs until it is closed.
 pub fn run(project: Option<PathBuf>) -> Result<(), AppError> {
 	#[cfg(target_os = "macos")]
 	disable_touch_bar();
-	if let (Some(legacy), Some(current)) =
-		(eframe::storage_dir("cadenza"), eframe::storage_dir(APP_ID))
+	// Separate GUI preferences for portable installations and automated checks.
+	let persistence_path = std::env::var_os("AGENT_DAW_GUI_STORAGE_DIR")
+		.filter(|path| !path.is_empty())
+		.map(|dir| PathBuf::from(dir).join("app.ron"));
+	if persistence_path.is_none()
+		&& let (Some(legacy), Some(current)) =
+			(eframe::storage_dir("cadenza"), eframe::storage_dir(APP_ID))
 		&& let Err(e) = import_preferences(&legacy, &current)
 	{
 		eprintln!("{APP_NAME}: could not import desktop settings: {e}");
@@ -72,6 +94,7 @@ pub fn run(project: Option<PathBuf>) -> Result<(), AppError> {
 	}
 	let options = eframe::NativeOptions {
 		renderer: eframe::Renderer::Wgpu,
+		persistence_path,
 		viewport,
 		..Default::default()
 	};

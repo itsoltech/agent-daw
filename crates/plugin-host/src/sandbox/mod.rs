@@ -84,8 +84,6 @@ mod sync;
 use std::os::windows::io::{AsHandle, AsRawHandle, OwnedHandle};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-#[cfg(not(windows))]
-use std::process::{ChildStdin, ChildStdout};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -176,7 +174,8 @@ pub struct SandboxOptions {
 	/// Per-request deadline in offline mode (missing it is fatal: an offline
 	/// render has no reason to be late).
 	pub offline_timeout: Duration,
-	/// Deadline for control operations (load, activation, state).
+	/// Per-request deadline for control operations (load, activation, state).
+	/// Sending the request and receiving its reply share this budget.
 	pub control_timeout: Duration,
 	/// Realtime batching: the host collects this many frames (rounded down
 	/// to a multiple of the processor's `max_block`, at most 16 blocks) and
@@ -584,42 +583,24 @@ fn reap_later(child: Child) {
 
 // ------------------------------------------------------------ connection
 
+#[cfg(unix)]
+use protocol::unix::Pipes;
 #[cfg(windows)]
 use protocol::worker::Pipes;
 
-/// The control pipes of one sandbox child.
-#[cfg(not(windows))]
-struct Pipes {
-	stdin: ChildStdin,
-	stdout: ChildStdout,
-	next_id: u64,
-}
+#[cfg(not(any(unix, windows)))]
+#[derive(Clone)]
+struct Pipes;
 
-#[cfg(not(windows))]
+#[cfg(not(any(unix, windows)))]
 impl Pipes {
-	fn open(child: &mut Child) -> std::io::Result<Self> {
-		let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
-			return Err(std::io::Error::other(
-				"the sandbox process has no control pipes",
-			));
-		};
-		Ok(Self {
-			stdin,
-			stdout,
-			next_id: 0,
-		})
+	fn open(_child: &mut Child) -> std::io::Result<Self> {
+		Err(std::io::Error::other(
+			"sandboxed hosting is not implemented on this OS",
+		))
 	}
 
-	#[cfg(unix)]
-	fn request(&mut self, req: Request, timeout: Duration) -> std::io::Result<Reply> {
-		self.next_id += 1;
-		let id = self.next_id;
-		protocol::write_frame(&mut self.stdin, &protocol::Envelope { id, body: req })?;
-		protocol::read_reply_until(&mut self.stdout, id, Instant::now() + timeout)
-	}
-
-	#[cfg(not(unix))]
-	fn request(&mut self, _req: Request, _timeout: Duration) -> std::io::Result<Reply> {
+	fn request(&self, _req: Request, _timeout: Duration) -> std::io::Result<Reply> {
 		Err(std::io::Error::other(
 			"sandboxed hosting is not implemented on this OS",
 		))
@@ -642,12 +623,9 @@ impl Link {
 	}
 
 	fn request(&self, req: Request, timeout: Duration) -> std::io::Result<Reply> {
-		#[cfg(windows)]
+		// Never hold the link lock across I/O. Dropping the processor must
+		// be able to hand the child to the reaper even during an editor poll.
 		let pipes = self.lock().clone();
-		#[cfg(not(windows))]
-		let mut guard = self.lock();
-		#[cfg(not(windows))]
-		let pipes = guard.as_mut();
 		match pipes {
 			Some(p) => p.request(req, timeout),
 			None => Err(std::io::Error::new(
@@ -657,22 +635,9 @@ impl Link {
 		}
 	}
 
-	/// Asks the child to exit and drops the pipes (EOF on its stdin).
+	/// The last owner of the pipes sends Shutdown and closes stdin.
 	fn shutdown(&self) {
-		// The Windows control worker sends Shutdown when its sender closes.
-		#[cfg(windows)]
 		drop(self.lock().take());
-		#[cfg(not(windows))]
-		if let Some(mut p) = self.lock().take() {
-			p.next_id += 1;
-			let _ = protocol::write_frame(
-				&mut p.stdin,
-				&protocol::Envelope {
-					id: p.next_id,
-					body: Request::Shutdown,
-				},
-			);
-		}
 	}
 }
 
@@ -762,8 +727,6 @@ impl Connection {
 				)));
 			}
 		};
-		#[cfg(not(windows))]
-		let mut pipes = pipes;
 		let mut conn = Connection {
 			child,
 			process,
@@ -785,7 +748,6 @@ impl Connection {
 			Ok(r) => r,
 			Err(e) => {
 				let detail = describe_spawn_failure(&conn.process, e);
-				#[cfg(windows)]
 				kill_now(&conn.process);
 				drop(pipes);
 				reap_later(conn.child);

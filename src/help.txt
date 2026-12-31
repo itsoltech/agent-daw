@@ -6,7 +6,8 @@ agent-daw  •  Music production from the terminal
 
 Start
   project new NAME [--tempo 120] [--meter 4/4]      project open FILE.cdz
-  project save [FILE.cdz] [--force]                 project validate --strict
+  project save [FILE.cdz] [--force] [--preserve-plugin-state]
+  project validate --strict
   project tempo BPM [--at BEAT]                     project meter N/D [--bar N]
   marker add NAME --at BEAT                         marker list
   project list | restore EPOCH [--at-rev N] | missing | collect | relink DIR

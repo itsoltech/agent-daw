@@ -70,7 +70,9 @@ use crate::compile_hosted;
 use crate::error::EngineError;
 use crate::graph::{Audition, Graph, ScheduleSwap};
 use crate::hosting::{PluginCrash, PluginEditorSlot, PluginHosting, PluginWatch, PluginXruns};
-use crate::input::{InputFifo, InputInfo, InputMode, InputReader, InputStats, MAX_INPUT_CHANNELS};
+use crate::input::{
+	InputFifo, InputInfo, InputMode, InputReader, InputStats, MAX_INPUT_CHANNELS, StreamFault,
+};
 use crate::meter::MeterBank;
 use crate::metronome::MetronomeSettings;
 use crate::probe::{DeviceProbe, PROBE_SLOTS};
@@ -240,6 +242,7 @@ struct Shared {
 	playing: AtomicBool,
 	/// Buffer under/overruns the audio device reported (cpal `Xrun` errors).
 	device_xruns: AtomicU64,
+	output_fault: StreamFault,
 	/// Kernel id of the output callback thread, published by its first callback (0 =
 	/// not yet) so a helper thread can raise its priority.
 	audio_thread: AtomicI32,
@@ -248,6 +251,15 @@ struct Shared {
 	count_in_heard: AtomicU64,
 	count_in_beats: AtomicU32,
 	count_in_per_bar: AtomicU32,
+}
+
+impl Shared {
+	fn report_output_error(&self, kind: cpal::ErrorKind) {
+		self.output_fault.report(kind);
+		if kind == cpal::ErrorKind::Xrun {
+			self.device_xruns.fetch_add(1, Ordering::Relaxed);
+		}
+	}
 }
 
 /// Audio-thread side: owns the current graph.
@@ -432,6 +444,21 @@ fn channel_pair(sample_rate: u32) -> (Control, AudioCore) {
 			playback_ns: None,
 		},
 	)
+}
+
+impl Drop for AudioCore {
+	fn drop(&mut self) {
+		// A disconnected output may never run another block to handle EndRecord.
+		// Return the active tap (including its exact stop position), and any
+		// StartRecord still queued when the callback disappeared. Each tap owns
+		// the producer that keeps its writer alive.
+		self.retire_tap();
+		while let Ok(tap) = self.taps.pop() {
+			let _ = self.tap_garbage.push(tap);
+		}
+		self.shared
+			.report_output_error(cpal::ErrorKind::StreamInvalidated);
+	}
 }
 
 impl AudioCore {
@@ -1116,6 +1143,7 @@ pub struct Player {
 	output_device: String,
 	/// The open audio input stream and what it is.
 	input_stream: Option<cpal::Stream>,
+	input_fault: Option<Arc<StreamFault>>,
 	input_info: Option<InputInfo>,
 	input_error: Option<String>,
 	input_channels: usize,
@@ -1146,10 +1174,7 @@ pub struct VirtualDevice {
 impl VirtualDevice {
 	/// The device reports a buffer under/overrun, like cpal's `Xrun` error (tests).
 	pub fn report_xrun(&self) {
-		self.core
-			.shared
-			.device_xruns
-			.fetch_add(1, Ordering::Relaxed);
+		self.core.shared.report_output_error(cpal::ErrorKind::Xrun);
 	}
 
 	/// One callback: `input` (interleaved, the device's input channels) arrives, then
@@ -1430,6 +1455,7 @@ impl Player {
 			editors: Editors::default(),
 			output_device,
 			input_stream: None,
+			input_fault: None,
 			input_info: None,
 			input_error: None,
 			input_channels: 0,
@@ -1469,6 +1495,7 @@ impl Player {
 		}
 		self.control.send(Cmd::DetachInput)?;
 		self.input_stream = None;
+		self.input_fault = None;
 		self.input_info = None;
 		self.input_channels = 0;
 		self.input_error = None;
@@ -1497,6 +1524,7 @@ impl Player {
 		);
 		self.control.attach_input(reader)?;
 		self.input_stream = Some(open.stream);
+		self.input_fault = Some(open.fault);
 		self.input_channels = channels;
 		self.input_info = Some(open.info);
 		Ok(())
@@ -1530,6 +1558,22 @@ impl Player {
 	/// clicks: the callback was late; a larger buffer helps).
 	pub fn device_xruns(&self) -> u64 {
 		self.control.shared.device_xruns.load(Ordering::Relaxed)
+	}
+
+	/// A running stream failed and the player needs to be reopened. Poll from
+	/// the control thread, even while the transport is stopped.
+	pub fn stream_error(&self) -> Option<&'static str> {
+		if self
+			.input_fault
+			.as_ref()
+			.is_some_and(|fault| fault.failed())
+		{
+			Some("the audio input stream failed. Apply the audio settings to reconnect")
+		} else if self.control.shared.output_fault.failed() {
+			Some("the audio output stream failed. Apply the audio settings to reconnect")
+		} else {
+			None
+		}
 	}
 
 	/// Measured output latency (callback to playback), frames (0 when unknown).
@@ -1699,6 +1743,10 @@ impl Player {
 	/// `StartRecording` ("already recording") and `Configure`.
 	pub fn request_stop_recording(&mut self) -> Result<(), EngineError> {
 		self.control.shared.playing.store(false, Ordering::Relaxed);
+		if self.stream_error().is_some() {
+			// finish_recording closes the streams and retrieves the tap directly.
+			return Ok(());
+		}
 		if let Err(e) = self.control.send(Cmd::EndRecord) {
 			warn_discarded_recording(self.abandon_recording());
 			return Err(e);
@@ -1722,10 +1770,16 @@ impl Player {
 		};
 		let deadline = Instant::now() + timeout;
 		let tap = loop {
+			// An invalidation can race a user-initiated stop. Release both ends
+			// of a duplex driver here, so even a paused callback returns its tap.
+			if self.output.is_some() && self.stream_error().is_some() {
+				self.input_stream = None;
+				self.output = None;
+			}
 			if let Some(tap) = self.drain_tap_garbage(id) {
 				break tap;
 			}
-			if Instant::now() > deadline {
+			if self.control.tap_garbage.is_abandoned() || Instant::now() > deadline {
 				if let Some(rec) = self.abandon_recording() {
 					return Ok(rec);
 				}
@@ -1744,7 +1798,14 @@ impl Player {
 			.writer
 			.take()
 			.and_then(|w| w.join().ok())
-			.unwrap_or_default();
+			.ok_or_else(|| {
+				EngineError::Record("the recording writer stopped unexpectedly".into())
+			})?;
+		if self.stream_error().is_some() && output.audio.is_empty() && output.midi.is_empty() {
+			return Err(EngineError::Record(output.error.unwrap_or_else(|| {
+				"the audio stream failed before any audio or MIDI was captured".into()
+			})));
+		}
 		Ok(self.recording_from(&session, stop, output))
 	}
 
@@ -1833,6 +1894,9 @@ impl Player {
 	/// with [`Player::finish_recording`]. See [`Player::request_stop_recording`] about
 	/// the failure path.
 	pub fn request_end_recording(&mut self) -> Result<(), EngineError> {
+		if self.stream_error().is_some() {
+			return Ok(());
+		}
 		self.control.send(Cmd::EndRecord).inspect_err(|_| {
 			warn_discarded_recording(self.abandon_recording());
 		})
@@ -2616,12 +2680,7 @@ fn build<T: SizedSample + FromSample<f32>>(
 			}
 			core.fill_interleaved(data, channels)
 		},
-		move |err: cpal::Error| {
-			// Counted for the UI's xrun indicator; recovery is cpal's job.
-			if err.kind() == cpal::ErrorKind::Xrun {
-				shared.device_xruns.fetch_add(1, Ordering::Relaxed);
-			}
-		},
+		move |err: cpal::Error| shared.report_output_error(err.kind()),
 		None,
 	)
 }
@@ -2779,6 +2838,64 @@ mod tests {
 		dev.report_xrun();
 		dev.report_xrun();
 		assert_eq!(player.device_xruns(), 2);
+		assert_eq!(player.stream_error(), None);
+	}
+
+	#[test]
+	fn only_terminal_errors_invalidate_the_current_stream() {
+		use cpal::ErrorKind::*;
+		let (mut player, dev) = Player::virtual_device(48_000, 1);
+		let input = Arc::new(StreamFault::default());
+		player.input_fault = Some(input.clone());
+		for kind in [Xrun, RealtimeDenied, DeviceChanged] {
+			dev.core.shared.report_output_error(kind);
+			input.report(kind);
+			assert_eq!(player.stream_error(), None);
+		}
+		input.report(DeviceNotAvailable);
+		assert!(player.stream_error().unwrap().contains("input"));
+		player.set_audio_input(None).unwrap();
+		input.report(StreamInvalidated);
+		assert_eq!(
+			player.stream_error(),
+			None,
+			"a detached input reported late"
+		);
+		dev.core.shared.report_output_error(StreamInvalidated);
+		dev.core.shared.report_output_error(DeviceChanged);
+		assert!(player.stream_error().unwrap().contains("output"));
+		assert_eq!(player.device_xruns(), 1);
+	}
+
+	#[test]
+	fn losing_the_callback_before_start_releases_the_queued_writer() {
+		let dir = tempfile::tempdir().unwrap();
+		let (mut player, dev) = Player::virtual_device(48_000, 1);
+		let mut p = Project::new("Disconnect");
+		let mut track = Track::new("Vox", TrackKind::Audio);
+		track.input = Some(cadenza_model::TrackInput::mono(0));
+		p.tracks.push(track);
+		player.load(&p).unwrap();
+		let setup = RecordSetup::new(
+			dir.path(),
+			Tick::ZERO,
+			vec![crate::RecordTrack {
+				track: p.tracks[0].id,
+				name: "Vox".into(),
+				input: p.tracks[0].input,
+			}],
+		);
+		player.start_recording(&setup).unwrap();
+		drop(dev);
+		assert!(
+			player
+				.stop_recording()
+				.unwrap_err()
+				.to_string()
+				.contains("before any")
+		);
+		assert!(!player.is_recording());
+		assert!(dir.path().read_dir().unwrap().next().is_none());
 	}
 
 	#[test]

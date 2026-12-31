@@ -207,6 +207,9 @@ impl CadenzaApp {
 		}
 		let title = self.state.title();
 		if title != self.title {
+			if crate::gui_diagnostics() {
+				eprintln!("Agent DAW window title: {title}");
+			}
 			ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
 			self.title = title;
 		}

@@ -467,6 +467,9 @@ impl Drop for AudioEngine {
 /// What the thread re-applies after reopening the devices.
 #[derive(Default)]
 struct Kept {
+	// CPAL can only have one ASIO driver loaded in this process. Query before
+	// opening any of them, when all installed drivers are still visible.
+	asio_devices: Option<AudioDevices>,
 	midi: Option<String>,
 	midi_error: Option<String>,
 	monitor: Option<TrackId>,
@@ -507,7 +510,12 @@ fn status(player: &Player, kept: &Kept) -> DeviceStatus {
 
 /// Opens `config`'s devices and re-applies what `kept` remembers.
 fn open(config: &AudioConfig, kept: &mut Kept) -> Result<Player, String> {
+	let asio = cadenza_engine::selected_audio_host(config.host.as_deref()).ok() == Some("ASIO");
+	let drivers = asio
+		.then(|| cadenza_engine::audio_devices_for(Some("ASIO")).ok())
+		.flatten();
 	let mut player = Player::open(config).map_err(|e| e.to_string())?;
+	kept.asio_devices = drivers;
 	open_midi(&mut player, kept);
 	let _ = player.set_monitor_track(kept.monitor);
 	for &t in &kept.armed {
@@ -542,8 +550,24 @@ fn open_midi(player: &mut Player, kept: &mut Kept) {
 	}
 }
 
-fn list_devices(host: Option<String>) -> AudioEvent {
-	let audio = cadenza_engine::audio_devices_for(host.as_deref()).map_err(|e| e.to_string());
+fn device_list(
+	selected: Option<&str>,
+	asio: Option<&AudioDevices>,
+	query: impl FnOnce() -> Result<AudioDevices, String>,
+) -> Result<AudioDevices, String> {
+	if selected == Some("ASIO")
+		&& let Some(devices) = asio
+	{
+		return Ok(devices.clone());
+	}
+	query()
+}
+
+fn list_devices(host: Option<String>, asio: Option<&AudioDevices>) -> AudioEvent {
+	let selected = cadenza_engine::selected_audio_host(host.as_deref()).ok();
+	let audio = device_list(selected, asio, || {
+		cadenza_engine::audio_devices_for(host.as_deref()).map_err(|e| e.to_string())
+	});
 	let midi = cadenza_engine::midi_input_ports()
 		.map(|ports| ports.into_iter().map(|p| p.name).collect())
 		.unwrap_or_default();
@@ -557,6 +581,7 @@ fn wait_for_player(
 	rx: &Receiver<Request>,
 	kept: &mut Kept,
 	emit: &impl Fn(AudioEvent),
+	open: &impl Fn(&AudioConfig, &mut Kept) -> Result<Player, String>,
 ) -> Option<Player> {
 	loop {
 		match opened {
@@ -565,15 +590,14 @@ fn wait_for_player(
 				emit(AudioEvent::Unavailable(e));
 				// Keep draining so senders never see a closed channel mid-session; new
 				// audio settings try again.
-				opened = Err(String::new());
-				for r in rx.iter() {
+				opened = loop {
+					let r = rx.recv().ok()?;
 					match r {
 						Request::Shutdown => return None,
 						Request::Configure(config) => {
-							opened = open(&config, kept);
-							break;
+							break open(&config, kept);
 						}
-						Request::ListDevices(host) => emit(list_devices(host)),
+						Request::ListDevices(host) => emit(list_devices(host, None)),
 						Request::StartRecording(_) => emit(AudioEvent::RecordFailed(
 							tr("there is no audio device; choose one in the audio settings").into(),
 						)),
@@ -589,15 +613,22 @@ fn wait_for_player(
 						} => {
 							let _ = tx.send(Vec::new());
 						}
+						Request::MidiInput(port) => kept.midi = port,
+						Request::Monitor(track) => kept.monitor = track,
+						Request::Metronome(m) => kept.metronome = Some(m),
+						Request::LatencyOffset(frames) => kept.latency_offset = frames,
+						Request::Arm(track, on) => {
+							kept.armed.retain(|t| *t != track);
+							if on {
+								kept.armed.push(track);
+							}
+						}
 						Request::Probe(devices) => kept.probe = devices,
 						Request::MonitorFx(fx) => kept.monitor_fx = fx,
 						Request::Listen(target) => kept.listen = target,
 						_ => {}
 					}
-				}
-				if matches!(&opened, Err(e) if e.is_empty()) {
-					return None;
-				}
+				};
 			}
 		}
 	}
@@ -625,28 +656,74 @@ fn run(
 		if config.host.is_some() || config == AudioConfig::default() {
 			Err(e)
 		} else {
-			open(&AudioConfig::default(), &mut kept).map_err(|_| e)
+			let fallback = open(&AudioConfig::default(), &mut kept).map_err(|_| e.clone())?;
+			emit(AudioEvent::Error(trf(
+				"{e}; back to the default output",
+				&[("e", &e)],
+			)));
+			Ok(fallback)
 		}
 	});
-	let Some(mut player) = wait_for_player(opened, &rx, &mut kept, &emit) else {
+	run_player(rx, opened, kept, emit, open);
+}
+
+fn run_player(
+	rx: Receiver<Request>,
+	opened: Result<Player, String>,
+	mut kept: Kept,
+	emit: impl Fn(AudioEvent),
+	open: impl Fn(&AudioConfig, &mut Kept) -> Result<Player, String>,
+) {
+	let start = |opened, kept: &mut Kept| {
+		let player = wait_for_player(opened, &rx, kept, &emit, &open)?;
+		emit(AudioEvent::Ready {
+			clock: player.clock(),
+			input: player.input_stats(),
+			master: player.master_tap(),
+			midi_map: player.midi_map_monitor(),
+			status: status(&player, kept),
+		});
+		if !kept.probe.is_empty() {
+			emit(AudioEvent::Probe(player.probes()));
+		}
+		Some(player)
+	};
+	let finish_take = |player: &mut Player, keep_playing: bool| {
+		if player.is_recording() {
+			let rec = if keep_playing {
+				player.end_recording()
+			} else {
+				player.stop_recording()
+			};
+			match rec {
+				Ok(rec) => emit(AudioEvent::Recorded(Box::new(rec))),
+				Err(e) => emit(AudioEvent::RecordFailed(e.to_string())),
+			}
+		}
+	};
+	let Some(mut player) = start(opened, &mut kept) else {
 		return;
 	};
-	emit(AudioEvent::Ready {
-		clock: player.clock(),
-		input: player.input_stats(),
-		master: player.master_tap(),
-		midi_map: player.midi_map_monitor(),
-		status: status(&player, &kept),
-	});
-	if !kept.probe.is_empty() {
-		emit(AudioEvent::Probe(player.probes()));
-	}
 	let mut next_crash_poll = Instant::now() + CRASH_POLL;
 	let mut last_xruns: (u64, Vec<PluginXruns>) = (0, Vec::new());
 	let mut scheduling_sent = player.audio_scheduling().is_some();
 	let mut next_editor_poll = Instant::now() + EDITOR_POLL;
 	let mut schedules = schedules::Schedules::default();
 	loop {
+		if let Some(error) = player.stream_error() {
+			// Unavailable clears the UI's recording state. Deliver the recovered
+			// take (or an explicit failure) first, then wait for Apply. Never
+			// silently redirect a live session to another device.
+			finish_take(&mut player, false);
+			schedules = schedules::Schedules::default();
+			drop(player);
+			let Some(reopened) = start(Err(tr(error).into()), &mut kept) else {
+				return;
+			};
+			player = reopened;
+			scheduling_sent = player.audio_scheduling().is_some();
+			continue;
+		}
 		let now = Instant::now();
 		if now >= next_crash_poll {
 			next_crash_poll = now + CRASH_POLL;
@@ -816,21 +893,11 @@ fn run(
 					schedules = schedules::Schedules::default();
 					drop(player);
 					let opened = open(&config, &mut kept);
-					let Some(new_player) = wait_for_player(opened, &rx, &mut kept, &emit) else {
+					let Some(new_player) = start(opened, &mut kept) else {
 						return;
 					};
 					player = new_player;
 					scheduling_sent = player.audio_scheduling().is_some();
-					emit(AudioEvent::Ready {
-						clock: player.clock(),
-						input: player.input_stats(),
-						master: player.master_tap(),
-						midi_map: player.midi_map_monitor(),
-						status: status(&player, &kept),
-					});
-					if !kept.probe.is_empty() {
-						emit(AudioEvent::Probe(player.probes()));
-					}
 					Ok(())
 				}
 				Request::MidiInput(port) => {
@@ -885,14 +952,7 @@ fn run(
 					result
 				}
 				Request::ListDevices(host) => {
-					emit(list_devices(host));
-					emit(AudioEvent::Ready {
-						clock: player.clock(),
-						input: player.input_stats(),
-						master: player.master_tap(),
-						midi_map: player.midi_map_monitor(),
-						status: status(&player, &kept),
-					});
+					emit(list_devices(host, kept.asio_devices.as_ref()));
 					Ok(())
 				}
 				Request::StartRecording(setup) => {
@@ -903,23 +963,11 @@ fn run(
 					Ok(())
 				}
 				Request::StopRecording { keep_playing } => {
-					if player.is_recording() {
-						let rec = if keep_playing {
-							player.end_recording()
-						} else {
-							player.stop_recording()
-						};
-						match rec {
-							Ok(rec) => emit(AudioEvent::Recorded(Box::new(rec))),
-							Err(e) => emit(AudioEvent::RecordFailed(e.to_string())),
-						}
-					}
+					finish_take(&mut player, keep_playing);
 					Ok(())
 				}
 				Request::Shutdown => {
-					if player.is_recording() {
-						let _ = player.stop_recording();
-					}
+					finish_take(&mut player, false);
 					let _ = player.stop();
 					return;
 				}
@@ -928,5 +976,121 @@ fn run(
 				emit(AudioEvent::Error(e.to_string()));
 			}
 		}
+	}
+}
+
+#[cfg(test)]
+mod host_tests {
+	use super::*;
+
+	#[test]
+	fn disconnect_preserves_the_take_before_unavailable_and_accepts_the_same_settings() {
+		use cadenza_engine::RecordTrack;
+		use cadenza_model::{Track, TrackInput, TrackKind};
+		use std::cell::RefCell;
+
+		let folder = tempfile::tempdir().unwrap();
+		let mut project = Project::new("Disconnect");
+		let mut track = Track::new("Vox", TrackKind::Audio);
+		track.input = Some(TrackInput::mono(0));
+		let setup = RecordSetup::new(
+			folder.path(),
+			Tick::ZERO,
+			vec![RecordTrack {
+				track: track.id,
+				name: track.name.clone(),
+				input: track.input,
+			}],
+		);
+		project.tracks.push(track);
+		let (mut player, mut dev) = Player::virtual_device(48_000, 1);
+		player.load(&project).unwrap();
+		player.start_recording(&setup).unwrap();
+		dev.process(&mut [0.0; 512], &[0.25; 256]);
+
+		let config = AudioConfig {
+			input_enabled: true,
+			..Default::default()
+		};
+		let (tx, rx) = mpsc::channel();
+		tx.send(Request::Configure(config.clone())).unwrap();
+		tx.send(Request::Shutdown).unwrap();
+		drop(tx);
+		let (events, received) = mpsc::channel();
+		let disconnect = RefCell::new(Some(dev));
+		let (retry, _device) = Player::virtual_device(48_000, 1);
+		let retry = RefCell::new(Some(retry));
+		run_player(
+			rx,
+			Ok(player),
+			Kept::default(),
+			|event| {
+				if matches!(event, AudioEvent::Ready { .. }) {
+					drop(disconnect.borrow_mut().take());
+				}
+				events.send(event).unwrap();
+			},
+			|requested, _| {
+				assert_eq!(requested, &config);
+				Ok(retry.borrow_mut().take().expect("only one reopen"))
+			},
+		);
+		let mut events = received.try_iter();
+		assert!(matches!(events.next(), Some(AudioEvent::Ready { .. })));
+		let Some(AudioEvent::Recorded(rec)) = events.next() else {
+			panic!("missing interrupted recording");
+		};
+		assert_eq!(rec.stop, 256);
+		let mut wav = hound::WavReader::open(&rec.audio[0].file).unwrap();
+		assert_eq!(wav.duration(), 256);
+		assert!(wav.samples::<f32>().all(|s| s.unwrap() == 0.25));
+		assert!(matches!(events.next(), Some(AudioEvent::Unavailable(_))));
+		assert!(matches!(events.next(), Some(AudioEvent::Ready { .. })));
+		assert!(events.next().is_none());
+	}
+
+	#[test]
+	fn an_open_asio_driver_does_not_hide_other_installed_drivers() {
+		let mut all = AudioDevices::default();
+		for name in ["First", "Active"] {
+			all.outputs.push(cadenza_engine::AudioDeviceInfo {
+				name: name.into(),
+				is_default: name == "First",
+				channels: 2,
+				sample_rates: vec![48000],
+			});
+		}
+		assert_eq!(
+			device_list(Some("ASIO"), Some(&all), || panic!(
+				"would hide the first driver"
+			)),
+			Ok(all.clone())
+		);
+		assert_eq!(
+			device_list(Some("WASAPI"), Some(&all), || Ok(AudioDevices::default())),
+			Ok(AudioDevices::default())
+		);
+	}
+
+	#[test]
+	fn selecting_an_unavailable_host_keeps_the_worker_available_for_settings() {
+		let invalid = |name: &str| AudioConfig {
+			host: Some(name.into()),
+			..Default::default()
+		};
+		let audio = AudioEngine::start_with(invalid("missing_one"), None, None);
+		let event = || {
+			audio
+				.events
+				.recv_timeout(Duration::from_secs(8))
+				.expect("audio request answered")
+		};
+		assert!(matches!(event(), AudioEvent::Unavailable(e) if e.contains("missing_one")));
+		audio.list_devices(Some("missing_two".into()));
+		assert!(
+			matches!(event(), AudioEvent::Devices{host:Some(h), audio:Err(e),..} if h == "missing_two" && e.contains(&h))
+		);
+		audio.configure(invalid("missing_three"));
+		assert!(matches!(event(), AudioEvent::Unavailable(e) if e.contains("missing_three")));
 	}
 }

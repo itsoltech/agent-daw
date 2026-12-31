@@ -130,7 +130,6 @@ flacenc = { version = "0.5.1", default-features = false }
 tempfile = "3"
 shell-words = "1"
 sha2 = "0.11"
-rustix = { version = "1", features = ["fs"] }
 symphonia = { version = "0.6", features = ["all"] }
 rmcp = { version = "3.5", features = ["server", "macros", "transport-io"] }
 schemars = "1"
@@ -147,8 +146,11 @@ cadenza-dsp = { workspace = true }
 cadenza-theory = { workspace = true }
 cadenza-app = { workspace = true, optional = true }
 
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
 
 [profile.dev]
 debug = 0

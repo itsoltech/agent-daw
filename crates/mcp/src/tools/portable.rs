@@ -52,11 +52,19 @@ impl PendingFile {
 		let file = File::create_new(&path).map_err(|e| io(&path, e))?;
 		Ok((Self(path), file))
 	}
+
+	fn finish(mut self, dest: &Path) -> Result<(), McpError> {
+		std::fs::rename(&self.0, dest).map_err(|e| io(dest, e))?;
+		self.0.clear();
+		Ok(())
+	}
 }
 
 impl Drop for PendingFile {
 	fn drop(&mut self) {
-		let _ = std::fs::remove_file(&self.0);
+		if !self.0.as_os_str().is_empty() {
+			let _ = std::fs::remove_file(&self.0);
+		}
 	}
 }
 
@@ -142,9 +150,12 @@ fn destination(
 	dir: &Path,
 	name: &str,
 	hash: &[u8; 32],
-	reserved: &HashMap<PathBuf, [u8; 32]>,
+	reserved: &HashMap<String, Option<PathBuf>>,
 ) -> Result<(PathBuf, bool), McpError> {
-	let name = sanitize_file_name(name);
+	let mut name = sanitize_file_name(name);
+	if !portable_component(&name) {
+		name.insert(0, '_');
+	}
 	let p = Path::new(&name);
 	let stem = p
 		.file_stem()
@@ -160,18 +171,16 @@ fn destination(
 		} else {
 			dir.join(format!("{stem} ({n}){ext}"))
 		};
-		if let Some(h) = reserved.get(&candidate) {
-			if h == hash {
-				return Ok((candidate, true));
-			}
+		let known = reserved.get(&candidate.to_string_lossy().to_lowercase());
+		// Reuse existing content under its real on-disk spelling. A planned name or
+		// several existing case variants reserve the slot without choosing an alias.
+		let existing = known.and_then(Option::as_ref).unwrap_or(&candidate);
+		if existing.is_symlink() {
 			continue;
 		}
-		if candidate.is_symlink() {
-			continue;
-		}
-		if candidate.exists() {
-			if candidate.is_file() && hash_file(&candidate)? == *hash {
-				return Ok((candidate, true));
+		if known.is_some() || existing.exists() {
+			if existing.is_file() && hash_file(existing)? == *hash {
+				return Ok((existing.clone(), true));
 			}
 			continue;
 		}
@@ -193,13 +202,18 @@ pub fn plan_collect(
 	let layout = ProjectLayout::new(absolute(project_file)?);
 	let mut plan = CollectPlan::default();
 	let mut by_hash: HashMap<[u8; 32], PathBuf> = HashMap::new();
-	let mut reserved: HashMap<PathBuf, [u8; 32]> = HashMap::new();
+	let mut reserved = HashMap::new();
+	let mut indexed = HashSet::new();
 	let mut seen: HashSet<PathBuf> = HashSet::new();
 	for r in project.file_refs() {
 		if !seen.insert(r.path.clone()) {
 			continue;
 		}
-		if !r.path.is_file() {
+		let Ok(meta) = r.path.metadata() else {
+			plan.missing.push(r.path);
+			continue;
+		};
+		if !meta.is_file() {
 			plan.missing.push(r.path);
 			continue;
 		}
@@ -211,7 +225,6 @@ pub fn plan_collect(
 			plan.factory_skipped += 1;
 			continue;
 		}
-		let meta = std::fs::metadata(&r.path).map_err(|e| io(&r.path, e))?;
 		let hash = hash_file(&r.path)?;
 		if let Some(dest) = by_hash.get(&hash) {
 			plan.mapping.insert(r.path.clone(), dest.clone());
@@ -223,7 +236,18 @@ pub fn plan_collect(
 		} else {
 			layout.audio_dir()
 		};
-		check_directory(&dir)?;
+		if indexed.insert(dir.clone()) {
+			check_directory(&dir)?;
+			if dir.try_exists().map_err(|e| io(&dir, e))? {
+				for entry in std::fs::read_dir(&dir).map_err(|e| io(&dir, e))? {
+					let path = entry.map_err(|e| io(&dir, e))?.path();
+					reserved
+						.entry(path.to_string_lossy().to_lowercase())
+						.and_modify(|slot| *slot = None)
+						.or_insert(Some(path));
+				}
+			}
+		}
 		let name = if r.name.is_empty() {
 			file_name(&r.path)
 		} else {
@@ -233,7 +257,7 @@ pub fn plan_collect(
 		if exists {
 			plan.deduplicated += 1;
 		} else {
-			reserved.insert(dest.clone(), hash);
+			reserved.insert(dest.to_string_lossy().to_lowercase(), None);
 			plan.copies.push(PlannedCopy {
 				from: r.path.clone(),
 				to: dest.clone(),
@@ -275,7 +299,7 @@ pub fn run_copies(
 				c.to.display()
 			)));
 		}
-		std::fs::rename(&tmp.0, &c.to).map_err(|e| io(&c.to, e))?;
+		tmp.finish(&c.to)?;
 		progress(i + 1, plan.copies.len());
 	}
 	Ok(bytes)
@@ -646,13 +670,52 @@ fn archive_path(raw: &str) -> Option<PathBuf> {
 	(!path.as_os_str().is_empty()).then_some(path)
 }
 
-fn packed_name(name: String, names: &mut HashSet<String>) -> Result<String, McpError> {
-	if !name.split('/').all(portable_component) || !names.insert(name.to_lowercase()) {
-		return Err(McpError::Invalid(format!(
-			"Cannot pack '{name}'. Rename it to a portable name unique even on case-insensitive systems."
-		)));
+/// Reject paths that would collide on another filesystem, including a file
+/// that is also used as a parent folder. Check both packing and unpacking.
+#[derive(Default)]
+struct ArchiveNames(HashMap<String, (PathBuf, bool)>);
+
+impl ArchiveNames {
+	fn reserve(&mut self, name: &Path, dir: bool, dest_dir: Option<&Path>) -> Result<(), McpError> {
+		let mut current = PathBuf::new();
+		for part in name.components() {
+			current.push(part);
+			let is_dir = dir || current != name;
+			let key = current.to_string_lossy().to_lowercase();
+			if let Some((previous, previous_dir)) = self.0.insert(key, (current.clone(), is_dir)) {
+				if is_dir && previous_dir && previous == current {
+					continue;
+				}
+				return Err(McpError::Invalid(format!(
+					"Conflicting archive entries for '{}'. Rename duplicate files before packing.",
+					current.display()
+				)));
+			}
+			// A pre-existing symlink under the extraction folder must not redirect a write.
+			if let Some(root) = dest_dir {
+				let dest = root.join(&current);
+				if is_dir {
+					check_directory(&dest)?;
+				} else if dest.try_exists().map_err(|e| io(&dest, e))? || dest.is_symlink() {
+					return Err(McpError::Invalid(format!(
+						"'{}' already exists. Extract the archive into an empty folder.",
+						dest.display()
+					)));
+				}
+			}
+		}
+		Ok(())
 	}
-	Ok(name)
+
+	fn packed(&mut self, name: String) -> Result<String, McpError> {
+		if !name.split('/').all(portable_component) {
+			return Err(McpError::Invalid(format!(
+				"Cannot pack '{name}'. Rename it to a portable file name."
+			)));
+		}
+		self.reserve(Path::new(&name), false, None)?;
+		Ok(name)
+	}
 }
 
 /// Whether `path` names a project archive (see [`ARCHIVE_EXTENSIONS`]).
@@ -715,12 +778,9 @@ pub fn pack_project(
 		.large_file(true);
 	let zerr = |e: zip::result::ZipError| io(out, e);
 	let project_name = file_name(project_file);
-	let mut names = HashSet::new();
-	zip.start_file(
-		packed_name(format!("{top}/{project_name}"), &mut names)?,
-		options,
-	)
-	.map_err(zerr)?;
+	let mut names = ArchiveNames::default();
+	zip.start_file(names.packed(format!("{top}/{project_name}"))?, options)
+		.map_err(zerr)?;
 	zip.write_all(json.as_bytes()).map_err(|e| io(out, e))?;
 	let mut files = 1;
 	let mut bytes = json.len() as u64;
@@ -768,17 +828,14 @@ pub fn pack_project(
 			.components()
 			.map(|c| c.as_os_str().to_string_lossy().into_owned())
 			.collect();
-		zip.start_file(
-			packed_name(format!("{top}/{}", rel.join("/")), &mut names)?,
-			options,
-		)
-		.map_err(zerr)?;
+		zip.start_file(names.packed(format!("{top}/{}", rel.join("/")))?, options)
+			.map_err(zerr)?;
 		let mut f = File::open(path).map_err(|e| io(path, e))?;
 		bytes += std::io::copy(&mut f, &mut zip).map_err(|e| io(path, e))?;
 		files += 1;
 	}
 	zip.finish().map_err(zerr)?;
-	std::fs::rename(&tmp.0, out).map_err(|e| io(out, e))?;
+	tmp.finish(out)?;
 	let outside = project
 		.file_refs()
 		.into_iter()
@@ -795,39 +852,6 @@ pub fn pack_project(
 		bytes,
 		outside,
 	})
-}
-
-/// Check file/directory conflicts and equivalent spellings before creating anything.
-/// A pre-existing symlink under the extraction folder must not redirect a write.
-fn check_targets(dest_dir: &Path, targets: &[(usize, PathBuf, bool)]) -> Result<(), McpError> {
-	let mut seen = HashMap::new();
-	for (_, name, dir) in targets {
-		let mut current = PathBuf::new();
-		for part in name.components() {
-			current.push(part);
-			let is_dir = *dir || current != *name;
-			let key = current.to_string_lossy().to_lowercase();
-			if let Some((previous, previous_dir)) = seen.insert(key, (current.clone(), is_dir)) {
-				if is_dir && previous_dir && previous == current {
-					continue;
-				}
-				return Err(McpError::Invalid(format!(
-					"Conflicting archive entries for '{}'. Rename duplicate files before packing.",
-					current.display()
-				)));
-			}
-			let dest = dest_dir.join(&current);
-			if is_dir {
-				check_directory(&dest)?;
-			} else if dest.try_exists().map_err(|e| io(&dest, e))? || dest.is_symlink() {
-				return Err(McpError::Invalid(format!(
-					"'{}' already exists. Extract the archive into an empty folder.",
-					dest.display()
-				)));
-			}
-		}
-	}
-	Ok(())
 }
 
 /// Extracts an archive made by [`pack_project`] (or any zip holding a `.cdz`)
@@ -882,7 +906,10 @@ pub fn unpack_project(archive: &Path, dest_dir: &Path) -> Result<PathBuf, McpErr
 			archive.display()
 		)));
 	};
-	check_targets(dest_dir, &targets)?;
+	let mut names = ArchiveNames::default();
+	for (_, name, dir) in &targets {
+		names.reserve(name, *dir, Some(dest_dir))?;
+	}
 	std::fs::create_dir_all(dest_dir).map_err(|e| io(dest_dir, e))?;
 	for (i, name, dir) in targets {
 		let dest = dest_dir.join(name);
@@ -939,4 +966,40 @@ pub fn audio_dir(session_path: Option<&Path>) -> Option<PathBuf> {
 /// Where collected samples go (`Samples/` of its folder) — `None` when unsaved.
 pub fn samples_dir(session_path: Option<&Path>) -> Option<PathBuf> {
 	session_path.map(|p| ProjectLayout::new(p).root.join(SAMPLES_DIR))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use cadenza_core::Tick;
+	use cadenza_model::{Clip, Track, TrackKind};
+
+	#[test]
+	fn incremental_collect_reserves_existing_names_and_reuses_identical_audio() {
+		let tmp = tempfile::tempdir().unwrap();
+		let dir = tmp.path().join("Song/Audio");
+		std::fs::create_dir_all(&dir).unwrap();
+		let existing = dir.join("Lead.wav");
+		std::fs::write(&existing, b"first").unwrap();
+		let file = tmp.path().join("Song/Song.cdz");
+		let collect = |name: &str, data: &[u8]| {
+			let source = tmp.path().join(name);
+			std::fs::write(&source, data).unwrap();
+			let mut track = Track::new("Vocal", TrackKind::Audio);
+			track
+				.clips
+				.push(Clip::audio("Lead", Tick::ZERO, Tick(960), &source));
+			let mut project = Project::new("Song");
+			project.tracks.push(track);
+			let plan = plan_collect(&project, &file, true, tmp.path()).unwrap();
+			run_copies(&plan, |_, _| {}).unwrap();
+			(plan.mapping[&source].clone(), plan.deduplicated)
+		};
+		assert_eq!(collect("Lead.wav", b"first"), (existing.clone(), 1));
+		assert_eq!(collect("lead.wav", b"first"), (existing.clone(), 1));
+		let second = dir.join("lead (2).wav");
+		assert_eq!(collect("lead.wav", b"second"), (second.clone(), 0));
+		assert_eq!(std::fs::read(existing).unwrap(), b"first");
+		assert_eq!(std::fs::read(second).unwrap(), b"second");
+	}
 }

@@ -11,6 +11,7 @@
 //!   window is imaginary), so editor plumbing is testable headless; setting
 //!   `CADENZA_TEST_GUI_EMBED=1` withdraws floating support, and the embedded
 //!   mode then creates a real 300x200 X11 child window (needs a display).
+//! - Windows and macOS offer an embedded editor with a real HWND or NSView.
 //! - Showing the editor registers a 10 ms host timer (timer-support). On its
 //!   first tick the plugin scripts a GUI edit: it asks for a parameter flush
 //!   and outputs `gesture begin(0)`, `value(0, -6 dB)`, `gesture end(0)` from
@@ -47,6 +48,16 @@ use clack_plugin::events::spaces::CoreEventSpace;
 use clack_plugin::prelude::*;
 use clack_plugin::stream::{InputStream, OutputStream};
 use clack_plugin::utils::Cookie;
+
+#[cfg(any(windows, target_os = "macos"))]
+mod native_editor;
+
+#[cfg(windows)]
+const GUI_API: GuiApiType<'static> = GuiApiType::WIN32;
+#[cfg(target_os = "macos")]
+const GUI_API: GuiApiType<'static> = GuiApiType::COCOA;
+#[cfg(not(any(windows, target_os = "macos")))]
+const GUI_API: GuiApiType<'static> = GuiApiType::X11;
 
 const GAIN: u32 = 0;
 const CLOSE: u32 = 1;
@@ -135,6 +146,8 @@ struct Gui {
 	size: (u32, u32),
 	#[cfg(target_os = "linux")]
 	x11: Option<x11::ChildWindow>,
+	#[cfg(any(windows, target_os = "macos"))]
+	child: Option<native_editor::Child>,
 }
 
 pub struct MainThread<'a> {
@@ -230,7 +243,8 @@ impl PluginAudioPortsImpl for MainThread<'_> {
 }
 
 fn floating_allowed() -> bool {
-	std::env::var_os("CADENZA_TEST_GUI_EMBED").is_none()
+	cfg!(not(any(windows, target_os = "macos")))
+		&& std::env::var_os("CADENZA_TEST_GUI_EMBED").is_none()
 }
 
 impl MainThread<'_> {
@@ -244,17 +258,14 @@ impl MainThread<'_> {
 
 impl PluginGuiImpl for MainThread<'_> {
 	fn is_api_supported(&self, configuration: GuiConfiguration) -> bool {
-		// Exactly one of floating/embedded is "supported" at a time, so tests
-		// control which one the host picks (now that it prefers embedding)
-		// through the same env var: by default only the imaginary floating
-		// window is offered (headless-testable); `CADENZA_TEST_GUI_EMBED=1`
-		// withdraws it and offers the real embedded window instead.
-		configuration.api_type == GuiApiType::X11 && configuration.is_floating == floating_allowed()
+		// On X11 the environment selects the headless floating fixture or
+		// the real embedded editor. Native desktop tests always embed.
+		configuration.api_type == GUI_API && configuration.is_floating == floating_allowed()
 	}
 
 	fn get_preferred_api(&self) -> Option<GuiConfiguration<'_>> {
 		Some(GuiConfiguration {
-			api_type: GuiApiType::X11,
+			api_type: GUI_API,
 			is_floating: floating_allowed(),
 		})
 	}
@@ -314,6 +325,10 @@ impl PluginGuiImpl for MainThread<'_> {
 		if let Some(child) = &gui.x11 {
 			child.resize(size.width, size.height);
 		}
+		#[cfg(any(windows, target_os = "macos"))]
+		if let Some(child) = &gui.child {
+			child.resize(size.width, size.height);
+		}
 		Ok(())
 	}
 
@@ -335,11 +350,25 @@ impl PluginGuiImpl for MainThread<'_> {
 			);
 			Ok(())
 		}
-		#[cfg(not(target_os = "linux"))]
+		#[cfg(any(windows, target_os = "macos"))]
+		{
+			#[cfg(windows)]
+			let parent = window.as_win32_hwnd();
+			#[cfg(target_os = "macos")]
+			let parent = window.as_cocoa_nsview();
+			let parent = parent.ok_or(PluginError::Message("unexpected native window API"))?;
+			// SAFETY: the host keeps the parent valid through gui.destroy.
+			gui.child = Some(
+				unsafe { native_editor::Child::attach(parent) }
+					.ok_or(PluginError::Message("cannot attach the native child view"))?,
+			);
+			Ok(())
+		}
+		#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
 		{
 			let _ = window;
 			Err(PluginError::Message(
-				"embedding is only implemented on Linux",
+				"no embedded fixture for this platform",
 			))
 		}
 	}
@@ -405,6 +434,12 @@ impl PluginTimerImpl for MainThread<'_> {
 			{
 				let _ = self.set_size(size);
 			}
+		}
+		#[cfg(target_os = "macos")]
+		if tick > 2
+			&& let Some(child) = &self.gui.borrow().child
+		{
+			child.close_if_requested();
 		}
 		if self.shared.get(CLOSE) > 0.5 && !embedded {
 			self.shown.set(false);

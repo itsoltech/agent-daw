@@ -5,9 +5,9 @@
 //! file, writes the descriptors as JSON and exits. Crashes, non-zero exits and
 //! timeouts become blocklist entries in the catalog.
 
-use std::io::Read;
+use std::io::{self, PipeReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -107,6 +107,95 @@ fn describe_exit(status: std::process::ExitStatus) -> String {
 	}
 }
 
+// We own the only read end. Read just the bytes already queued, without
+// waiting for EOF: a plugin's helper may keep its inherited stderr for hours.
+#[cfg(unix)]
+fn available(pipe: &PipeReader) -> usize {
+	use std::os::fd::AsRawFd;
+	let mut bytes: libc::c_int = 0;
+	// SAFETY: a live pipe descriptor and a writable int for FIONREAD.
+	if unsafe { libc::ioctl(pipe.as_raw_fd(), libc::FIONREAD, &mut bytes) } == 0 {
+		bytes.max(0) as usize
+	} else {
+		0
+	}
+}
+
+#[cfg(windows)]
+fn available(pipe: &PipeReader) -> usize {
+	use std::os::windows::io::AsRawHandle;
+	use std::ptr::null_mut;
+	use windows_sys::Win32::System::Pipes::PeekNamedPipe;
+	let mut bytes = 0;
+	// SAFETY: a live pipe handle, no data buffer, and one writable DWORD.
+	let ok = unsafe {
+		PeekNamedPipe(
+			pipe.as_raw_handle(),
+			null_mut(),
+			0,
+			null_mut(),
+			&mut bytes,
+			null_mut(),
+		)
+	};
+	if ok != 0 { bytes as usize } else { 0 }
+}
+
+#[cfg(not(any(unix, windows)))]
+fn available(_: &PipeReader) -> usize {
+	0
+}
+
+const STDERR_TAIL: usize = 4096;
+
+fn drain_stderr(pipe: &mut PipeReader, tail: &mut Vec<u8>) -> bool {
+	// Recheck the deadline between batches even with a continuous writer.
+	let mut left = available(pipe).min(1 << 20);
+	let mut buf = [0; STDERR_TAIL];
+	let mut progress = false;
+	while left > 0 {
+		let take = left.min(buf.len());
+		let Ok(n) = pipe.read(&mut buf[..take]) else {
+			break;
+		};
+		if n == 0 {
+			break;
+		}
+		progress = true;
+		left -= n;
+		tail.drain(..(tail.len() + n).saturating_sub(STDERR_TAIL));
+		tail.extend_from_slice(&buf[..n]);
+	}
+	progress
+}
+
+fn wait_for_scanner(
+	mut child: Child,
+	mut pipe: PipeReader,
+	timeout: Duration,
+) -> io::Result<Option<(ExitStatus, Vec<u8>)>> {
+	let deadline = Instant::now() + timeout;
+	let mut tail = Vec::new();
+	loop {
+		match child.try_wait() {
+			Ok(Some(status)) => {
+				drain_stderr(&mut pipe, &mut tail);
+				return Ok(Some((status, tail)));
+			}
+			Ok(None) if Instant::now() < deadline => {
+				if !drain_stderr(&mut pipe, &mut tail) {
+					std::thread::sleep(Duration::from_millis(2));
+				}
+			}
+			result => {
+				let _ = child.kill();
+				let _ = child.wait();
+				return result.map(|_| None);
+			}
+		}
+	}
+}
+
 /// Scans one plugin file in a child process. The child writes its JSON result
 /// to a temporary file (not stdout, which plugins may pollute with logging).
 pub fn scan_in_subprocess(
@@ -121,56 +210,33 @@ pub fn scan_in_subprocess(
 		use std::os::windows::process::CommandExt;
 		command.creation_flags(0x08000000); // CREATE_NO_WINDOW
 	}
-	let mut child = command
+	let (reader, writer) = io::pipe()
+		.map_err(|e| ScanFailure::Spawn(format!("cannot pipe scanner diagnostics: {e}")))?;
+	let child = command
 		.arg(plugin)
 		.arg("--output")
 		.arg(&output)
 		.stdin(Stdio::null())
 		.stdout(Stdio::null())
-		.stderr(Stdio::piped())
+		.stderr(if cfg!(any(unix, windows)) {
+			writer.into()
+		} else {
+			Stdio::null()
+		})
 		.spawn()
 		.map_err(|e| ScanFailure::Spawn(format!("cannot run '{}': {e}", scanner.display())))?;
 
-	// Drain stderr concurrently so a chatty plugin cannot block on a full pipe.
-	let stderr = child.stderr.take();
-	let reader = std::thread::spawn(move || {
-		let mut buf = Vec::new();
-		if let Some(mut s) = stderr {
-			let _ = s.read_to_end(&mut buf);
-		}
-		buf
-	});
-
-	let deadline = Instant::now() + timeout;
-	let status = loop {
-		match child.try_wait() {
-			Ok(Some(status)) => break Some(status),
-			Ok(None) if Instant::now() >= deadline => {
-				let _ = child.kill();
-				let _ = child.wait();
-				break None;
-			}
-			Ok(None) => std::thread::sleep(Duration::from_millis(10)),
-			Err(e) => {
-				let _ = child.kill();
-				let _ = std::fs::remove_file(&output);
-				return Err(ScanFailure::Spawn(format!(
-					"waiting for scanner failed: {e}"
-				)));
-			}
-		}
+	drop(command);
+	let status = wait_for_scanner(child, reader, timeout);
+	let result = match &status {
+		Ok(Some((s, _))) if s.success() => std::fs::read(&output).ok(),
+		_ => None,
 	};
-	// A hung plugin may have spawned grandchildren holding stderr open, so do
-	// not wait for the reader after a timeout.
-	let stderr = if status.is_some() {
-		reader.join().unwrap_or_default()
-	} else {
-		Vec::new()
-	};
-	let result = std::fs::read(&output);
 	let _ = std::fs::remove_file(&output);
 
-	let Some(status) = status else {
+	let Some((status, stderr)) =
+		status.map_err(|e| ScanFailure::Spawn(format!("waiting for scanner failed: {e}")))?
+	else {
 		return Err(ScanFailure::Plugin(format!(
 			"timed out after {:.0} s while loading (the plugin hung)",
 			timeout.as_secs_f64()
@@ -188,7 +254,7 @@ pub fn scan_in_subprocess(
 		return Err(ScanFailure::Plugin(with_detail(describe_exit(status))));
 	}
 	let bytes = result
-		.map_err(|_| ScanFailure::Plugin(with_detail("scanner produced no result".into())))?;
+		.ok_or_else(|| ScanFailure::Plugin(with_detail("scanner produced no result".into())))?;
 	serde_json::from_slice(&bytes)
 		.map_err(|e| ScanFailure::Plugin(format!("scanner output was not valid JSON: {e}")))
 }
@@ -202,6 +268,44 @@ mod tests {
 		assert_eq!(tail_text(b"abc\ndef", 3), "def");
 		assert_eq!(tail_text("ééé".as_bytes(), 3), "é");
 		assert_eq!(tail_text(b"  \n", 10), "");
+	}
+
+	#[cfg(any(unix, windows))]
+	#[test]
+	fn scanner_keeps_only_the_tail_and_does_not_wait_for_inherited_stderr() {
+		use std::io::Write;
+		const ROLE: &str = "AGENT_DAW_TEST_SCANNER_LOG";
+		if std::env::var_os(ROLE).is_some() {
+			let mut log = io::stderr().lock();
+			log.write_all(&vec![b'x'; 1024 * 1024]).unwrap();
+			log.write_all("final diagnostic 音\n".as_bytes()).unwrap();
+			return;
+		}
+
+		let (reader, writer) = io::pipe().unwrap();
+		let child = Command::new(std::env::current_exe().unwrap())
+			.args([
+				"--exact",
+				"scanner::tests::scanner_keeps_only_the_tail_and_does_not_wait_for_inherited_stderr",
+			])
+			.env(ROLE, "child")
+			.stdout(Stdio::null())
+			.stderr(writer.try_clone().unwrap())
+			.spawn()
+			.unwrap();
+		// Hold an extra writer like a grandchild. Release it even if a regression
+		// waits for EOF, so the test fails instead of hanging the test runner.
+		let (tx, rx) = std::sync::mpsc::channel();
+		let waiter = std::thread::spawn(move || {
+			let _ = tx.send(wait_for_scanner(child, reader, Duration::from_secs(8)));
+		});
+		let result = rx.recv_timeout(Duration::from_secs(10));
+		drop(writer);
+		waiter.join().unwrap();
+		let (status, tail) = result.unwrap().unwrap().unwrap();
+		assert!(status.success());
+		assert_eq!(tail.len(), STDERR_TAIL);
+		assert!(tail_text(&tail, 400).ends_with("final diagnostic 音"));
 	}
 
 	#[test]

@@ -13,8 +13,8 @@
 //! Component state is the gain and mute values (normalized, f64 LE); the
 //! controller state is the 4 bytes `CTRL`.
 //!
-//! Editor: `createView("editor")` returns a view that accepts
-//! `X11EmbedWindowID` parents (it draws nothing). Once attached it registers a
+//! Editor: `createView("editor")` accepts `X11EmbedWindowID` on Linux and
+//! attaches a child HWND or NSView on Windows or macOS. It registers a
 //! 10 ms timer on the frame's `IRunLoop`; the first tick scripts a GUI edit
 //! (`beginEdit(0)`, `performEdit(0, -6 dB)`, `endEdit(0)` on the component
 //! handler), the second asks the frame to resize the view to 320x240.
@@ -32,6 +32,16 @@ use vst3::Steinberg::Linux::{IRunLoop, IRunLoopTrait, ITimerHandler, ITimerHandl
 use vst3::Steinberg::Vst::*;
 use vst3::Steinberg::*;
 use vst3::{Class, ComPtr, ComRef, ComWrapper, uid};
+
+#[cfg(any(windows, target_os = "macos"))]
+mod native_editor;
+
+#[cfg(windows)]
+use vst3::Steinberg::kPlatformTypeHWND as PLATFORM_TYPE;
+#[cfg(target_os = "macos")]
+use vst3::Steinberg::kPlatformTypeNSView as PLATFORM_TYPE;
+#[cfg(not(any(windows, target_os = "macos")))]
+use vst3::Steinberg::kPlatformTypeX11EmbedWindowID as PLATFORM_TYPE;
 
 const LATENCY: u32 = 32;
 
@@ -322,6 +332,8 @@ struct ViewState {
 	view: Cell<*mut IPlugView>,
 	ticks: Cell<u32>,
 	size: Cell<(i32, i32)>,
+	#[cfg(any(windows, target_os = "macos"))]
+	child: RefCell<Option<native_editor::Child>>,
 }
 
 struct ViewTimer(Rc<ViewState>);
@@ -356,6 +368,13 @@ impl ITimerHandlerTrait for ViewTimer {
 					unsafe { frame.resizeView(s.view.get(), &mut rect) };
 				}
 			}
+			#[cfg(target_os = "macos")]
+			_ => {
+				if let Some(child) = &*s.child.borrow() {
+					child.close_if_requested();
+				}
+			}
+			#[cfg(not(target_os = "macos"))]
 			_ => {}
 		}
 	}
@@ -384,7 +403,7 @@ impl GainView {
 
 impl IPlugViewTrait for GainView {
 	unsafe fn isPlatformTypeSupported(&self, r#type: FIDString) -> tresult {
-		let wanted = unsafe { std::ffi::CStr::from_ptr(kPlatformTypeX11EmbedWindowID) };
+		let wanted = unsafe { std::ffi::CStr::from_ptr(PLATFORM_TYPE) };
 		if !r#type.is_null() && unsafe { std::ffi::CStr::from_ptr(r#type) } == wanted {
 			kResultTrue
 		} else {
@@ -396,6 +415,18 @@ impl IPlugViewTrait for GainView {
 		if parent.is_null() {
 			return kInvalidArgument;
 		}
+		#[cfg(any(windows, target_os = "macos"))]
+		{
+			if unsafe { self.isPlatformTypeSupported(_type) } != kResultTrue {
+				return kInvalidArgument;
+			}
+			// SAFETY: the host supplies a parent of the checked platform
+			// type and keeps it alive until removed().
+			let Some(child) = (unsafe { native_editor::Child::attach(parent) }) else {
+				return kResultFalse;
+			};
+			*self.state.child.borrow_mut() = Some(child);
+		}
 		if let Some(run_loop) = self.run_loop() {
 			unsafe { run_loop.registerTimer(self.timer_ptr(), 10) };
 		}
@@ -406,6 +437,8 @@ impl IPlugViewTrait for GainView {
 		if let Some(run_loop) = self.run_loop() {
 			unsafe { run_loop.unregisterTimer(self.timer_ptr()) };
 		}
+		#[cfg(any(windows, target_os = "macos"))]
+		self.state.child.take();
 		kResultOk
 	}
 
@@ -443,6 +476,11 @@ impl IPlugViewTrait for GainView {
 		}
 		let r = unsafe { *size };
 		self.state.size.set((r.right - r.left, r.bottom - r.top));
+		#[cfg(any(windows, target_os = "macos"))]
+		if let Some(child) = &*self.state.child.borrow() {
+			let (width, height) = self.state.size.get();
+			child.resize(width as u32, height as u32);
+		}
 		kResultOk
 	}
 

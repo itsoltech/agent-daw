@@ -1,4 +1,5 @@
 /target
+/crates/*/target/
 *.wav
 !tests/fixtures/*.wav
 __pycache__/

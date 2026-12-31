@@ -95,7 +95,7 @@ pub(crate) struct WirePreset {
 	pub category: String,
 }
 
-pub(crate) fn write_frame(out: &mut impl Write, msg: &impl Serialize) -> std::io::Result<()> {
+fn encode_frame(msg: &impl Serialize) -> std::io::Result<Vec<u8>> {
 	// Reserve the prefix so a large plugin state only needs one frame buffer.
 	let mut frame = vec![0u8; 4];
 	serde_json::to_writer(&mut frame, msg).map_err(std::io::Error::other)?;
@@ -104,7 +104,11 @@ pub(crate) fn write_frame(out: &mut impl Write, msg: &impl Serialize) -> std::io
 		return Err(std::io::Error::other("control message too large"));
 	}
 	frame[..4].copy_from_slice(&(len as u32).to_le_bytes());
-	out.write_all(&frame)?;
+	Ok(frame)
+}
+
+pub(crate) fn write_frame(out: &mut impl Write, msg: &impl Serialize) -> std::io::Result<()> {
+	out.write_all(&encode_frame(msg)?)?;
 	out.flush()
 }
 
@@ -139,83 +143,219 @@ pub(crate) fn read_frame<T: for<'de> Deserialize<'de>>(
 	parse(&body)
 }
 
-/// Reads the reply to request `id`, skipping late replies to earlier
-/// requests, giving up at `deadline`.
+/// Unix host endpoints. Only the parent's ends are nonblocking. In particular
+/// the child still reads ordinary framed requests from stdin, with no preamble.
 #[cfg(unix)]
-pub(crate) fn read_reply_until(
-	input: &mut std::process::ChildStdout,
-	id: u64,
-	deadline: Instant,
-) -> std::io::Result<Reply> {
-	loop {
-		let frame: Envelope<Reply> = read_frame_until(input, deadline)?;
-		if frame.id == id {
-			return Ok(frame.body);
+pub(super) mod unix {
+	use super::*;
+	use std::io::{self, ErrorKind};
+	use std::os::fd::{AsRawFd, RawFd};
+	use std::process::{Child, ChildStdin, ChildStdout};
+	use std::sync::{Arc, Mutex, TryLockError};
+
+	#[derive(Clone)]
+	pub(crate) struct Pipes(Arc<Mutex<Channel>>);
+
+	struct Channel {
+		stdin: Option<ChildStdin>,
+		stdout: ChildStdout,
+		id: u64,
+		pending: Option<Incoming>,
+	}
+
+	impl Pipes {
+		pub(crate) fn open(child: &mut Child) -> io::Result<Self> {
+			let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+				return Err(io::Error::other("the sandbox process has no control pipes"));
+			};
+			Self::from_stdio(stdin, stdout)
+		}
+
+		pub(super) fn from_stdio(stdin: ChildStdin, stdout: ChildStdout) -> io::Result<Self> {
+			for fd in [stdin.as_raw_fd(), stdout.as_raw_fd()] {
+				// SAFETY: both descriptors are live, owned parent pipe ends.
+				unsafe {
+					let flags = libc::fcntl(fd, libc::F_GETFL);
+					if flags < 0 || libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) < 0 {
+						return Err(io::Error::last_os_error());
+					}
+				}
+			}
+			Ok(Self(Arc::new(Mutex::new(Channel {
+				stdin: Some(stdin),
+				stdout,
+				id: 0,
+				pending: None,
+			}))))
+		}
+
+		pub(crate) fn request(&self, req: Request, timeout: Duration) -> io::Result<Reply> {
+			let deadline = Instant::now() + timeout;
+			// Count contention with an editor poll against the same deadline.
+			let mut channel = loop {
+				match self.0.try_lock() {
+					Ok(lock) => break lock,
+					Err(TryLockError::Poisoned(_)) => return Err(ErrorKind::BrokenPipe.into()),
+					Err(TryLockError::WouldBlock) => {
+						std::thread::sleep(remaining(deadline)?.min(Duration::from_millis(1)));
+					}
+				}
+			};
+			channel.request(req, deadline)
 		}
 	}
-}
 
-/// Reads one frame from a pipe, giving up at `deadline` (host side: a hung
-/// child must not hang the caller).
-#[cfg(unix)]
-pub(crate) fn read_frame_until<T: for<'de> Deserialize<'de>>(
-	input: &mut std::process::ChildStdout,
-	deadline: Instant,
-) -> std::io::Result<T> {
-	let mut header = [0u8; 4];
-	read_exact_until(input, &mut header, deadline)?;
-	let mut body = vec![0u8; frame_len(header)?];
-	read_exact_until(input, &mut body, deadline)?;
-	parse(&body)
-}
+	impl Channel {
+		fn request(&mut self, req: Request, deadline: Instant) -> io::Result<Reply> {
+			// A previous editor poll may have timed out mid-reply. Drain it
+			// before sending more data so both pipes cannot fill at once.
+			if self.pending.is_some() {
+				self.receive(deadline)?;
+			}
+			remaining(deadline)?;
+			let out = self.stdin.as_mut().ok_or(ErrorKind::BrokenPipe)?;
+			let id = self.id.wrapping_add(1);
+			let frame = encode_frame(&Envelope { id, body: req })?;
+			let mut sent = 0;
+			while sent < frame.len() {
+				match transfer(out.as_raw_fd(), libc::POLLOUT, deadline, || {
+					out.write(&frame[sent..])
+				}) {
+					Ok(n) => sent += n,
+					Err(e) => {
+						// Never append a request or Shutdown to a truncated frame.
+						if sent != 0 {
+							self.stdin.take();
+						}
+						return Err(e);
+					}
+				}
+			}
+			drop(frame);
+			self.id = id;
+			let reply = self.receive(deadline)?;
+			// A large reply may finish decoding after the deadline. The frame
+			// is complete, so a later request can proceed immediately.
+			remaining(deadline)?;
+			Ok(reply)
+		}
 
-#[cfg(unix)]
-fn read_exact_until(
-	input: &mut std::process::ChildStdout,
-	mut buf: &mut [u8],
-	deadline: Instant,
-) -> std::io::Result<()> {
-	use std::os::fd::AsRawFd;
-	let fd = input.as_raw_fd();
-	while !buf.is_empty() {
+		fn receive(&mut self, deadline: Instant) -> io::Result<Reply> {
+			let pending = self.pending.get_or_insert_default();
+			let result = pending.read(&mut self.stdout, self.id, deadline);
+			// Only a timeout leaves a reply that can be resumed.
+			if let Err(e) = &result {
+				if e.kind() == ErrorKind::TimedOut {
+					return result;
+				}
+				self.stdin.take();
+			}
+			self.pending = None;
+			result
+		}
+	}
+
+	impl Drop for Channel {
+		fn drop(&mut self) {
+			// A single best-effort, nonblocking write. EOF and the reaper
+			// cover a full pipe, an unfinished exchange or a hung child.
+			if self.id != 0
+				&& self.pending.is_none()
+				&& let Some(out) = &mut self.stdin
+				&& let Ok(frame) = encode_frame(&Envelope {
+					id: self.id.wrapping_add(1),
+					body: Request::Shutdown,
+				}) {
+				let _ = out.write(&frame);
+			}
+		}
+	}
+
+	#[derive(Default)]
+	struct Incoming {
+		header: [u8; 4],
+		header_read: usize,
+		body: Vec<u8>,
+		body_read: usize,
+	}
+
+	impl Incoming {
+		fn read(
+			&mut self,
+			input: &mut ChildStdout,
+			id: u64,
+			deadline: Instant,
+		) -> io::Result<Reply> {
+			let mut fill = |bytes: &mut [u8], offset: &mut usize| -> io::Result<()> {
+				while *offset < bytes.len() {
+					*offset += transfer(input.as_raw_fd(), libc::POLLIN, deadline, || {
+						input.read(&mut bytes[*offset..])
+					})?;
+				}
+				Ok(())
+			};
+			fill(&mut self.header, &mut self.header_read)?;
+			self.body.resize(frame_len(self.header)?, 0);
+			fill(&mut self.body, &mut self.body_read)?;
+			let reply: Envelope<Reply> = parse(&self.body)?;
+			if reply.id != id {
+				return Err(io::Error::new(
+					ErrorKind::InvalidData,
+					"wrong sandbox reply id",
+				));
+			}
+			Ok(reply.body)
+		}
+	}
+
+	fn remaining(deadline: Instant) -> io::Result<Duration> {
 		let left = deadline.saturating_duration_since(Instant::now());
 		if left.is_zero() {
-			return Err(std::io::Error::new(
-				std::io::ErrorKind::TimedOut,
+			return Err(io::Error::new(
+				ErrorKind::TimedOut,
 				"the sandboxed plugin did not answer in time",
 			));
 		}
-		let mut pfd = libc::pollfd {
-			fd,
-			events: libc::POLLIN,
-			revents: 0,
-		};
-		let ms = left.as_millis().clamp(1, i32::MAX as u128) as libc::c_int;
-		// SAFETY: one valid pollfd.
-		let r = unsafe { libc::poll(&mut pfd, 1, ms) };
-		if r < 0 {
-			let e = std::io::Error::last_os_error();
-			if e.kind() == std::io::ErrorKind::Interrupted {
-				continue;
+		Ok(left)
+	}
+
+	/// Try nonblocking I/O first. Readiness alone does not bound a large
+	/// blocking write, and neither partial progress nor EINTR resets the clock.
+	fn transfer(
+		fd: RawFd,
+		events: libc::c_short,
+		deadline: Instant,
+		mut attempt: impl FnMut() -> io::Result<usize>,
+	) -> io::Result<usize> {
+		loop {
+			remaining(deadline)?;
+			match attempt() {
+				Ok(0) if events == libc::POLLOUT => return Err(ErrorKind::WriteZero.into()),
+				Ok(0) => {
+					return Err(io::Error::new(
+						ErrorKind::UnexpectedEof,
+						"the sandbox process closed its control channel",
+					));
+				}
+				Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+				Err(e) if e.kind() == ErrorKind::WouldBlock => {}
+				result => return result,
 			}
-			return Err(e);
-		}
-		if r == 0 {
-			continue;
-		}
-		match input.read(buf) {
-			Ok(0) => {
-				return Err(std::io::Error::new(
-					std::io::ErrorKind::UnexpectedEof,
-					"the sandbox process closed its control channel",
-				));
+			let mut pfd = libc::pollfd {
+				fd,
+				events,
+				revents: 0,
+			};
+			let ms = remaining(deadline)?.as_millis().clamp(1, i32::MAX as u128) as libc::c_int;
+			// SAFETY: one valid pollfd for the duration of this call.
+			if unsafe { libc::poll(&mut pfd, 1, ms) } < 0 {
+				let e = io::Error::last_os_error();
+				if e.kind() != ErrorKind::Interrupted {
+					return Err(e);
+				}
 			}
-			Ok(n) => buf = &mut buf[n..],
-			Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-			Err(e) => return Err(e),
 		}
 	}
-	Ok(())
 }
 
 /// Default deadline for control operations (plugin load, state, activation).
@@ -372,6 +512,54 @@ pub(super) mod worker {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[cfg(unix)]
+	#[test]
+	fn unix_retains_partial_replies_across_editor_timeouts() {
+		use std::os::fd::OwnedFd;
+
+		let (mut requests, out) = std::io::pipe().unwrap();
+		let (input, mut replies) = std::io::pipe().unwrap();
+		let pipes = unix::Pipes::from_stdio(OwnedFd::from(out).into(), OwnedFd::from(input).into())
+			.unwrap();
+		let stale = encode_frame(&Envelope {
+			id: 1,
+			body: Reply::default(),
+		})
+		.unwrap();
+		// Time out twice in the same frame, first in the header, then the
+		// body. No new request should be sent until that reply is drained.
+		for part in [&stale[..2], &stale[2..7]] {
+			replies.write_all(part).unwrap();
+			let err = pipes
+				.request(Request::EditorPoll, Duration::from_millis(25))
+				.unwrap_err();
+			assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+		}
+		replies.write_all(&stale[7..]).unwrap();
+		write_frame(
+			&mut replies,
+			&Envelope {
+				id: 2,
+				body: Reply {
+					state: Some("fresh".into()),
+					..Reply::default()
+				},
+			},
+		)
+		.unwrap();
+		let reply = pipes
+			.request(Request::SaveState, Duration::from_secs(1))
+			.unwrap();
+		assert_eq!(reply.state.as_deref(), Some("fresh"));
+		drop(pipes);
+
+		// Unix starts with the first envelope and ends with a best-effort Shutdown.
+		let mut next = || read_frame::<Envelope<Request>>(&mut requests).unwrap().body;
+		assert!(matches!(next(), Request::EditorPoll));
+		assert!(matches!(next(), Request::SaveState));
+		assert!(matches!(next(), Request::Shutdown));
+	}
 
 	#[test]
 	fn an_unexpected_reply_id_breaks_the_control_channel() {

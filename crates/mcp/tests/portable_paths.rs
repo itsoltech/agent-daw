@@ -112,6 +112,32 @@ fn windows_paths_stay_external_and_search_leaves_tied_matches_unresolved() {
 }
 
 #[test]
+fn collected_sample_names_work_on_case_insensitive_systems() {
+	let temp = tempfile::tempdir().unwrap();
+	let root = temp.path();
+	let mut sampler = Device::builtin("sampler", "Sampler");
+	for (i, name) in ["Kick.wav", "KICK.wav", "CON.wav"].iter().enumerate() {
+		let file = root.join(format!("{i}.wav"));
+		fs::write(&file, [i as u8]).unwrap();
+		let mut zone = SampleZone::full_keyboard(file, 60);
+		zone.sample.name = name.to_string();
+		sampler.zones.push(zone);
+	}
+	let mut p = Project::new("Tour");
+	p.tracks
+		.push(Track::new("Drums", TrackKind::Instrument).with_instrument(sampler));
+	let file = root.join("Tour/Tour.cdz");
+	let plan = plan_collect(&p, &file, true, root).unwrap();
+	run_copies(&plan, |_, _| {}).unwrap();
+	for (i, name) in ["Kick.wav", "KICK (2).wav", "_CON.wav"].iter().enumerate() {
+		assert_eq!(
+			fs::read(root.join("Tour/Samples").join(name)).unwrap(),
+			[i as u8]
+		);
+	}
+}
+
+#[test]
 fn unsafe_zip_entries_are_rejected_before_writing_any_media() {
 	let temp = tempfile::tempdir().unwrap();
 	let root = temp.path();
@@ -128,6 +154,7 @@ fn unsafe_zip_entries_are_rejected_before_writing_any_media() {
 		"Tour/Trailing. ",
 		r"Tour\Audio\a.wav",
 		"Tour/Audio/A.wav",
+		"Tour/audio/b.wav",
 		"Tour/Audio/a.wav/child",
 	] {
 		write_zip(

@@ -5,7 +5,7 @@
 //! idle (transport stopped). Display-dependent tests live in
 //! `editor_display.rs`.
 
-// Plugin editors are X11-only for now (`EDITORS_SUPPORTED`).
+// The floating fixture is X11-specific. Windows and macOS use editor_native.rs.
 #![cfg(all(unix, not(target_os = "macos")))]
 
 mod common;
