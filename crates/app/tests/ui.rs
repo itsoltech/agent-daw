@@ -280,6 +280,212 @@ fn clip_notes(h: &Harness<'_, CadenzaApp>, clip: cadenza_core::ClipId) -> Vec<ca
 	n
 }
 
+#[test]
+fn humanize_compares_without_editing_and_commits_the_selected_take_once() {
+	use cadenza_app::state::humanize::Audition;
+	let (mut h, clip) = fl_piano();
+	let before = clip_notes(&h, clip);
+	let id = before[1].id;
+	h.state_mut().state.view.piano.select([id], false);
+	h.set_size(vec2(960.0, 600.0));
+	h.run_steps(4);
+	let action = h.get_by_label("Humanize");
+	let quantize = h.get_by_label("Quantize");
+	assert!(quantize.rect().right() <= action.rect().left());
+	assert!(action.rect().right() < 960.0);
+	action.click();
+	h.run_steps(4);
+	let clicked = |h: &mut Harness<'_, CadenzaApp>, label: &str| {
+		h.get_by_label(label).click();
+		h.run_steps(3);
+	};
+	assert_eq!(h.state().state.humanize_current(), Audition::A);
+	assert_eq!(h.state().state.humanize_selection(), [id].into());
+	clicked(&mut h, "Whole clip");
+	assert!(h.state().state.humanize_selection().is_empty());
+	clicked(&mut h, "Selection");
+	clicked(&mut h, "B");
+	let seed = h.state().state.humanize_settings(Audition::B).seed;
+	clicked(&mut h, "Play");
+	assert!(h.state().state.play_intent());
+	clicked(&mut h, "Regenerate");
+	assert_ne!(seed, h.state().state.humanize_settings(Audition::B).seed);
+	clicked(&mut h, "Original");
+	assert_eq!(h.state().state.humanize_current(), Audition::Original);
+	assert!(h.state().state.play_intent());
+	clicked(&mut h, "Stop");
+	assert!(!h.state().state.play_intent());
+	h.key_press(Key::Delete);
+	h.key_press(Key::F7);
+	h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+	h.run_steps(3);
+	assert!(h.state().state.view.panels.visible(PanelKind::PianoRoll));
+	assert_eq!(clip_notes(&h, clip), before);
+	clicked(&mut h, "B");
+	let planned = h.state().state.humanize_plan(Audition::B).unwrap();
+	assert_eq!(planned.stats.selected, 1);
+	assert!(h.get_by_label("Apply B").rect().bottom() < 600.0);
+	clicked(&mut h, "Apply B");
+	assert!(!h.state().state.humanize_open());
+	let after = clip_notes(&h, clip);
+	assert_eq!(before[0], after[0]);
+	assert_eq!(before[2], after[2]);
+	assert_ne!(before[1], after[1]);
+	assert_eq!(
+		after[1].velocity,
+		planned.patches[0].velocity.unwrap_or(before[1].velocity)
+	);
+	h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+	h.run_steps(3);
+	assert_eq!(clip_notes(&h, clip), before);
+}
+
+#[test]
+fn humanize_invalidation_does_not_send_modal_keys_to_the_editor() {
+	for (mods, key) in [
+		(Modifiers::NONE, Key::Delete),
+		(Modifiers::COMMAND, Key::Z),
+		(Modifiers::NONE, Key::Space),
+	] {
+		let (mut h, clip) = fl_piano();
+		let notes = clip_notes(&h, clip);
+		h.state_mut().state.view.piano.select([notes[1].id], false);
+		h.get_by_label("Humanize").click();
+		h.run_steps(4);
+		assert!(h.state().state.humanize_open());
+		if key == Key::Space {
+			h.get_by_label("Play").click();
+			h.run_steps(3);
+			assert!(h.state().state.play_intent());
+		}
+		h.state()
+			.state
+			.session()
+			.document_mut()
+			.execute(cadenza_model::Command::SetTempo {
+				tick: Tick::ZERO,
+				bpm: 93.0,
+			})
+			.unwrap();
+		// The session changes in the very frame receiving the keystroke.
+		// key_press_modifiers would first deliver a separate modifiers-only frame.
+		h.event(egui::Event::Key {
+			key,
+			modifiers: mods,
+			pressed: true,
+			repeat: false,
+			physical_key: None,
+		});
+		h.run_steps(4);
+		assert!(!h.state().state.humanize_open());
+		assert_eq!(h.state().state.project().tempo.points()[0].bpm, 93.0);
+		assert_eq!(clip_notes(&h, clip), notes);
+		assert!(!h.state().state.play_intent());
+	}
+}
+
+#[test]
+fn humanize_select_all_on_trimmed_link_keeps_hidden_notes_and_editor_selection() {
+	let (mut h, clip) = fl_piano();
+	let mut project = h.state().state.project().clone();
+	let track = project
+		.tracks
+		.iter_mut()
+		.find(|t| t.name == "Keys")
+		.unwrap();
+	let source = track.clips.iter_mut().find(|c| c.id == clip).unwrap();
+	source.link = Some(cadenza_core::LinkId::new());
+	let mut longer = source.clone();
+	longer.id = cadenza_core::ClipId::new();
+	longer.start = Tick(128 * PPQ);
+	source.length = Tick(2 * PPQ);
+	track.clips.push(longer);
+	h.state_mut()
+		.state
+		.load_document(cadenza_model::Document::new(project), None);
+	assert!(h.state_mut().state.open_piano_roll(clip));
+	h.state_mut().state.view.panels.focus = Some(PanelKind::PianoRoll);
+	h.run_steps(3);
+	h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+	h.run_steps(3);
+	let selected = h.state().state.view.piano.selected.clone();
+	let hidden = clip_notes(&h, clip)[2].clone();
+	assert!(!h.state_mut().state.open_humanize(clip, [hidden.id].into()));
+	for label in ["Humanize", "Whole clip", "Selection"] {
+		h.get_by_label(label).click();
+		h.run_steps(4);
+		assert!(h.state().state.humanize_open());
+	}
+	assert_eq!(h.state().state.humanize_selection().len(), 2);
+	assert_eq!(h.state().state.view.piano.selected, selected);
+	h.get_by_label("Apply A").click();
+	h.run_steps(3);
+	assert_eq!(clip_notes(&h, clip)[2], hidden);
+}
+
+#[test]
+fn humanize_escape_closes_without_changing_the_clip_or_selection() {
+	let (mut h, clip) = fl_piano();
+	let before = clip_notes(&h, clip);
+	let undo = h.state().state.undo_label().map(str::to_owned);
+	h.get_by_label("Humanize").click();
+	h.run_steps(4);
+	assert_eq!(
+		h.state()
+			.state
+			.humanize_plan(cadenza_app::state::humanize::Audition::A)
+			.unwrap()
+			.stats
+			.selected,
+		3
+	);
+	h.get_by_label("Regenerate").click();
+	h.run_steps(2);
+	h.key_press(Key::Escape);
+	h.run_steps(3);
+	assert!(!h.state().state.humanize_open());
+	assert_eq!(clip_notes(&h, clip), before);
+	assert_eq!(h.state().state.undo_label(), undo.as_deref());
+	assert!(h.state().state.view.piano.selected.is_empty());
+}
+
+#[test]
+#[ignore]
+fn render_humanize_screens() {
+	let Some(dir) = std::env::var_os("CADENZA_SCREENSHOT_DIR").map(PathBuf::from) else {
+		return;
+	};
+	std::fs::create_dir_all(&dir).unwrap();
+	let mut app = app();
+	let clip = app
+		.state
+		.project()
+		.tracks
+		.iter()
+		.find(|t| t.name == "Keys")
+		.unwrap()
+		.clips
+		.iter()
+		.find(|c| c.is_midi())
+		.unwrap()
+		.id;
+	assert!(app.state.open_piano_roll(clip));
+	let mut h = app_harness(app, vec2(1280.0, 720.0), true);
+	shot(&mut h, &dir, "humanize-toolbar");
+	h.get_by_label("Humanize").click();
+	h.run_steps(8);
+	shot(&mut h, &dir, "humanize-a");
+	h.get_by_label("B").click();
+	h.run_steps(3);
+	assert_eq!(
+		h.state().state.humanize_current(),
+		cadenza_app::state::humanize::Audition::B
+	);
+	h.set_size(vec2(960.0, 600.0));
+	h.run_steps(6);
+	shot(&mut h, &dir, "humanize-b");
+}
+
 /// Screen position of beat `beat` (relative to the clip) on `pitch`'s row.
 fn note_pos(
 	h: &Harness<'_, CadenzaApp>,

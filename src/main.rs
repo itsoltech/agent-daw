@@ -3,6 +3,7 @@ mod analysis;
 mod args;
 mod edit;
 mod export;
+mod humanize;
 mod live;
 mod mcp;
 mod mixer;
@@ -79,6 +80,7 @@ async fn dispatch(ctx: &mut Context, args: &[String]) -> Result<Value> {
             export::run(ctx, args).await
         }
         ("project" | "marker", _) => project::run(ctx, args),
+        ("humanize", _) => humanize::run(ctx, args).await,
         ("snapshot", _) => refs::run(ctx, args).await,
         ("inspect", id)
             if !["@i", "@f", "@d", "builtin:", "clap:", "vst3:"]
@@ -129,6 +131,7 @@ async fn apply(ctx: &mut Context, args: &[String]) -> Result<Value> {
                     _,
                 )
                 | ("project", "tempo" | "meter")
+                | ("humanize", "apply")
                 | ("audio", "import" | "info") => {}
                 _ => bail!("{cmd} {sub} cannot be batched"),
             }

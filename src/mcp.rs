@@ -1,5 +1,6 @@
 //! Stdio exposes the exact same transaction entry point as the CLI. No shell is run.
 use crate::{args::Request, failure, request};
+use cadenza_model::humanize::Profile;
 use rmcp::{
     ServerHandler, ServiceExt,
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
@@ -35,6 +36,159 @@ struct Batch {
     rev: u64,
     epoch: u64,
     request_id: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum Action {
+    Preview,
+    Compare,
+    Apply,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Humanize {
+    action: Action,
+    /// MIDI clip reference from daw_snapshot, e.g. @c1.
+    clip: String,
+    /// Start with these defaults, then override individual controls.
+    profile: Option<Profile>,
+    seed: Option<u64>,
+    /// Overall strength 0..1. Zero preserves the original notes.
+    amount: Option<f64>,
+    /// Maximum random timing variation in milliseconds, 0..60.
+    timing_ms: Option<f64>,
+    /// Maximum random velocity variation, 0..40 MIDI units.
+    velocity: Option<u8>,
+    /// Constant timing shift in milliseconds, -80..80.
+    bias_ms: Option<f64>,
+    /// Delay odd sixteenths by a fraction of half a step, 0..0.75.
+    swing: Option<f64>,
+    /// Strength of the profile's accent pattern, 0..1.
+    accents: Option<f64>,
+    /// Length variation in percent, 0..40.
+    length_pct: Option<f64>,
+    /// Total spread in milliseconds, -100..100. Negative plays high notes first.
+    strum_ms: Option<f64>,
+    /// Boom bap only. Shift GM snare hits in milliseconds, -50..50.
+    snare_ms: Option<f64>,
+    /// Share timing variation across simultaneous notes.
+    group_chords: Option<bool>,
+    /// Boom bap only. Keep the first kick of the bar on the beat.
+    protect_downbeat: Option<bool>,
+    /// Restrict to these note references, e.g. ["@n1","@n2"]. Intersects pitch and range.
+    ids: Option<Vec<String>>,
+    pitch: Option<u8>,
+    /// Clip-local start in quarter notes, inclusive.
+    from: Option<f64>,
+    /// Clip-local end in quarter notes, exclusive.
+    to: Option<f64>,
+    /// Compare only. Use this preset for B, otherwise copy the controls from A.
+    b_profile: Option<Profile>,
+    /// Compare only. Defaults to A's seed plus one.
+    b_seed: Option<u64>,
+    /// Compare only. Individual B controls have the same units and ranges as A.
+    b_amount: Option<f64>,
+    b_timing_ms: Option<f64>,
+    b_velocity: Option<u8>,
+    b_bias_ms: Option<f64>,
+    b_swing: Option<f64>,
+    b_accents: Option<f64>,
+    b_length_pct: Option<f64>,
+    b_strum_ms: Option<f64>,
+    b_snare_ms: Option<f64>,
+    b_group_chords: Option<bool>,
+    b_protect_downbeat: Option<bool>,
+    /// Compare only. Optional new directory for three loudness-matched full-mix WAVs.
+    out: Option<String>,
+    /// Audio render start, absolute project quarter notes. Requires out.
+    start: Option<f64>,
+    /// Audio render end, absolute project quarter notes. Requires out.
+    end: Option<f64>,
+    /// Skip this many changes in the report only.
+    offset: Option<usize>,
+    /// Show 1..1024 changes per performance, default 32.
+    limit: Option<usize>,
+    /// Project generation from the preview. Required for apply.
+    epoch: Option<u64>,
+    /// Project revision from the preview. Required for apply.
+    rev: Option<u64>,
+    request_id: Option<String>,
+}
+
+impl Humanize {
+    fn command(self) -> Result<Command, &'static str> {
+        let action = match self.action {
+            Action::Preview => "preview",
+            Action::Compare => "compare",
+            Action::Apply if self.epoch.is_some() && self.rev.is_some() => "apply",
+            Action::Apply => return Err("apply requires epoch and rev from the preview"),
+        };
+        if self.clip.starts_with("--") {
+            return Err("expected a MIDI clip reference");
+        }
+        let mut argv = vec!["humanize".into(), action.into(), self.clip];
+        if let Some(ids) = self.ids {
+            if ids.is_empty() {
+                return Err("ids must contain at least one note");
+            }
+            argv.extend(ids.into_iter().map(|id| format!("--id={id}")));
+        }
+        // Keep values in one token, including filenames that look like flags.
+        for (flag, profile) in [("--profile", self.profile), ("--b-profile", self.b_profile)] {
+            if let Some(p) = profile {
+                argv.push(format!("{flag}={}", p.id()));
+            }
+        }
+        macro_rules! options {
+            ($($name:ident),+) => {$(
+                if let Some(v) = self.$name {
+                    argv.push(format!("--{}={v}", stringify!($name).replace('_', "-")));
+                }
+            )+};
+        }
+        options!(
+            seed,
+            amount,
+            timing_ms,
+            velocity,
+            bias_ms,
+            swing,
+            accents,
+            length_pct,
+            strum_ms,
+            snare_ms,
+            group_chords,
+            protect_downbeat,
+            pitch,
+            from,
+            to,
+            b_seed,
+            b_amount,
+            b_timing_ms,
+            b_velocity,
+            b_bias_ms,
+            b_swing,
+            b_accents,
+            b_length_pct,
+            b_strum_ms,
+            b_snare_ms,
+            b_group_chords,
+            b_protect_downbeat,
+            out,
+            start,
+            end,
+            offset,
+            limit
+        );
+        Ok(Command {
+            argv,
+            epoch: self.epoch,
+            rev: self.rev,
+            request_id: self.request_id,
+        })
+    }
 }
 
 impl Studio {
@@ -93,6 +247,18 @@ impl Studio {
         }
         argv.extend(cmd.argv);
         self.call(argv).await
+    }
+
+    #[tool(
+        description = "Preview or compare MIDI performances without editing. Send data.apply, data.a.apply or data.b.apply back to daw_humanize to commit one take as one undo step. Use daw_command [\"humanize\", \"profiles\"] for preset defaults."
+    )]
+    async fn daw_humanize(&self, Parameters(input): Parameters<Humanize>) -> CallToolResult {
+        match input.command() {
+            Ok(cmd) => self.daw_command(Parameters(cmd)).await,
+            Err(message) => {
+                CallToolResult::structured_error(failure(crate::error(2, message), (0, 0)))
+            }
+        }
     }
 
     #[tool(

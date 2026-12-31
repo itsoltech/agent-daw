@@ -141,6 +141,7 @@ pub async fn execute(home: &Path, r: &Request, position: &mut (u64, u64)) -> Res
     // still observe the last committed version while a render/record is running.
     let reader = r.id.is_none()
         && (matches!(cmd, "snapshot" | "diff" | "history" | "tools")
+            || (cmd == "humanize" && matches!(sub, "preview" | "compare" | "profiles"))
             || (cmd == "project" && sub == "list"));
     let tx = conn.transaction_with_behavior(if reader {
         TransactionBehavior::Deferred
@@ -175,8 +176,9 @@ pub async fn execute(home: &Path, r: &Request, position: &mut (u64, u64)) -> Res
         ));
     }
     let fresh = cmd == "project" && matches!(sub, "new" | "open" | "restore");
-    let available_without_project =
-        matches!(cmd, "devices" | "plugin" | "tools") || (cmd == "project" && sub == "list");
+    let available_without_project = matches!(cmd, "devices" | "plugin" | "tools")
+        || (cmd == "project" && sub == "list")
+        || (cmd == "humanize" && sub == "profiles");
     if head.epoch == 0 && !fresh && !available_without_project {
         return Err(error(
             10,
@@ -213,6 +215,15 @@ pub async fn execute(home: &Path, r: &Request, position: &mut (u64, u64)) -> Res
     };
     ctx.refresh();
     let old_key = ctx.session.change_key();
+    if reader && cmd == "humanize" && sub == "compare" {
+        // Rendering three takes may take minutes. Release the read lock now
+        // that we have an isolated snapshot. Apply checks its epoch and revision.
+        tx.commit()?;
+        let data = crate::humanize::run(&mut ctx, args).await?;
+        return Ok(json!({
+            "ok":true, "epoch":head.epoch, "rev":head.rev, "changed":false, "data":data
+        }));
+    }
     let data = match (cmd, sub) {
         ("project", "list") => {
             ensure!(args.len() == 2, "usage: project list");

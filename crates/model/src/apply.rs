@@ -13,7 +13,7 @@
 //!   routes targeting it.
 //! - MIDI assignments follow the automation lanes: removed with the target they move.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use cadenza_core::{MeterChange, ParamAddress, ParamTarget, Tick, TrackId};
 
@@ -961,6 +961,15 @@ pub(crate) fn apply(project: &mut Project, cmd: &Command) -> Result<Vec<Command>
 			let mut ids = HashSet::with_capacity(patches.len());
 			let mut updated = Vec::with_capacity(patches.len());
 			let mut inverse = Vec::with_capacity(patches.len());
+			// A performance preview can patch every note on each slider move.
+			// Index once for batches, but keep small piano-roll edits allocation-light.
+			let index = (patches.len() > 8).then(|| {
+				existing
+					.iter()
+					.enumerate()
+					.map(|(i, n)| (n.id, i))
+					.collect::<HashMap<_, _>>()
+			});
 			for patch in patches {
 				if !ids.insert(patch.id) {
 					return Err(ModelError::DuplicateNoteId {
@@ -968,14 +977,15 @@ pub(crate) fn apply(project: &mut Project, cmd: &Command) -> Result<Vec<Command>
 						note: patch.id,
 					});
 				}
-				let old =
-					existing
-						.iter()
-						.find(|n| n.id == patch.id)
-						.ok_or(ModelError::NoteNotFound {
-							clip: *clip,
-							note: patch.id,
-						})?;
+				let i = match &index {
+					Some(index) => index.get(&patch.id).copied(),
+					None => existing.iter().position(|n| n.id == patch.id),
+				}
+				.ok_or(ModelError::NoteNotFound {
+					clip: *clip,
+					note: patch.id,
+				})?;
+				let old = &existing[i];
 				let new = Note {
 					id: old.id,
 					pitch: patch.pitch.unwrap_or(old.pitch),
@@ -1000,13 +1010,11 @@ pub(crate) fn apply(project: &mut Project, cmd: &Command) -> Result<Vec<Command>
 					pressure: patch.pressure.as_ref().map(|_| old.pressure.clone()),
 					timbre: patch.timbre.as_ref().map(|_| old.timbre.clone()),
 				});
-				updated.push(new);
+				updated.push((i, new));
 			}
 			let target = midi_notes_mut(project, *clip)?;
-			for new in updated {
-				if let Some(n) = target.iter_mut().find(|n| n.id == new.id) {
-					*n = new;
-				}
+			for (i, new) in updated {
+				target[i] = new;
 			}
 			sort_notes(target);
 			sync_link(project, *clip);

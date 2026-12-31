@@ -332,8 +332,10 @@ impl PianoUi {
 				.piano
 				.frame(&t.clip, g.grid.width(), g.grid.height());
 		}
-		self.wheel_velocity(ui, state, &g, &t);
-		self.navigate(ui, state, &g);
+		if !state.humanize_open() {
+			self.wheel_velocity(ui, state, &g, &t);
+			self.navigate(ui, state, &g);
+		}
 		if state.is_playing() && self.gesture.is_none() && self.erase.is_none() {
 			state.view.piano.timeline.follow_mode(
 				state.view.follow,
@@ -528,15 +530,132 @@ impl PianoUi {
 			r.bottom() - 0.5,
 			Stroke::new(1.0, theme::BORDER),
 		);
+		// Pin the edit actions on the right. Long clip names, translations and side
+		// panels can all make the tools overflow, even after folding to glyphs.
+		let inner = r.shrink2(vec2(10.0, 0.0));
+		let mut actions = ui.new_child(
+			egui::UiBuilder::new()
+				.max_rect(inner)
+				.layout(egui::Layout::right_to_left(egui::Align::Center)),
+		);
+		actions.set_clip_rect(r);
+		self.toolbar_actions(&mut actions, state, t, r.width() >= 1500.0);
+		let left = inner.with_max_x((actions.min_rect().left() - 6.0).max(inner.left()));
 		let mut bar = ui.new_child(
 			egui::UiBuilder::new()
-				.max_rect(r.shrink2(vec2(10.0, 0.0)))
+				.max_rect(left)
 				.layout(egui::Layout::left_to_right(egui::Align::Center)),
 		);
-		bar.set_clip_rect(r);
+		bar.set_clip_rect(left);
 		bar.spacing_mut().item_spacing.x = 6.0;
-		let fold = piano_fold(&bar, r.width());
-		self.toolbar_rest(&mut bar, state, t, fold);
+		let fold = piano_fold(&bar, left.width());
+		egui::ScrollArea::horizontal()
+			.id_salt("piano-roll-tools")
+			.scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+			.show(&mut bar, |ui| {
+				self.toolbar_rest(ui, state, t, fold);
+			});
+	}
+
+	fn toolbar_actions(
+		&mut self,
+		ui: &mut Ui,
+		state: &mut AppState,
+		t: Option<&Target>,
+		count: bool,
+	) {
+		ui.spacing_mut().item_spacing.x = 4.0;
+		if ui
+			.add(
+				egui::Button::new(RichText::new("×").size(15.0).color(theme::TEXT_DIM))
+					.frame(false),
+			)
+			.on_hover_text(tr("Close the piano roll (F7)"))
+			.clicked()
+		{
+			state.close_piano_roll();
+		}
+		let maximized = state.view.panels.maximized == Some(PanelKind::PianoRoll);
+		if ui
+			.add(
+				egui::Button::new(
+					RichText::new(if maximized { "🗗" } else { "🗖" })
+						.size(13.0)
+						.color(theme::TEXT_DIM),
+				)
+				.frame(false),
+			)
+			.on_hover_text(if maximized {
+				tr("Restore the layout (F11)")
+			} else {
+				tr("Maximize the piano roll (F11)")
+			})
+			.clicked()
+		{
+			state
+				.view
+				.panels
+				.toggle_maximize_panel(PanelKind::PianoRoll);
+		}
+		let Some(t) = t else {
+			return;
+		};
+		arrange::toolbar_divider(ui);
+		let zoom = |ui: &mut Ui, label: &str, tip: &str| {
+			arrange::toolbar_chip(ui, false, label, None, theme::BG_WIDGET, theme::TEXT)
+				.on_hover_text(tip)
+				.clicked()
+		};
+		if zoom(ui, "+", tr("Zoom in (Ctrl+wheel)")) {
+			state.view.piano.timeline.zoom_around(1.5, self.width * 0.5);
+		}
+		if zoom(ui, "−", tr("Zoom out (Ctrl+wheel)")) {
+			state
+				.view
+				.piano
+				.timeline
+				.zoom_around(1.0 / 1.5, self.width * 0.5);
+		}
+		if zoom(ui, tr("Fit"), tr("Zoom to the clip")) {
+			state.view.piano.frame(&t.clip, self.width, self.height);
+		}
+		arrange::toolbar_divider(ui);
+		if filled_chip(ui, tr("Humanize"), None)
+			.on_hover_text(tr(
+				"Preview timing, velocity and length changes on the selected notes or the whole clip",
+			))
+			.clicked()
+		{
+			self.release(state);
+			self.pan = false;
+			self.control = None;
+			self.note_stroke = None;
+			self.wheel_velocity = None;
+			if state.open_humanize(t.clip.id, state.view.piano.selected.clone()) {
+				super::humanize::audition(state, crate::state::humanize::Audition::A);
+			}
+		}
+		if filled_chip(ui, tr("Quantize"), Some("Q"))
+			.on_hover_text(tr(
+				"Move the selected notes (or all) onto the snap grid (Q / Ctrl+Q)",
+			))
+			.clicked()
+		{
+			quantize(state);
+		}
+		if count {
+			let n = state.view.piano.selected.len();
+			let total = t.clip.notes().len();
+			ui.label(
+				RichText::new(if n == 0 {
+					trf("{total} notes", &[("total", &total)])
+				} else {
+					trf("{n} of {total} selected", &[("n", &n), ("total", &total)])
+				})
+				.font(theme::small())
+				.color(theme::TEXT_DIM),
+			);
+		}
 	}
 
 	/// The piano roll toolbar's content at `fold` (picked by [`piano_fold`]).
@@ -622,85 +741,6 @@ impl PianoUi {
 		{
 			v.velocity_lane = !lanes;
 		}
-		ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-			ui.spacing_mut().item_spacing.x = 4.0;
-			if ui
-				.add(
-					egui::Button::new(RichText::new("×").size(15.0).color(theme::TEXT_DIM))
-						.frame(false),
-				)
-				.on_hover_text(tr("Close the piano roll (F7)"))
-				.clicked()
-			{
-				state.close_piano_roll();
-			}
-			let maximized = state.view.panels.maximized == Some(PanelKind::PianoRoll);
-			if ui
-				.add(
-					egui::Button::new(
-						RichText::new(if maximized { "🗗" } else { "🗖" })
-							.size(13.0)
-							.color(theme::TEXT_DIM),
-					)
-					.frame(false),
-				)
-				.on_hover_text(if maximized {
-					tr("Restore the layout (F11)")
-				} else {
-					tr("Maximize the piano roll (F11)")
-				})
-				.clicked()
-			{
-				state
-					.view
-					.panels
-					.toggle_maximize_panel(PanelKind::PianoRoll);
-			}
-			let Some(t) = t else {
-				return;
-			};
-			arrange::toolbar_divider(ui);
-			let zoom = |ui: &mut Ui, label: &str, tip: &str| {
-				arrange::toolbar_chip(ui, false, label, None, theme::BG_WIDGET, theme::TEXT)
-					.on_hover_text(tip)
-					.clicked()
-			};
-			if zoom(ui, "+", tr("Zoom in (Ctrl+wheel)")) {
-				state.view.piano.timeline.zoom_around(1.5, self.width * 0.5);
-			}
-			if zoom(ui, "−", tr("Zoom out (Ctrl+wheel)")) {
-				state
-					.view
-					.piano
-					.timeline
-					.zoom_around(1.0 / 1.5, self.width * 0.5);
-			}
-			if zoom(ui, tr("Fit"), tr("Zoom to the clip")) {
-				state.view.piano.frame(&t.clip, self.width, self.height);
-			}
-			arrange::toolbar_divider(ui);
-			if filled_chip(ui, tr("Quantize"), Some("Q"))
-				.on_hover_text(tr(
-					"Move the selected notes (or all) onto the snap grid (Q / Ctrl+Q)",
-				))
-				.clicked()
-			{
-				quantize(state);
-			}
-			if !compact {
-				let n = state.view.piano.selected.len();
-				let total = t.clip.notes().len();
-				ui.label(
-					RichText::new(if n == 0 {
-						trf("{total} notes", &[("total", &total)])
-					} else {
-						trf("{n} of {total} selected", &[("n", &n), ("total", &total)])
-					})
-					.font(theme::small())
-					.color(theme::TEXT_DIM),
-				);
-			}
-		});
 	}
 
 	fn grid(&mut self, ui: &mut Ui, state: &mut AppState, g: &Geometry, t: &Target) {
@@ -2725,27 +2765,18 @@ fn ruler(ui: &mut Ui, state: &mut AppState, g: &Geometry, t: &Target) {
 }
 
 /// The piano roll toolbar's fold: the tool chips' [`arrange::ToolFold`], and whether
-/// everything else (the F7 key, the clip selector, scale/ghost labels, the selected-note
-/// count) also drops to its narrowest form.
+/// everything else (the F7 key, the clip selector, scale/ghost labels) also drops to its narrowest form.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct PianoFold {
 	tools: arrange::ToolFold,
 	compact: bool,
 }
 
-/// Picks the piano roll toolbar's fold from the width actually available, in this
-/// language's own metrics, not a window-size tier: below 1320 px the toolbar's other labels
-/// (the F7 key, the clip selector, scale/ghost labels, the selected-note count) drop to
-/// their narrowest form; independently, the tool chips (Draw/Paint/Select/Slice) measure
-/// their own "glyph name" width ([`arrange::chip_width`]) and fold their key, then their
-/// name, when a translation needs more room than is left for them. Pure text measurement —
-/// nothing here is drawn, so trying a fold never touches the accessibility tree.
+/// The width here already excludes the pinned edit actions. Reserve space for
+/// the title, clip selector, snap, key, ghosts and events before fitting the tools.
 fn piano_fold(ui: &Ui, width: f32) -> PianoFold {
-	let compact = width < 1320.0;
-	// Conservative estimate of everything else in the row (title, clip selector, snap/key
-	// chips, ghosts/events, zoom, Quantize, note count) at its narrowest or widest form, so
-	// in practice only the tools' own measured width decides whether they fold further.
-	let reserve = if compact { 260.0 } else { 520.0 };
+	let compact = width < 1070.0;
+	let reserve = if compact { 570.0 } else { 720.0 };
 	let available = (width - reserve).max(0.0);
 	let spacing = ui.spacing().item_spacing.x.max(2.0);
 	let tools: [(&str, &str, &str); 5] = Tool::ALL.map(|t| (t.glyph(), t.name(), t.key()));

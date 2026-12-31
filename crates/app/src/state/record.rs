@@ -494,6 +494,8 @@ impl AppState {
 		if self.is_recording() || self.ai_locked() {
 			return;
 		}
+		// Recording owns the loop and may install its own live MIDI schedules.
+		self.cancel_humanize();
 		// Pattern mode with nothing armed records into the pattern's track.
 		if self.project().armed.is_empty()
 			&& let (config, _) = self.transport_config()

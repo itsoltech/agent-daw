@@ -74,12 +74,22 @@ Poniższy przykład tworzy nowy projekt bez dodatkowych wtyczek. Nuty zapisano j
 
 `master --dry-run` mierzy proponowane ustawienia na kopii. Pomiń `--dry-run`, żeby zastosować wynik spełniający zadany poziom głośności i pułap true peak. W przykładzie eksport zachowuje oryginalny miks. Przy eksporcie końcowym korzystaj z `render` i `export stems` w CLI lub MCP. Natywne okno ma własny mechanizm eksportu Cadenzy, który może pominąć niedostępną wtyczkę.
 
+## Porównanie wykonań MIDI
+
+W piano roll kliknij **Humanize** obok **Quantize**. Przełączaj **Original**, **A** i **B** podczas gry. Każdy wariant ma własny profil, parametry i ziarno. **Apply** zapisuje wybrany wariant w jednym kroku. W [przykładzie „Kalka”](docs/humanize.md) możesz usłyszeć wpływ swingu, opóźnienia werbla i zmiennych akcentów na tle tej samej partii basu.
+
+```sh
+python3 examples/humanize.py --out .local/kalka
+./agent-daw gui .local/kalka/Kalka.cdz
+```
+
 ## Podręcznik
 
 | Zadanie | Instrukcja |
 |---|---|
 | Nagranie audio, MIDI, wybór wejścia i monitoring | [Odsłuch i nagrania](docs/live.md) |
 | Klipy, aranżacja, nuty, kwantyzacja, akordy i perkusja | [Edycja](docs/edit.md) |
+| Profile wykonawcze, porównanie A/B i eksport odsłuchów | [Humanizacja MIDI](docs/humanize.md) |
 | Instrumenty, efekty, CLAP, VST3, routing i automatyka | [Mikser](docs/mixer.md) |
 | LUFS, szczyty, maskowanie, wzorzec, korekta i limiter | [Analiza i mastering](docs/analysis.md) |
 | WAV, FLAC, dithering, normalizacja i osobne ścieżki | [Eksport](docs/export.md) |

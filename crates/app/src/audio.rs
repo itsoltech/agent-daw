@@ -39,6 +39,8 @@ use cadenza_engine::{
 use cadenza_model::{AutomationLane, Clip, Project};
 use cadenza_plugin_host::PluginCatalog;
 
+mod schedules;
+
 /// How often the player thread polls sandboxed plugins for crashes.
 const CRASH_POLL: Duration = Duration::from_millis(500);
 /// How often the player thread polls open plugin editors.
@@ -625,6 +627,7 @@ fn run(
 	let mut last_xruns: (u64, Vec<PluginXruns>) = (0, Vec::new());
 	let mut scheduling_sent = player.audio_scheduling().is_some();
 	let mut next_editor_poll = Instant::now() + EDITOR_POLL;
+	let mut schedules = schedules::Schedules::default();
 	loop {
 		let now = Instant::now();
 		if now >= next_crash_poll {
@@ -659,6 +662,9 @@ fn run(
 		} else {
 			next_crash_poll
 		};
+		let next = schedules
+			.poll(&mut player, &emit, now)
+			.map_or(next, |at| next.min(at));
 		let first = match rx.recv_timeout(next.saturating_duration_since(Instant::now())) {
 			Ok(r) => r,
 			Err(RecvTimeoutError::Timeout) => continue,
@@ -688,6 +694,8 @@ fn run(
 					hosting,
 					generation,
 				} => {
+					// The snapshot supersedes even swaps waiting for room in the old graph.
+					schedules = schedules::Schedules::default();
 					player.set_plugins(plugins);
 					player.set_hosting(hosting);
 					match player.load(&project) {
@@ -748,14 +756,10 @@ fn run(
 					track,
 					clips,
 					tempo,
-				} => match player.set_track_clips(track, &clips, &tempo) {
-					Ok(true) => Ok(()),
-					Ok(false) => {
-						emit(AudioEvent::ReloadNeeded);
-						Ok(())
-					}
-					Err(e) => Err(e),
-				},
+				} => {
+					schedules.send(&mut player, &emit, track, clips, tempo);
+					Ok(())
+				}
 				Request::OpenEditor { device, title } => {
 					if let Err(e) = player.open_editor(device, &title) {
 						emit(AudioEvent::EditorFailed {
@@ -791,6 +795,7 @@ fn run(
 						continue;
 					}
 					// The old stream must close before the device can be reopened.
+					schedules = schedules::Schedules::default();
 					drop(player);
 					player = match open(&config, &mut kept) {
 						Ok(p) => p,

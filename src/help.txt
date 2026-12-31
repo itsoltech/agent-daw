@@ -20,6 +20,21 @@ Compose
   midi notes add @c1 --note 60,0,1,100 --note 67,1,1,92
   midi quantize @c1 --grid 1/16 --strength 0.85     midi notes list @c1
   clip duplicate @c1 --at 4 --linked                midi export FILE.mid
+  midi humanize @c1 --timing 0.02 --velocity 6 --seed 0  (simple random offsets)
+
+Humanize MIDI
+  humanize profiles                                humanize preview @c1 --profile keys
+  humanize compare @c1 --profile boom_bap --b-profile tight --out Takes
+  humanize apply @c1 --profile boom_bap --seed 7 --epoch E --rev R
+  Profiles: natural, boom_bap, tight, bass, keys, guitar, strings, melody
+  Scope: --id @n1 (repeatable), --pitch 42, --from 0 --to 4 (local beats)
+  Controls: --amount 0..1 --timing-ms 0..60 --velocity 0..40 --bias-ms -80..80
+  --swing 0..0.75 --accents 0..1 --length-pct 0..40 --strum-ms -100..100
+  --snare-ms -50..50 --group-chords true|false --protect-downbeat true|false
+  Compare: [--b-profile NAME] [--b-seed N] [--out NEW_DIR [--start BEAT --end BEAT]]
+  Override any control for B with --b-*, e.g. --amount 1 --b-amount 0.4 --b-seed 7.
+  Compare renders original.wav, a.wav and b.wav when --out is set. Use --json for
+  per-note changes (--offset N --limit N) and revision-guarded apply requests.
 
 Mix
   plugin scan [--path DIR]                          plugin list --format clap

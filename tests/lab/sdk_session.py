@@ -28,7 +28,7 @@ async def connect(folder):
             check(init.serverInfo.name == "agent-daw", init.serverInfo)
             check(init.capabilities.tools is not None, init.capabilities)
             tools = {t.name for t in (await session.list_tools()).tools}
-            check(tools >= {"daw_command", "daw_help", "daw_apply", "daw_snapshot"}, tools)
+            check(tools >= {"daw_command", "daw_help", "daw_apply", "daw_snapshot", "daw_humanize"}, tools)
             print(init.protocolVersion, init.serverInfo.name, init.serverInfo.version, sorted(tools))
             yield session
 
@@ -84,6 +84,19 @@ async def run(folder):
             for conn, pan in ((c, "0.12"), (other, "-0.12"))])
         check(sorted(x.structuredContent.get("code", 0) for x in results) == [0, 12], results)
         check((await call(other, "daw_snapshot"))["rev"] == 4, "concurrent edits clashed")
+        # Audition with one client and commit with another. Both references
+        # identify linked copies, so one edit must reach both performances.
+        takes = await call(c, "daw_humanize", dict(action="compare", clip="@c1",
+                           profile="keys", b_profile="tight", b_bias_ms=20, b_seed=7))
+        a, b = (takes["data"][key] for key in ("a", "b"))
+        check(takes["rev"] == 4 and b["linked_clips"] == ["@c2"], takes)
+        edit = await call(other, "daw_humanize", b["apply"])
+        check(edit["data"]["changes"] == b["changes"], edit)
+        await call(c, "daw_humanize", a["apply"], code=12)
+        linked = (await command(c, "inspect", "@c2", "--notes"))["data"]["notes"]
+        check(linked[0]["start"] == b["changes"][0]["after"]["start"], linked)
+        await command(c, "undo")
+        print("Humanize A/B, linked clip, cross-client apply and stale take passed")
         await command(c, "automation", "set", "@t1", "volume", "--point", "0,-7",
                       "--point", "8,-14", "--unit", "dB")
         before = (await command(c, "analyze", "mix", "--cache"))["data"]

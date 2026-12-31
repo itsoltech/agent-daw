@@ -1,0 +1,262 @@
+//! MIDI performance planning shared by the piano roll and the headless editor.
+//! A plan is relative to one project snapshot. Audition and commit the same
+//! patches; never build a second take by modifying the first take.
+use std::collections::BTreeSet;
+
+use cadenza_core::{ClipId, NoteId};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::{Clip, Command, NotePatch, Project, Track};
+
+mod engine;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Profile {
+	#[default]
+	Natural,
+	BoomBap,
+	Tight,
+	Bass,
+	Keys,
+	Guitar,
+	Strings,
+	Melody,
+}
+
+impl Profile {
+	pub const ALL: [Self; 8] = [
+		Self::Natural,
+		Self::BoomBap,
+		Self::Tight,
+		Self::Bass,
+		Self::Keys,
+		Self::Guitar,
+		Self::Strings,
+		Self::Melody,
+	];
+
+	pub fn id(self) -> &'static str {
+		match self {
+			Self::Natural => "natural",
+			Self::BoomBap => "boom_bap",
+			Self::Tight => "tight",
+			Self::Bass => "bass",
+			Self::Keys => "keys",
+			Self::Guitar => "guitar",
+			Self::Strings => "strings",
+			Self::Melody => "melody",
+		}
+	}
+}
+
+/// Fully resolved controls. Resolve a preset *before* applying any overrides.
+/// The serialized form includes every control, so it can reproduce an audition.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Settings {
+	pub profile: Profile,
+	pub seed: u64,
+	/// Scales the complete effect, 0 (identity) to 1 (full).
+	pub amount: f64,
+	/// Maximum random onset displacement in milliseconds.
+	pub timing_ms: f64,
+	/// Maximum random velocity displacement in MIDI units.
+	pub velocity: u8,
+	/// Signed shift of the part in milliseconds.
+	pub bias_ms: f64,
+	/// Fraction of half a sixteenth, applied to straight odd sixteenths.
+	pub swing: f64,
+	/// Strength of the profile's accent pattern.
+	pub accents: f64,
+	/// Maximum length variation in percent.
+	pub length_pct: f64,
+	/// Total spread in milliseconds. Negative reverses the order.
+	pub strum_ms: f64,
+	/// Additional shift for GM snare hits in the Boom bap profile.
+	pub snare_ms: f64,
+	pub protect_downbeat: bool,
+	pub group_chords: bool,
+}
+
+impl Default for Settings {
+	fn default() -> Self {
+		Self::preset(Profile::Natural)
+	}
+}
+
+impl Settings {
+	/// Musical starting points, not instrument detection. A drum profile must
+	/// be requested explicitly so GM drum numbers never affect pitched parts.
+	pub fn preset(profile: Profile) -> Self {
+		let base = Self {
+			profile,
+			seed: 7,
+			amount: 1.0,
+			timing_ms: 5.0,
+			velocity: 4,
+			bias_ms: 0.0,
+			swing: 0.0,
+			accents: 0.35,
+			length_pct: 3.0,
+			strum_ms: 0.0,
+			snare_ms: 0.0,
+			protect_downbeat: false,
+			group_chords: true,
+		};
+		match profile {
+			Profile::Natural => base,
+			Profile::BoomBap => Self {
+				timing_ms: 3.0,
+				velocity: 5,
+				swing: 0.22,
+				accents: 0.8,
+				length_pct: 0.0,
+				snare_ms: 15.0,
+				protect_downbeat: true,
+				group_chords: false,
+				..base
+			},
+			Profile::Tight => Self {
+				timing_ms: 2.0,
+				velocity: 2,
+				accents: 0.15,
+				length_pct: 0.0,
+				..base
+			},
+			Profile::Bass => Self {
+				timing_ms: 2.5,
+				velocity: 3,
+				bias_ms: 5.0,
+				length_pct: 6.0,
+				..base
+			},
+			Profile::Keys => Self {
+				timing_ms: 6.0,
+				velocity: 5,
+				strum_ms: 8.0,
+				accents: 0.5,
+				..base
+			},
+			Profile::Guitar => Self {
+				timing_ms: 4.0,
+				velocity: 6,
+				strum_ms: 28.0,
+				accents: 0.55,
+				length_pct: 7.0,
+				..base
+			},
+			Profile::Strings => Self {
+				timing_ms: 8.0,
+				velocity: 3,
+				strum_ms: 11.0,
+				accents: 0.55,
+				length_pct: 4.0,
+				..base
+			},
+			Profile::Melody => Self {
+				timing_ms: 7.0,
+				velocity: 5,
+				accents: 0.65,
+				length_pct: 8.0,
+				group_chords: false,
+				..base
+			},
+		}
+	}
+
+	pub fn validate(&self) -> Result<(), String> {
+		for (name, value, min, max) in [
+			("amount", self.amount, 0.0, 1.0),
+			("timing_ms", self.timing_ms, 0.0, 60.0),
+			("velocity", f64::from(self.velocity), 0.0, 40.0),
+			("bias_ms", self.bias_ms, -80.0, 80.0),
+			("swing", self.swing, 0.0, 0.75),
+			("accents", self.accents, 0.0, 1.0),
+			("length_pct", self.length_pct, 0.0, 40.0),
+			("strum_ms", self.strum_ms, -100.0, 100.0),
+			("snare_ms", self.snare_ms, -50.0, 50.0),
+		] {
+			if !(min..=max).contains(&value) {
+				return Err(format!("{name} must be in {min}..={max}"));
+			}
+		}
+		Ok(())
+	}
+}
+
+#[derive(Debug, Default, Clone, Serialize)]
+pub struct Stats {
+	pub selected: usize,
+	pub changed: usize,
+	pub constrained: usize,
+	pub max_shift_ms: f64,
+	pub rms_shift_ms: f64,
+	pub rms_velocity: f64,
+	pub max_velocity: f64,
+	pub lengths_changed: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct Plan {
+	pub patches: Vec<NotePatch>,
+	pub stats: Stats,
+}
+
+impl Plan {
+	pub fn command(&self, clip: ClipId) -> Option<Command> {
+		(!self.patches.is_empty()).then(|| Command::UpdateNotes {
+			clip,
+			notes: self.patches.clone(),
+		})
+	}
+}
+
+/// A frozen track plays cached audio, even when a linked MIDI copy changes.
+pub fn frozen_track<'a>(project: &'a Project, clip: &Clip) -> Option<&'a Track> {
+	project.tracks.iter().find(|t| {
+		t.freeze.is_some()
+			&& t.clips
+				.iter()
+				.any(|c| c.id == clip.id || (clip.link.is_some() && c.link == clip.link))
+	})
+}
+
+/// Empty selection means all visible notes. Explicit filters that match
+/// nothing must be handled by the caller before invoking this function.
+pub fn plan(
+	project: &Project,
+	clip: ClipId,
+	ids: &BTreeSet<NoteId>,
+	settings: &Settings,
+) -> Result<Plan, String> {
+	settings.validate()?;
+	engine::plan(project, clip, ids, settings)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn presets_round_trip_and_reject_invalid_controls() {
+		for p in Profile::ALL {
+			let settings = Settings::preset(p);
+			settings.validate().unwrap();
+			let json = serde_json::to_value(settings).unwrap();
+			assert_eq!(json["profile"], p.id());
+			assert_eq!(serde_json::from_value::<Settings>(json).unwrap(), settings);
+		}
+		for bad in [f64::NAN, f64::INFINITY, -0.01, 1.01] {
+			assert!(
+				Settings {
+					amount: bad,
+					..Settings::default()
+				}
+				.validate()
+				.is_err()
+			);
+		}
+	}
+}

@@ -69,9 +69,12 @@ midi humanize CLIP [--timing 0.02] [--velocity 6] [--seed 0]
 - `transpose` przesuwa o całkowitą liczbę półtonów. Można ją podać pozycyjnie,
   np. `midi transpose @c1 -12`. Bez `--id` zmiana obejmuje wszystkie nuty.
   `quantize` przesuwa początki nut w kierunku najbliższego punktu siatki.
-  `--strength` to ułamek przesunięcia od 0 do 1. `humanize` zmienia początki
+  `--strength` to ułamek przesunięcia od 0 do 1. `midi humanize` zmienia początki
   i velocity w granicach podanych odchyleń. To samo ziarno daje powtarzalne
   odchylenia dla tej samej kolejności nut.
+- Osobne polecenie [`humanize`](humanize.md) przyjmuje czas w milisekundach.
+  Możesz porównać dwie interpretacje zaznaczonych nut, dostosować akcenty i długości
+  oraz odsłuchać obie w miksie przed zapisem.
 
 ### Ekspresja pojedynczych nut i kontrolery
 

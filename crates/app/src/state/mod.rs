@@ -37,6 +37,7 @@ pub mod export;
 pub mod files;
 pub mod folders;
 pub mod gain_editor;
+pub mod humanize;
 pub mod inspector;
 pub mod layout;
 pub mod library;
@@ -437,6 +438,8 @@ pub struct AppState {
 	/// monitoring only, cleared when the editor closes (see [`AppState::set_listen`]).
 	listen: Option<(DeviceId, cadenza_engine::Listen)>,
 	pub previews: Previews,
+	/// Temporary MIDI schedules for the humanize dialog. Never part of the document.
+	humanize: Option<Box<humanize::Comparison>>,
 	pub audio_status: AudioStatus,
 	/// Update check and self-update (`state::update`).
 	pub update: update::UpdateState,
@@ -602,6 +605,7 @@ impl AppState {
 			monitor_fx: cadenza_engine::MonitorFx::default(),
 			listen: None,
 			previews: Previews::default(),
+			humanize: None,
 			audio_status: AudioStatus::Off,
 			update: update::UpdateState::default(),
 			report: report::ReportDraft::default(),
@@ -735,12 +739,15 @@ impl AppState {
 				key.0 != self.session_key.0,
 			)
 		};
+		// Invalidate the comparison on any edit, including another session owner's.
+		// Diff from what the player actually heard (also covers Apply A while hearing B).
+		let preview = self.finish_humanize();
 		let before = std::mem::replace(&mut self.doc, view);
 		self.session_key = key;
 		self.path = path;
 		self.follow_history(&before, epoch_changed);
 		// A different document (new/open) has nothing to diff against: reload.
-		self.after_edit((!epoch_changed).then_some(&before.project));
+		self.after_edit((!epoch_changed).then_some(preview.as_ref().unwrap_or(&before.project)));
 		if clean {
 			self.dirty = false;
 		}
@@ -1196,7 +1203,7 @@ impl AppState {
 			a.midi_map(self.project().clone());
 		}
 		for &track in &changes.clips {
-			let p = self.project();
+			let p = self.playback_project();
 			if let Some(t) = p.track(track) {
 				a.track_clips(track, t.clips.clone(), p.tempo.clone());
 			}
@@ -2331,11 +2338,17 @@ impl AppState {
 	/// Plays in the current mode: the song (looping the loop region when it is on), or
 	/// in pattern mode the clip open in the piano roll, looped and heard alone.
 	pub fn play(&mut self) {
+		self.take_humanize_cue();
 		// Record mode (R): Play records the armed tracks (nothing armed: plays).
 		if self.record.mode && !self.is_recording() && self.record_plan().is_ok() {
 			self.record();
 			return;
 		}
+		self.play_transport(None);
+	}
+
+	/// The dialog can start a loop at a specific tick without triggering record mode.
+	fn play_transport(&mut self, from: Option<Tick>) {
 		// A pending edit must reach the player before it starts.
 		if self.reload_since.is_some() {
 			self.send_reload();
@@ -2350,7 +2363,9 @@ impl AppState {
 		}
 		// Start inside the loop: pattern mode at the pattern start (FL Studio) unless the
 		// playhead was placed inside it, song mode when past the loop end.
-		if let Some((start, end)) = config.loop_range {
+		if let Some(from) = from {
+			self.locate(from);
+		} else if let Some((start, end)) = config.loop_range {
 			let pos = self.position();
 			let outside = if config.pattern.is_some() {
 				!self.cued || pos < start || pos >= end
@@ -2375,6 +2390,7 @@ impl AppState {
 	/// cuts those tails and rewinds to the start (song tick 0, pattern mode its pattern
 	/// start), like most DAWs: a second press of Stop is "silence, go to the top".
 	pub fn stop(&mut self) {
+		let return_to = self.take_humanize_cue();
 		let already_stopped = !self.play_intent;
 		self.end_recording(false);
 		self.play_intent = false;
@@ -2386,7 +2402,10 @@ impl AppState {
 			}
 		}
 		let (config, _) = self.transport_config();
-		if already_stopped {
+		if let Some((position, cued)) = return_to {
+			self.locate(position);
+			self.cued = cued;
+		} else if already_stopped {
 			self.locate(
 				config
 					.pattern
@@ -2407,6 +2426,9 @@ impl AppState {
 	/// What the player plays for the current mode (second value: pattern mode fell back
 	/// to the song because no clip is open in the piano roll).
 	pub fn transport_config(&self) -> (transport::PlayConfig, bool) {
+		if let Some(config) = self.humanize_loop() {
+			return (config, false);
+		}
 		let view = transport::TransportView {
 			track_solo: self
 				.view
@@ -2492,6 +2514,7 @@ impl AppState {
 	/// Turns the arrange loop on/off (Ctrl+L); without a region, loops the bar at the
 	/// playhead.
 	pub fn toggle_loop(&mut self) {
+		self.take_humanize_cue();
 		if self.view.transport.loop_range.is_none() {
 			let bar = self
 				.project()
@@ -2505,6 +2528,7 @@ impl AppState {
 
 	/// Sets the arrange loop region (and turns the loop on); `None` clears it.
 	pub fn set_loop_range(&mut self, range: Option<(Tick, Tick)>) {
+		self.take_humanize_cue();
 		let t = &mut self.view.transport;
 		t.loop_range = range.filter(|(s, e)| e > s);
 		t.loop_on = t.loop_range.is_some();
@@ -2527,6 +2551,9 @@ impl AppState {
 
 	/// Moves the playhead (a user action: pattern mode then plays from there).
 	pub fn seek(&mut self, tick: Tick) {
+		if self.take_humanize_cue().is_some() {
+			self.sync_transport();
+		}
 		self.cued = true;
 		self.locate(tick);
 	}
@@ -2558,6 +2585,7 @@ impl AppState {
 
 	/// Back to the whole song (the editor's "Track only" chip).
 	pub fn set_track_solo(&mut self, track: Option<TrackId>) {
+		self.take_humanize_cue();
 		self.view.transport.track_solo = track;
 		self.sync_transport();
 	}
@@ -3030,6 +3058,7 @@ impl AppState {
 		}
 		let track = track.id;
 		if self.view.piano.clip != Some(clip) {
+			self.cancel_humanize();
 			self.release_previews();
 			self.view.piano.selected.clear();
 			self.view.piano.framed = None;
@@ -3790,6 +3819,7 @@ impl AppState {
 	}
 
 	pub fn close_piano_roll(&mut self) {
+		self.cancel_humanize();
 		self.release_previews();
 		self.view.panels.set(PanelKind::PianoRoll, false);
 	}
@@ -4446,7 +4476,12 @@ impl AppState {
 				session.plugin_hosting().clone(),
 			)
 		};
-		audio.load(self.doc.project.clone(), plugins, hosting, self.generation);
+		audio.load(
+			self.playback_project().clone(),
+			plugins,
+			hosting,
+			self.generation,
+		);
 	}
 
 	/// Per-frame housekeeping: player events, debounced reloads, background jobs and
@@ -4519,6 +4554,7 @@ impl AppState {
 	/// `Ready`/`Unavailable` ever following it; the app otherwise stays usable
 	/// without sound. Pure state change, unit-tested directly.
 	pub(crate) fn handle_audio_unavailable(&mut self, e: String) {
+		self.stop_humanize_loop();
 		self.probes.clear();
 		self.master_loudness.detach();
 		self.notices.warn(trf("No audio output: {e}", &[("e", &e)]));
@@ -4544,6 +4580,9 @@ impl AppState {
 					midi_map,
 					status,
 				} => {
+					// A reopened device has no running loop or audition mask.
+					self.stop_humanize_loop();
+					self.play_config = None;
 					self.master_loudness.attach(master);
 					self.attach_midi_map(Some(midi_map));
 					self.record.input_stats = Some(input);

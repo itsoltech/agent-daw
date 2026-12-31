@@ -32,14 +32,17 @@ const PLUGIN: u8 = 21;
 const CRASH: u8 = 22;
 const INCOMPLETE: u8 = 30;
 
-fn incomplete(err: impl std::fmt::Display) -> anyhow::Error {
+pub(crate) fn incomplete(err: impl std::fmt::Display) -> anyhow::Error {
     error(INCOMPLETE, format!("incomplete render: {err:#}"))
 }
 
 /// Cadenza's playback decoder intentionally skips corrupt packets. Check each
 /// packet independently here, including declared lengths and available checksums.
 /// For final files also measure the decoded, quantized samples.
-fn verify_audio(path: &Path, output: Option<(u32, u32, u64)>) -> Result<(f64, Option<LevelStats>)> {
+pub(crate) fn verify_audio(
+    path: &Path,
+    output: Option<(u32, u32, u64)>,
+) -> Result<(f64, Option<LevelStats>)> {
     ensure!(path.is_file(), "missing or not a regular file");
     let mut hint = Hint::new();
     if let Some(ext) = path.extension().and_then(|x| x.to_str()) {
@@ -221,7 +224,7 @@ fn write_flac24(
 }
 
 #[derive(Default)]
-struct Inputs {
+pub(crate) struct Inputs {
     audio: BTreeMap<PathBuf, CacheKey>,
     plugins: BTreeMap<PathBuf, FileStamp>,
 }
@@ -248,7 +251,7 @@ impl Inputs {
     }
 }
 
-fn inspect_inputs(project: &Project, opts: &RenderOptions) -> Result<Inputs> {
+pub(crate) fn inspect_inputs(project: &Project, opts: &RenderOptions) -> Result<Inputs> {
     project.validate().map_err(incomplete)?;
     let mut inputs = Inputs::default();
     let mut paths = BTreeMap::<PathBuf, f64>::new();
@@ -977,16 +980,16 @@ impl Job {
 
 // Keep publication out of spawn_blocking. If the calling task is cancelled,
 // dropping the worker result only removes its private directory.
-struct Staged {
-    _temp: tempfile::TempDir,
-    inputs: Inputs,
-    source: PathBuf,
-    dest: PathBuf,
-    data: Value,
+pub(crate) struct Staged {
+    pub(crate) _temp: tempfile::TempDir,
+    pub(crate) inputs: Inputs,
+    pub(crate) source: PathBuf,
+    pub(crate) dest: PathBuf,
+    pub(crate) data: Value,
 }
 
 impl Staged {
-    fn publish(self) -> Result<Value> {
+    pub(crate) fn publish(self) -> Result<Value> {
         self.inputs.check()?;
         #[cfg(target_os = "linux")]
         {
@@ -1003,9 +1006,7 @@ impl Staged {
         #[cfg(not(target_os = "linux"))]
         {
             if self.source.is_dir() {
-                return Err(incomplete(
-                    "atomic stem directory publication requires Linux",
-                ));
+                return Err(incomplete("atomic directory publication requires Linux"));
             }
             fs::hard_link(&self.source, &self.dest).map_err(incomplete)?;
         }

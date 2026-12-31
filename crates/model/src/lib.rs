@@ -11,6 +11,7 @@ pub mod document;
 pub mod error;
 pub mod files;
 mod freeze;
+pub mod humanize;
 pub mod links;
 pub mod midi_map;
 pub mod modulation;

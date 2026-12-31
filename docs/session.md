@@ -60,6 +60,9 @@ Uruchom `agent-daw mcp` jako lokalny proces klienta MCP. Przykładowy wpis konfi
 | `daw_snapshot` | `{}` |
 | `daw_command` | `{"argv":["project","new","Blue","--tempo","100"]}` |
 | `daw_apply` | `{"epoch":1,"rev":0,"request_id":"blue-01","operations":["track add Keys --type midi","gain @t1 -4dB"]}` |
+| `daw_humanize` | `{"action":"compare","clip":"@c1","profile":"keys","b_profile":"tight","b_seed":7}` |
+
+[`daw_humanize`](humanize.md) przygotowuje wykonania istniejącego klipu MIDI. Aby zatwierdzić wariant B, przekaż obiekt `structuredContent.data.b.apply` jako argumenty kolejnego wywołania tego samego narzędzia. Zawiera ustawienia, zakres, epokę i rewizję z porównania.
 
 W `daw_command` możesz przekazać także `epoch`, `rev` i `request_id` jako pola obiektu. Nie umieszczaj nazwy programu w `argv`. Odczytuj `structuredContent.ok`, `epoch`, `rev` oraz `data` i sprawdzaj `isError`. Katalog sesji ustala się przy starcie serwera. Konto uruchamiające ma dostęp do plików i do wykonywalnego kodu wtyczek. Korzystaj z zaufanych klientów i urządzeń. Izolacja procesu chroni głównie przed awarią wtyczki.
 

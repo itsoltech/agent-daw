@@ -151,7 +151,7 @@ pub fn is_drum_pattern(pattern: &Pattern) -> bool {
 	pattern.role.is_percussive() && pattern.harmony == Harmony::None
 }
 
-fn is_kit(track: &Track) -> bool {
+pub(super) fn is_kit(track: &Track) -> bool {
 	matches!(
 		track.instrument.as_ref().and_then(|d| d.builtin_id()),
 		Some("drum_machine" | "drum_sampler")

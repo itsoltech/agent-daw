@@ -14,6 +14,7 @@ pub mod device_editor;
 pub mod device_kit;
 pub mod devices;
 pub mod dnd;
+mod humanize;
 pub mod inspector;
 pub mod instrument_editor;
 pub mod library;
@@ -59,6 +60,7 @@ pub struct CadenzaApp {
 	arrange: arrange::ArrangeUi,
 	browser: browser::BrowserUi,
 	piano: piano_roll::PianoUi,
+	humanize: humanize::HumanizeUi,
 	audio_editor: audio_editor::AudioEditorUi,
 	device: device_editor::DeviceEditorUi,
 	windows: windows::FloatingUi,
@@ -117,6 +119,7 @@ impl CadenzaApp {
 			arrange: arrange::ArrangeUi::default(),
 			browser: browser::BrowserUi::default(),
 			piano: piano_roll::PianoUi::default(),
+			humanize: humanize::HumanizeUi::default(),
 			audio_editor: audio_editor::AudioEditorUi::default(),
 			device: device_editor::DeviceEditorUi::default(),
 			windows: windows::FloatingUi::default(),
@@ -215,6 +218,7 @@ impl CadenzaApp {
 		}
 		// Closing with unsaved changes asks first.
 		if ctx.input(|i| i.viewport().close_requested()) && !self.state.quit_confirmed {
+			self.state.cancel_humanize();
 			if self.state.dirty {
 				ctx.send_viewport_cmd(ViewportCommand::CancelClose);
 				self.state.request(Pending::Quit);
@@ -250,7 +254,17 @@ impl CadenzaApp {
 			screen.height(),
 			self.state.view.panels.chat_pinned,
 		);
-		self.shortcuts(ui.ctx());
+		if self.state.humanize_open() {
+			// A modal captures egui interactions, but the application also routes
+			// raw key events to the transport and to the focused editor.
+			if self.state.view.start_screen || self.state.confirm.is_some() {
+				self.state.cancel_humanize();
+			}
+		} else if !humanize::HumanizeUi::captured_input(ui.ctx()) {
+			// A session edit during logic() can dismiss the modal before this
+			// frame draws. Keys typed for it must not reach the editor underneath.
+			self.shortcuts(ui.ctx());
+		}
 		let state = &mut self.state;
 		let focus_before = state.view.panels.focus;
 
@@ -538,9 +552,12 @@ impl CadenzaApp {
 		}
 		self.piano_was_visible = piano_visible;
 
-		self.os_drops(ui.ctx());
+		if !self.state.humanize_open() {
+			self.os_drops(ui.ctx());
+		}
 		let state = &mut self.state;
 		dnd::paint_hint(ui.ctx());
+		self.humanize.show(ui.ctx(), state);
 		toasts(ui.ctx(), state);
 		unsaved_prompt(ui.ctx(), state);
 		project_dialogs::show(ui.ctx(), state);

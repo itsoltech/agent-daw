@@ -1,0 +1,419 @@
+//! Humanization through the CLI and an MCP stdio server sharing one session.
+use serde_json::{Value, json};
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, ChildStdout, Command, Stdio};
+use tempfile::TempDir;
+
+struct Song(TempDir);
+
+impl Song {
+    fn new() -> Self {
+        let song = Self(tempfile::tempdir().unwrap());
+        song.cli("project new Pocket --tempo 120");
+        song.cli(
+            "apply --atomic --op 'track add Keys --instrument builtin:electric_piano' \
+             --op 'midi clip add @t1 --length 4 --note 60,0.25,0.25,90 --note 64,0.75,0.25,80 \
+             --note 60,1.25,0.25,100 --note 67,1.75,0.15,87' --op 'clip duplicate @c1 --at 4'",
+        );
+        song
+    }
+
+    fn process(&self) -> Command {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_agent-daw"));
+        cmd.current_dir(self.0.path())
+            .env("AGENT_DAW_HOME", self.0.path());
+        cmd
+    }
+
+    fn cli(&self, command: &str) -> Value {
+        let out = self
+            .process()
+            .arg("--json")
+            .args(shell_words::split(command).unwrap())
+            .output()
+            .unwrap();
+        let reply: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert!(out.status.success(), "{command}: {reply}");
+        reply
+    }
+
+    fn notes(&self, clip: &str) -> Value {
+        self.cli(&format!("inspect {clip} --notes"))["data"]["notes"].take()
+    }
+}
+
+struct Mcp {
+    child: Child,
+    output: BufReader<ChildStdout>,
+    id: u32,
+}
+
+impl Mcp {
+    fn start(song: &Song) -> Self {
+        let mut child = song
+            .process()
+            .arg("mcp")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let output = BufReader::new(child.stdout.take().unwrap());
+        let mut server = Self {
+            child,
+            output,
+            id: 0,
+        };
+        server.rpc(
+            "initialize",
+            json!({
+                "protocolVersion":"2025-11-25","capabilities":{},
+                "clientInfo":{"name":"humanize-test","version":"1"}
+            }),
+        );
+        let ready = json!({"jsonrpc":"2.0","method":"notifications/initialized","params":{}});
+        writeln!(server.child.stdin.as_mut().unwrap(), "{ready}").unwrap();
+        server
+    }
+
+    fn rpc(&mut self, method: &str, params: Value) -> Value {
+        self.id += 1;
+        let request = json!({"jsonrpc":"2.0","id":self.id,"method":method,"params":params});
+        writeln!(self.child.stdin.as_mut().unwrap(), "{request}").unwrap();
+        loop {
+            let mut line = String::new();
+            assert_ne!(self.output.read_line(&mut line).unwrap(), 0, "{request}");
+            let mut reply: Value = serde_json::from_str(&line).unwrap();
+            if reply["id"] == self.id {
+                assert!(reply.get("error").is_none(), "{request}: {reply}");
+                return reply["result"].take();
+            }
+        }
+    }
+
+    fn call(&mut self, name: &str, arguments: &Value, code: u8) -> Value {
+        let mut result = self.rpc("tools/call", json!({"name":name,"arguments":arguments}));
+        assert_eq!(result["isError"], code != 0, "{name} {arguments}: {result}");
+        let body = result["structuredContent"].take();
+        assert_eq!(body["ok"], code == 0, "{body}");
+        if code != 0 {
+            assert_eq!(body["code"], code, "{body}");
+        }
+        body
+    }
+}
+
+impl Drop for Mcp {
+    fn drop(&mut self) {
+        // wait closes the request pipe, allowing the server to exit.
+        let _ = self.child.wait();
+    }
+}
+
+#[test]
+fn scoped_preview_and_apply_use_clip_local_beats() {
+    let song = Song::new();
+    let mut expected = song.notes("@c2");
+    let history = song.cli("history");
+    let settings = "--profile natural --amount 1 --timing-ms 0 --velocity 0 --length-pct 0 \
+                    --swing 0 --accents 0 --bias-ms 25";
+    let preview = song.cli(&format!(
+        "humanize preview @c2 --pitch 60 --from 1 --to 2 {settings}"
+    ));
+    assert_eq!(preview["changed"], false);
+    assert_eq!(preview["data"]["stats"]["selected"], 1);
+    assert_eq!(preview["data"]["stats"]["changed"], 1);
+    assert!((preview["data"]["stats"]["max_shift_ms"].as_f64().unwrap() - 25.0).abs() < 1e-6);
+    assert_eq!(song.notes("@c2"), expected);
+    assert_eq!(song.cli("history"), history);
+    let unchanged = song.cli("humanize apply @c2 --amount 0");
+    assert_eq!(unchanged["changed"], false);
+    assert_eq!(unchanged["data"]["stats"]["changed"], 0);
+
+    let applied = song.cli(&format!(
+        "humanize apply @c2 --id @n7 {settings} --epoch 1 --rev 1"
+    ));
+    assert_eq!(applied["data"]["changes"], preview["data"]["changes"]);
+    // At 120 BPM +25 ms is exactly 48 ticks (+0.05 beat).
+    expected[2]["start"] = json!(1.30);
+    assert_eq!(song.notes("@c2"), expected);
+}
+
+#[test]
+fn legacy_humanize_retains_beat_timing_and_seed_sequence() {
+    let song = Song::new();
+    let old = song.cli("midi humanize @c1 --timing 0.1 --velocity 10 --seed 13");
+    assert_eq!(old["data"]["seed"], 13);
+    let notes = song.notes("@c1");
+    assert_eq!(notes[0]["start"], 292.0 / 960.0);
+    assert_eq!(notes[0]["velocity"], 87);
+    assert_eq!(notes[3]["start"], 1723.0 / 960.0);
+    assert_eq!(notes[3]["velocity"], 85);
+}
+
+#[test]
+fn paging_preserves_the_plan_and_a_seed_only_comparison_keeps_all_controls() {
+    let song = Song::new();
+    let options = "@c1 --profile guitar --bias-ms -25 --seed 44";
+    let all = song.cli(&format!("humanize preview {options}"));
+    let page = song.cli(&format!(
+        "humanize compare {options} --b-seed 45 --limit 2 --offset 1"
+    ));
+    let a = &page["data"]["a"];
+    let b = &page["data"]["b"];
+    let changes = all["data"]["changes"].as_array().unwrap();
+    assert_eq!(a["changes"], json!(&changes[1..3]));
+    assert_eq!(a["next_offset"], 3);
+    assert_eq!(a["stats"], all["data"]["stats"]);
+    assert_eq!(a["apply"], all["data"]["apply"]);
+    let mut settings = a["settings"].clone();
+    settings["seed"] = json!(45);
+    assert_eq!(b["settings"], settings);
+    assert_ne!(a["changes"], b["changes"]);
+    assert!(page["data"].get("audio").is_none());
+}
+
+#[test]
+fn typed_overrides_keep_zero_false_and_negative_values_and_never_expand_empty_scopes() {
+    let song = Song::new();
+    let mut mcp = Mcp::start(&song);
+    let before = song.notes("@c1");
+    for bad in [
+        json!({"clip":"@c1","ids":[],"action":"apply","epoch":1,"rev":1}),
+        json!({"clip":"--home=unexpected","action":"preview"}),
+        json!({"clip":"@c1","action":"apply","epoch":1,"rev":1,"b_velocity":0}),
+        json!({"clip":"@c1","action":"compare","b_amount":-0.1}),
+        json!({"clip":"@c1","action":"compare","b_profile":"keys","b_snare_ms":12}),
+        json!({"clip":"@c1","action":"compare","end":8}),
+    ] {
+        mcp.call("daw_humanize", &bad, 2);
+    }
+    let reply = mcp.call(
+        "daw_humanize",
+        &json!({
+            "action":"compare","clip":"@c1","profile":"boom_bap","amount":0.0,
+            "b_seed":0,"b_amount":1.0,"b_timing_ms":0,"b_velocity":0,"b_bias_ms":-25,
+            "b_swing":0,"b_accents":0,"b_length_pct":0,"b_strum_ms":0,"b_snare_ms":0,
+            "b_protect_downbeat":false,"b_group_chords":false,
+            "pitch":60,"from":0.25,"to":1.25
+        }),
+        0,
+    );
+    assert_eq!(song.notes("@c1"), before);
+    assert_eq!(reply["data"]["a"]["stats"]["changed"], 0);
+    let b = &reply["data"]["b"];
+    assert_eq!(b["settings"]["seed"], 0);
+    assert_eq!(b["settings"]["protect_downbeat"], false);
+    assert_eq!(b["stats"]["changed"], 1);
+    assert_eq!(b["changes"][0]["after"]["start"], 0.2);
+    let applied = mcp.call("daw_humanize", &b["apply"], 0);
+    assert_eq!(applied["data"]["changes"], b["changes"]);
+    assert_eq!(applied["data"]["settings"], b["settings"]);
+}
+
+#[test]
+fn malformed_controls_and_nonfinite_values_are_refused_before_saving() {
+    let song = Song::new();
+    let before = song.cli("history");
+    for flags in [
+        "--amount NaN",
+        "--from inf",
+        "--to 0",
+        "--velocity 41",
+        "--limit 0",
+        "--timing-ms 61",
+        "--profile keys --profile guitar",
+        "--snare-ms 1",
+        "--profile drums",
+        "--pitch 128",
+        "--group-chords 0",
+    ] {
+        let result = song
+            .process()
+            .args(["--json", "humanize", "apply", "@c1"])
+            .args(flags.split_whitespace())
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(2), "{flags}");
+    }
+    assert_eq!(song.cli("history"), before);
+}
+
+#[test]
+fn mcp_compare_then_apply_returned_settings_with_preconditions() {
+    let song = Song::new();
+    let mut mcp = Mcp::start(&song);
+    let tools = mcp.rpc("tools/list", json!({}));
+    assert!(
+        tools["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["name"] == "daw_humanize")
+    );
+    let before = song.notes("@c1");
+    let history = song.cli("history");
+    let settings = json!({
+        "profile":"boom_bap","seed":7,"amount":0.85,"timing_ms":4.0,"velocity":5,
+        "snare_ms":15.0,"swing":0.22,"bias_ms":-2.0,"length_pct":3.0,"accents":0.5,
+        "strum_ms":10.0,"group_chords":true,"protect_downbeat":true
+    });
+    let mut args = settings.clone();
+    args["action"] = json!("preview");
+    args["clip"] = json!("@c1");
+    args["ids"] = json!(["@n1", "@n3"]);
+    let preview = mcp.call("daw_humanize", &args, 0);
+    assert_eq!(mcp.call("daw_humanize", &args, 0), preview);
+    assert_eq!(preview["data"]["settings"], settings);
+    assert_eq!(preview["data"]["stats"]["selected"], 2);
+    assert_eq!(preview["data"]["stats"]["changed"], 2);
+    assert_eq!(preview["data"]["changes"].as_array().unwrap().len(), 2);
+    args["action"] = json!("compare");
+    args["b_profile"] = json!("tight");
+    args["b_seed"] = json!(77);
+    let comparison = mcp.call("daw_humanize", &args, 0);
+    let a = &comparison["data"]["a"];
+    let b = &comparison["data"]["b"];
+    assert_eq!(a["changes"], preview["data"]["changes"]);
+    assert_eq!(a["settings"], preview["data"]["settings"]);
+    assert_ne!(a["changes"], b["changes"]);
+    assert_eq!(b["settings"]["profile"], "tight");
+    assert_eq!(b["settings"]["seed"], 77);
+    assert_eq!(comparison["changed"], false);
+    assert_eq!(song.notes("@c1"), before);
+    assert_eq!(song.cli("history"), history);
+
+    // Submit the exact request returned for B, including its scope and revision.
+    let mut edit = b["apply"].clone();
+    assert_eq!(edit["ids"], args["ids"]);
+    assert_eq!(edit["epoch"], comparison["epoch"]);
+    assert_eq!(edit["rev"], comparison["rev"]);
+    for key in ["epoch", "rev"] {
+        let mut missing = edit.clone();
+        missing.as_object_mut().unwrap().remove(key);
+        mcp.call("daw_humanize", &missing, 2);
+    }
+    let mut empty = edit.clone();
+    empty["ids"] = json!([]);
+    mcp.call("daw_humanize", &empty, 2);
+    edit["request_id"] = json!("choose-b");
+    let applied = mcp.call("daw_humanize", &edit, 0);
+    assert_eq!(applied["rev"], 2);
+    assert_eq!(applied["data"]["settings"], b["settings"]);
+    assert_eq!(applied["data"]["changes"], b["changes"]);
+    assert_eq!(applied["data"]["stats"], b["stats"]);
+    assert_eq!(mcp.call("daw_humanize", &edit, 0), applied);
+    edit["rev"] = applied["rev"].clone();
+    edit["seed"] = json!(78);
+    mcp.call("daw_humanize", &edit, 12); // reused key, different arguments
+    edit["request_id"] = json!("another");
+    edit["epoch"] = json!(0);
+    mcp.call("daw_humanize", &edit, 11);
+    edit["epoch"] = comparison["epoch"].clone();
+    edit["rev"] = comparison["rev"].clone();
+    mcp.call("daw_humanize", &edit, 12); // stale revision
+    let mut expected = before;
+    for change in b["changes"].as_array().unwrap() {
+        let note = expected
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|n| n["ref"] == change["id"])
+            .unwrap();
+        assert!(note["ref"] == "@n1" || note["ref"] == "@n3");
+        for field in ["start", "length", "velocity"] {
+            assert_eq!(note[field], change["before"][field]);
+            note[field] = change["after"][field].clone();
+        }
+    }
+    assert_eq!(song.notes("@c1"), expected);
+    assert_eq!(song.cli("history")["rev"], 2);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn compare_publishes_three_distinct_level_matched_takes_without_editing() {
+    let song = Song::new();
+    let mut mcp = Mcp::start(&song);
+    let before = song.cli("inspect @c1 --notes");
+    let args = json!({"argv":[
+        "humanize","compare","@c1","--profile","natural","--timing-ms","0","--bias-ms","40",
+        "--b-profile","tight","--b-seed","77","--start","0","--end","2","--out","Takes"
+    ]});
+    let comparison = mcp.call("daw_command", &args, 0);
+    let audio = &comparison["data"]["audio"];
+    assert_eq!(audio["frames"], 48_000);
+    assert_eq!(audio["files"].as_array().unwrap().len(), 3);
+    let target = audio["target_lufs"].as_f64().unwrap();
+    let [original, a, b] = ["original", "a", "b"].map(|variant| {
+        let report = audio["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["variant"] == variant)
+            .unwrap();
+        let file = song.0.path().join(format!("Takes/{variant}.wav"));
+        let mut wav = hound::WavReader::open(file).unwrap();
+        assert_eq!(wav.spec().sample_rate, 48_000);
+        assert_eq!(wav.spec().channels, 2);
+        assert_eq!(wav.duration(), 48_000);
+        let pcm: Vec<_> = wav.samples::<f32>().map(Result::unwrap).collect();
+        let (frames, remainder) = pcm.as_chunks::<2>();
+        assert!(remainder.is_empty());
+        let (left, right): (Vec<_>, Vec<_>) = frames.iter().map(|&[l, r]| (l, r)).unzip();
+        let mut analyzer = cadenza_analysis::Analyzer::new(48_000);
+        analyzer.push(&left, &right);
+        let levels = analyzer.finish();
+        assert!((f64::from(levels.lufs_integrated) - target).abs() <= 0.051);
+        assert!(levels.true_peak_db <= -1.0);
+        assert_eq!(report["clipped_samples"], 0);
+        assert!(
+            (report["lufs_integrated"].as_f64().unwrap() - f64::from(levels.lufs_integrated)).abs()
+                < 0.001
+        );
+        pcm
+    });
+    assert!(a != b && original != a && original != b);
+    // At 120 BPM the first attack is at 125 ms. Only A delays it another 40 ms.
+    let attack = |take: &[f32]| take.iter().position(|v| v.abs() > 0.0001).unwrap() / 2;
+    assert!(attack(&a).abs_diff(attack(&original) + 1_920) < 48);
+    assert!(attack(&b).abs_diff(attack(&original)) < 240);
+    mcp.call("daw_command", &args, 30);
+    assert_eq!(song.cli("inspect @c1 --notes"), before);
+}
+
+#[test]
+fn multi_clip_batch_is_atomic_and_undoable() {
+    let song = Song::new();
+    let mut mcp = Mcp::start(&song);
+    let clips = || [song.notes("@c1"), song.notes("@c2")];
+    let before = clips();
+    let mut batch = json!({"epoch":1,"rev":1,"operations":[
+        "humanize apply @c1 --profile keys --seed 10 --id @n1 --id @n2",
+        "humanize apply @c2 --profile guitar --seed 11 --id @n1"
+    ]});
+    // Independent clip copies may share internal note IDs. Short refs stay clip-scoped.
+    let error = mcp.call("daw_apply", &batch, 11);
+    assert!(error["error"].as_str().unwrap().contains("op=2"));
+    assert_eq!(clips(), before);
+    mcp.call(
+        "daw_command",
+        &json!({"argv":["humanize","apply","@c1","--pitch","42"]}),
+        2,
+    );
+    assert_eq!(clips(), before);
+    batch["operations"][1] = json!("humanize compare @c2 --out forbidden");
+    mcp.call("daw_apply", &batch, 2);
+    assert!(!song.0.path().join("forbidden").exists());
+    batch["operations"][1] = json!("humanize apply @c2 --profile guitar --seed 11");
+    let committed = mcp.call("daw_apply", &batch, 0);
+    assert_eq!(committed["rev"], 2);
+    let after = clips();
+    assert_ne!(after[0], before[0]);
+    assert_ne!(after[1], before[1]);
+    assert_eq!(after[0][2], before[0][2]);
+    assert_eq!(after[0][3], before[0][3]);
+    song.cli("undo");
+    assert_eq!(clips(), before);
+    song.cli("redo");
+    assert_eq!(clips(), after);
+}
