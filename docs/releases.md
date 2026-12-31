@@ -23,7 +23,7 @@ Artefakty publicznego repozytorium mogą być pobrane przez zalogowanych użytko
 
 - Wystawcą jest `https://token.actions.githubusercontent.com`, a odbiorcą `api://AzureADTokenExchange`.
 - Wymagany subject to `repo:itsoltech@132451117/agent-daw@1519193497:environment:release-windows`.
-- W Azure otwórz wdrożenie szablonu niestandardowego w grupie istniejącego konta Artifact Signing. Wybierz wdrożenie przyrostowe. Ustaw `signingAccount` i `certificateProfile` na nazwy konta oraz aktywnego profilu **Public Trust**. Przy pierwszym wdrożeniu nazwa tożsamości `agent-daw-release-windows` powinna być wolna.
+- W Azure otwórz wdrożenie szablonu niestandardowego w grupie istniejącego konta Artifact Signing. Wybierz wdrożenie przyrostowe. Ustaw `signingAccount` i `certificateProfile` na nazwy konta oraz aktywnego profilu **Public Trust**. Przy pierwszym wdrożeniu nazwa tożsamości `agent-daw-signer` powinna być wolna.
 - Szablon tworzy dedykowaną tożsamość zarządzaną, powiązanie OIDC oraz rolę **Artifact Signing Certificate Profile Signer** tylko na tym profilu. Nie potrzebuje hasła aplikacji. Nie przyznawaj roli na całej subskrypcji.
 
 | Sekret środowiska `release-windows` | Wartość |

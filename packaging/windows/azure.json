@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.50.24.23643",
-      "templateHash": "15272357806172343618"
+      "templateHash": "5134143520666919218"
     }
   },
   "parameters": {
@@ -33,13 +33,13 @@
     {
       "type": "Microsoft.ManagedIdentity/userAssignedIdentities",
       "apiVersion": "2023-01-31",
-      "name": "agent-daw-release-windows",
+      "name": "agent-daw-signer",
       "location": "[resourceGroup().location]"
     },
     {
       "type": "Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials",
       "apiVersion": "2023-01-31",
-      "name": "[format('{0}/{1}', 'agent-daw-release-windows', 'github-agent-daw-release-windows')]",
+      "name": "[format('{0}/{1}', 'agent-daw-signer', 'agent-daw-oidc')]",
       "properties": {
         "issuer": "https://token.actions.githubusercontent.com",
         "audiences": [
@@ -48,29 +48,29 @@
         "subject": "repo:itsoltech@132451117/agent-daw@1519193497:environment:release-windows"
       },
       "dependsOn": [
-        "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', 'agent-daw-release-windows')]"
+        "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', 'agent-daw-signer')]"
       ]
     },
     {
       "type": "Microsoft.Authorization/roleAssignments",
       "apiVersion": "2022-04-01",
       "scope": "[resourceId('Microsoft.CodeSigning/codeSigningAccounts/certificateProfiles', parameters('signingAccount'), parameters('certificateProfile'))]",
-      "name": "[guid(resourceId('Microsoft.CodeSigning/codeSigningAccounts/certificateProfiles', parameters('signingAccount'), parameters('certificateProfile')), resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', 'agent-daw-release-windows'), variables('signer'))]",
+      "name": "[guid(resourceId('Microsoft.CodeSigning/codeSigningAccounts/certificateProfiles', parameters('signingAccount'), parameters('certificateProfile')), resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', 'agent-daw-signer'), variables('signer'))]",
       "properties": {
-        "principalId": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', 'agent-daw-release-windows'), '2023-01-31').principalId]",
+        "principalId": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', 'agent-daw-signer'), '2023-01-31').principalId]",
         "principalType": "ServicePrincipal",
         "roleDefinitionId": "[variables('signer')]"
       },
       "dependsOn": [
-        "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials', 'agent-daw-release-windows', 'github-agent-daw-release-windows')]",
-        "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', 'agent-daw-release-windows')]"
+        "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials', 'agent-daw-signer', 'agent-daw-oidc')]",
+        "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', 'agent-daw-signer')]"
       ]
     }
   ],
   "outputs": {
     "clientId": {
       "type": "string",
-      "value": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', 'agent-daw-release-windows'), '2023-01-31').clientId]"
+      "value": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', 'agent-daw-signer'), '2023-01-31').clientId]"
     }
   }
 }
