@@ -325,12 +325,23 @@ fn snapshot_during_uncommitted_edit_and_recovery() {
 }
 
 #[test]
-#[cfg(unix)]
+fn unicode_working_directory_allows_reads_and_idempotent_edits() {
+    // Include a combining accent and spaces, as in paths returned by macOS.
+    check_working_directory("Pro\u{301}ba 音 01".as_ref());
+}
+
+// APFS rejects invalid UTF-8 at mkdir, before the CLI can run.
+#[test]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn non_utf8_working_directory_allows_reads_and_idempotent_edits() {
     use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    check_working_directory(OsStr::from_bytes(b"take-\xff"));
+}
+
+fn check_working_directory(name: &std::ffi::OsStr) {
     let s = Studio::new();
     s.start();
-    let dir = s.0.path().join(OsStr::from_bytes(b"take-\xff"));
+    let dir = s.0.path().join(name);
     std::fs::create_dir(&dir).unwrap();
     let run = |argv: &[&str]| {
         let output = s.cli().current_dir(&dir).args(argv).output().unwrap();
