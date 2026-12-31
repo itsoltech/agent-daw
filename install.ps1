@@ -1,13 +1,14 @@
 # Agent DAW per-user installer for Windows x86_64.
 #
 #   .\install.ps1
-#   .\install.ps1 -Version v1.2.3 -InstallDir 'D:\Apps\Agent DAW'
+#   .\install.ps1 -Version 0.2.0 -InstallDir 'D:\Apps\Agent DAW'
 #   .\install.ps1 -Uninstall
 #
+# Versions may be X.Y.Z, vX.Y.Z or agent-daw-vX.Y.Z (default latest).
 # Also accepts AGENT_DAW_VERSION, AGENT_DAW_INSTALL_DIR and AGENT_DAW_UNINSTALL=1.
 # Repeat the same custom install directory for updates and removal. This installer
-# verifies the release ZIP against SHA256SUMS. Use Settings > Apps to remove a
-# separate installation made with the interactive setup.exe.
+# verifies the ZIP against SHA256SUMS and checks both Authenticode signatures.
+# Use Settings > Apps to remove a separate installation made with setup.exe.
 param(
     [string] $Version = $env:AGENT_DAW_VERSION,
     [string] $InstallDir = $env:AGENT_DAW_INSTALL_DIR,
@@ -127,15 +128,15 @@ function Install-AgentDaw {
         } catch {
             throw "Could not find a latest release of $repo. Check GitHub Releases or specify -Version."
         }
-    } elseif ($Version.StartsWith('v')) {
-        $tag = $Version
     } else {
-        $tag = "v$Version"
+        # Only an explicit version may use shorthand. Never reinterpret an upstream tag.
+        $tag = 'agent-daw-v' + ($Version -creplace '^(agent-daw-)?v', '')
     }
-    if ($tag -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?\z') {
-        throw 'Expected a release tag like v1.2.3.'
+    if ($tag -isnot [string] -or
+        $tag -cnotmatch '^agent-daw-v([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?)\z') {
+        throw 'Expected a release tag like agent-daw-v0.2.0.'
     }
-    $name = "agent-daw-$($tag.Substring(1))-windows-x86_64"
+    $name = "agent-daw-$($Matches[1])-windows-x86_64"
     $asset = "$name.zip"
     $base = "https://github.com/$repo/releases/download/$tag"
     # Stage beside the final directory so a failed rename can be rolled back.
@@ -160,8 +161,14 @@ function Install-AgentDaw {
 
         Expand-Archive -LiteralPath $zip -DestinationPath $tmp
         foreach ($binary in 'agent-daw.exe', 'agent-daw-gui.exe') {
-            if (!(Test-Path -LiteralPath (Join-Path $src $binary) -PathType Leaf)) {
+            $path = Join-Path $src $binary
+            if (!(Test-Path -LiteralPath $path -PathType Leaf)) {
                 throw "Missing $binary in $asset."
+            }
+            $signature = Get-AuthenticodeSignature -LiteralPath $path
+            if (!$signature -or $signature.Status -ne 'Valid' -or
+                $signature.SignatureType -ne 'Authenticode' -or !$signature.SignerCertificate) {
+                throw "Expected a trusted embedded Authenticode signature on $binary."
             }
         }
         $inventory = (Get-AgentInventory $src | Sort-Object) -join "`n"

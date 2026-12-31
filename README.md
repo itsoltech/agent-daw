@@ -6,6 +6,8 @@ Agent DAW to wielościeżkowa stacja do tworzenia muzyki, miksu i masteringu na 
 
 ## Uruchomienie
 
+[Pobierz najnowsze wydanie Agent DAW](https://github.com/itsoltech/agent-daw/releases/latest). Jeśli masz testową wersję 0.1.0, zainstaluj 0.2.0 ręcznie. Wbudowany aktualizator jest dostępny od 0.2.0.
+
 [Instalacja i przenoszenie projektów](docs/platforms.md) zawiera instrukcje dla wszystkich systemów oraz opis testów. W paczce uruchom `agent-daw-gui`, aby otworzyć edytor. Terminal i klienci MCP używają `agent-daw`.
 
 | System | Sterownik domyślny | Dodatkowe opcje | Pakiety |
@@ -19,7 +21,7 @@ Agent DAW to wielościeżkowa stacja do tworzenia muzyki, miksu i masteringu na 
 Na Linuksie potrzebujesz aktualnego stabilnego Rust, Git, pkg-config, ALSA i kompilatora C. Wariant z rozciąganiem audio wymaga C++ i libclang. Na Ubuntu 24.04 pakiety systemowe to `build-essential pkg-config libasound2-dev libclang-dev`. Dla okna na X11 lub XWayland zainstaluj też `libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2` i sterownik Vulkan.
 
 ```sh
-git clone -b feature/cross-platform https://github.com/itsoltech/agent-daw.git
+git clone https://github.com/itsoltech/agent-daw.git
 cd agent-daw
 ./scripts/cargo-linux build --locked --release --bins --features desktop,stretch,mp3
 ./agent-daw gui
@@ -36,7 +38,9 @@ Skrypt `scripts/cargo-linux` pozwala też budować bez pakietu deweloperskiego A
 
 Edytor zachowuje zgodność z projektami `.cdz` i archiwami `.cdzpack`. Przy pierwszym uruchomieniu kopiuje ustawienia okna i edytora z poprzedniej wersji, jeśli nie ma jeszcze własnych. Oryginał pozostaje na dysku.
 
-Menu **Help → Release notes on GitHub** otwiera [wydania Agent DAW](https://github.com/itsoltech/agent-daw/releases). Aktualizacje są ręczne. W **Help → Report a problem… → Copy report** możesz skopiować opis problemu i informacje o systemie. Aplikacja nie wysyła raportu. Skrypty `install.sh` oraz `install.ps1` wymagają opublikowanego wydania Agent DAW z sumami SHA-256. Paczki testowe z GitHub Actions rozpakuj ręcznie.
+W **Help → Check for updates…** możesz [sprawdzić dostępność aktualizacji](docs/platforms.md#aktualizacje), przeczytać opis i zatwierdzić pobranie oraz instalację. W terminalu użyj `agent-daw update --check` lub po zamknięciu edytora `agent-daw update --install`.
+
+W **Help → Report a problem… → Copy report** możesz skopiować opis problemu i informacje o systemie. Aplikacja nie wysyła raportu.
 
 [Proces wydawniczy](docs/releases.md) wymaga podpisów Azure Artifact Signing na Windows oraz Developer ID i notaryzacji Apple na macOS. Domyślne paczki testowe z Actions powstają bez dostępu do certyfikatów.
 

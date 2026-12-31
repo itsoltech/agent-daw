@@ -19,12 +19,13 @@ while [ $# -gt 0 ]; do
 		--uninstall) UNINSTALL=1; shift ;;
 		-h|--help)
 			cat <<'EOF'
-Usage: sh install.sh [--version vX.Y.Z] [--bin-dir DIR] [--app-dir DIR] [--uninstall]
+Usage: sh install.sh [--version X.Y.Z] [--bin-dir DIR] [--app-dir DIR] [--uninstall]
 
 Installs Agent DAW from github.com/itsoltech/agent-daw for the current user.
 Downloads are checked against the release's SHA256SUMS.
+On macOS, the app must also pass code signature and Gatekeeper checks.
 
-  --version   AGENT_DAW_VERSION    Release tag (default latest, v prefix optional)
+  --version   AGENT_DAW_VERSION    X.Y.Z, vX.Y.Z or agent-daw-vX.Y.Z (default latest)
   --bin-dir   AGENT_DAW_BIN_DIR    Directory for agent-daw and agent-daw-gui
                                    (default ~/.local/bin)
   --app-dir   AGENT_DAW_APP_DIR    Linux x86_64 install folder (~/.local/opt/agent-daw)
@@ -205,19 +206,20 @@ fetch() {
 	fi
 }
 
+# Only an explicit version may use shorthand. Never reinterpret an upstream tag.
 case "$VERSION" in
 	latest)
 		fetch "https://api.github.com/repos/$REPO/releases/latest" "$TMP/latest" ||
 			die "no latest release available for $REPO. Check GitHub Releases or use --version"
-		TAG=$(sed -n 's/.*"tag_name":[[:space:]]*"\([^"]*\)".*/\1/p' "$TMP/latest" | head -n1)
+		TAG=$(sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$TMP/latest" | head -n1)
 		;;
-	v*) TAG=$VERSION ;;
-	*) TAG=v$VERSION ;;
+	agent-daw-v*) TAG=$VERSION ;;
+	*) TAG=agent-daw-v${VERSION#v} ;;
 esac
-case "$TAG" in *[!A-Za-z0-9.+-]*) die "invalid release tag" ;; esac
-printf '%s\n' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$' ||
-	die "expected a release tag like v1.2.3"
-NAME="agent-daw-${TAG#v}-$PLATFORM"
+case "$TAG" in *[!A-Za-z0-9.-]*) die "invalid release tag" ;; esac
+printf '%s\n' "$TAG" | LC_ALL=C grep -Eq '^agent-daw-v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$' ||
+	die "expected a release tag like agent-daw-v0.2.0"
+NAME="agent-daw-${TAG#agent-daw-v}-$PLATFORM"
 ASSET="$NAME.$EXT"
 BASE="https://github.com/$REPO/releases/download/$TAG"
 
@@ -257,6 +259,7 @@ else
 	[ ! -L "$MOUNT/Agent DAW.app" ] || die "unexpected disk image layout"
 	cp -R "$MOUNT/Agent DAW.app" "$NEW"
 	codesign --verify --deep --strict "$NEW"
+	spctl --assess --type execute --verbose=4 "$NEW" || die "Gatekeeper could not verify Agent DAW.app"
 	BIN="$NEW/Contents/MacOS"
 fi
 for b in agent-daw agent-daw-gui; do

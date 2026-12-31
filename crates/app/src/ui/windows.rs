@@ -81,7 +81,13 @@ impl FloatingUi {
 	}
 
 	/// Draws every open window (bottom to top) and tracks which one was clicked.
-	pub fn show(&mut self, ctx: &egui::Context, state: &mut AppState, locked: bool) {
+	pub fn show(
+		&mut self,
+		ctx: &egui::Context,
+		state: &mut AppState,
+		locked: bool,
+		drawn_in_dock: Option<DeviceId>,
+	) {
 		let screen = ctx.content_rect();
 		state.view.windows.screen =
 			WinRect::new(screen.left(), screen.top(), screen.width(), screen.height());
@@ -109,6 +115,15 @@ impl FloatingUi {
 		let windows = state.view.windows.open.clone();
 		for w in windows {
 			let item = w.item;
+			// A pop-out click happens while drawing the dock. Rendering the same
+			// widgets on a second layer in this pass violates egui's ID contract.
+			if item
+				.device()
+				.is_some_and(|r| Some(r.device) == drawn_in_dock)
+			{
+				ctx.request_repaint();
+				continue;
+			}
 			let id = window_id(item);
 			let order = if w.on_top {
 				Order::Foreground

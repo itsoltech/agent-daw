@@ -8,11 +8,23 @@ use crate::i18n::{tr, trf};
 use crate::state::{AppState, Pending};
 use crate::theme;
 
+/// Also reachable without first starting a network request.
+pub fn preference(ui: &mut Ui, state: &mut AppState) {
+	ui.checkbox(
+		&mut state.update.prefs.auto_check,
+		tr("Check GitHub for updates at startup (once a day)"),
+	);
+}
+
 /// Shown only when there is something to do: an offered version, a download running or
 /// an update waiting for the restart.
-pub fn chip(ui: &mut Ui, state: &mut AppState) {
-	let text = if state.update.ready.is_some() {
-		tr("Restart to update").to_string()
+pub fn chip(ui: &mut Ui, state: &mut AppState) -> bool {
+	let text = if let Some(ready) = state.update.ready.as_ref() {
+		if ready.needs_quit() {
+			tr("Restart to update").to_string()
+		} else {
+			tr("Open disk image").to_string()
+		}
 	} else if let Some(p) = state.update.downloading() {
 		let pct = p.fraction().map_or(0.0, |f| f * 100.0);
 		trf(
@@ -22,7 +34,7 @@ pub fn chip(ui: &mut Ui, state: &mut AppState) {
 	} else if let Some(v) = state.update.prefs.offered(CURRENT_VERSION) {
 		trf("Update {version}", &[("version", &v)])
 	} else {
-		return;
+		return false;
 	};
 	let r = ui
 		.add(
@@ -39,6 +51,7 @@ pub fn chip(ui: &mut Ui, state: &mut AppState) {
 		state.open_update_window();
 	}
 	ui.add_space(6.0);
+	true
 }
 
 pub fn window(ctx: &egui::Context, state: &mut AppState) {
@@ -56,25 +69,42 @@ pub fn window(ctx: &egui::Context, state: &mut AppState) {
 		.resizable(false)
 		.collapsible(false)
 		.show(ctx, |ui| {
+			// Only the notes and error details scroll, keeping the consent
+			// controls visible at the minimum desktop window size.
+			ui.set_width(426.0);
 			close = body(ui, state);
+			ui.add_space(4.0);
+			ui.separator();
+			preference(ui, state);
 		});
 	if !open || close {
 		state.update.window = false;
 	}
 }
 
+fn error_details(ui: &mut Ui, error: &str) {
+	egui::ScrollArea::vertical()
+		.id_salt("update-error")
+		.max_height(80.0)
+		.show(ui, |ui| {
+			ui.label(RichText::new(error).color(theme::ERROR));
+		});
+}
+
 /// Returns true when the window should close.
 fn body(ui: &mut Ui, state: &mut AppState) -> bool {
-	if state.update.checking() && state.update.release.is_none() {
+	if state.update.checking() {
 		ui.horizontal(|ui| {
 			ui.spinner();
 			ui.label(tr("Checking for updates…"));
 		});
 		return false;
 	}
-	let Some(release) = state.update.available().cloned() else {
+	let Some(release) = state.update.available() else {
 		if let Some(e) = &state.update.error {
-			ui.label(RichText::new(e).color(theme::ERROR));
+			error_details(ui, e);
+		} else if state.update.no_release {
+			ui.label(tr("No stable release of Agent DAW has been published yet."));
 		} else if state.update.release.is_some() {
 			ui.label(trf(
 				"Agent DAW {version} is up to date",
@@ -82,9 +112,14 @@ fn body(ui: &mut Ui, state: &mut AppState) -> bool {
 			));
 		}
 		ui.add_space(8.0);
+		if ui.link(tr("Release notes on GitHub")).clicked() {
+			open_url(state, crate::RELEASES_URL);
+		}
 		return ui.button(tr("Close")).clicked();
 	};
 	let latest = release.version().map(|v| v.to_string()).unwrap_or_default();
+	// Only ever hand an Agent DAW GitHub URL to the OS, even for custom sources.
+	let page = format!("{}/tag/{}", crate::RELEASES_URL, release.tag);
 	ui.label(
 		RichText::new(trf(
 			"Agent DAW {latest} is available (you have {current}).",
@@ -95,51 +130,77 @@ fn body(ui: &mut Ui, state: &mut AppState) -> bool {
 	ui.add_space(6.0);
 	let (notes, _) = release.notes_excerpt(2000);
 	if !notes.is_empty() {
+		let reserved = if state.update.error.is_some() {
+			480.0
+		} else {
+			390.0
+		};
+		let height = (ui.ctx().content_rect().height() - reserved).clamp(72.0, 192.0);
 		egui::Frame::new()
 			.fill(theme::BG_DEEP)
 			.corner_radius(4)
 			.inner_margin(8)
 			.show(ui, |ui| {
 				egui::ScrollArea::vertical()
-					.max_height(220.0)
+					.max_height(height)
 					.show(ui, |ui| {
 						ui.set_width(ui.available_width());
 						ui.label(RichText::new(notes).color(theme::TEXT_DIM));
 					});
 			});
 	}
-	if !release.html_url.is_empty() && ui.link(tr("Release notes on GitHub")).clicked() {
-		open_url(state, &release.html_url);
+	if ui.link(tr("Release notes on GitHub")).clicked() {
+		open_url(state, &page);
 	}
 	ui.add_space(8.0);
 	if let Some(e) = &state.update.error {
-		ui.label(RichText::new(e).color(theme::ERROR));
+		error_details(ui, e);
 		ui.add_space(6.0);
 	}
 	let mut close = false;
-	if let Some(ready) = state.update.ready.clone() {
+	if let Some(ready) = state.update.ready.as_ref() {
+		let restart = ready.needs_quit();
 		let (text, button) = match ready {
-			Prepared::RunInstaller { .. } => (
+			Prepared::RunInstaller { .. } | Prepared::WindowsZip { .. } => (
 				tr(
 					"The installer is ready. Agent DAW closes while it upgrades and starts again afterwards.",
 				),
 				tr("Install and restart"),
 			),
 			Prepared::Swap { .. } => (
-				tr("The update is ready: it is installed when Agent DAW restarts or quits."),
-				tr("Restart now"),
+				tr("The update is verified. Install it now to restart Agent DAW."),
+				tr("Install and restart"),
 			),
-			_ => (
+			Prepared::Restart { .. } => (
 				tr("The update is installed. Restart Agent DAW to use it."),
 				tr("Restart now"),
+			),
+			Prepared::OpenFile { .. } => (
+				tr("Open the verified disk image and drag Agent DAW to Applications."),
+				tr("Open disk image"),
 			),
 		};
 		ui.label(text);
 		ui.add_space(8.0);
-		ui.horizontal(|ui| {
-			if theme::primary_button(ui, button).clicked() {
-				state.request(Pending::Update);
-				close = true;
+		let blocked = restart && state.update_blocked();
+		if blocked {
+			ui.label(tr(
+				"Finish recording and other active tasks before updating.",
+			));
+		}
+		ui.horizontal_wrapped(|ui| {
+			if ui
+				.add_enabled_ui(!blocked, |ui| theme::primary_button(ui, button))
+				.inner
+				.clicked()
+			{
+				if restart {
+					state.request(Pending::Update);
+					close = state.quit_confirmed || state.confirm == Some(Pending::Update);
+				} else {
+					state.update.open_disk_image(&mut state.notices);
+					close = state.update.error.is_none();
+				}
 			}
 			if ui.button(tr("Later")).clicked() {
 				close = true;
@@ -159,24 +220,39 @@ fn body(ui: &mut Ui, state: &mut AppState) -> bool {
 		}
 		return false;
 	}
-	let kind = state.update.kind().clone();
+	let kind = state.update.kind();
+	let asset = kind.asset_name(&latest).filter(|name| {
+		state.update.release.as_ref().is_some_and(|r| {
+			[name.as_str(), "SHA256SUMS", "SHA256SUMS.sig"]
+				.iter()
+				.all(|n| r.asset(n).is_some())
+		})
+	});
 	if let InstallKind::Manual(reason) = kind {
-		ui.label(crate::state::update::manual_advice(reason));
-		ui.add_space(8.0);
+		ui.label(crate::state::update::manual_advice(*reason));
+	} else if let Some(name) = &asset {
+		ui.label(RichText::new(name).strong());
+		ui.label(tr("Agent DAW will download this file from GitHub and verify it against the signed SHA-256 checksums. You choose when to install it."));
+	} else {
+		ui.label(tr(
+			"A signed download for this system is unavailable. Check the release page for details.",
+		));
 	}
-	ui.horizontal(|ui| {
-		if kind.can_download() {
-			if theme::primary_button(ui, tr("Download and install")).clicked() {
+	ui.add_space(8.0);
+	ui.horizontal_wrapped(|ui| {
+		if asset.is_some() {
+			if theme::primary_button(ui, tr("Download update")).clicked() {
 				state.download_update();
 			}
 		} else if theme::primary_button(ui, tr("Open the download page")).clicked() {
-			open_url(state, &release.html_url);
+			open_url(state, &page);
 		}
 		if ui.button(tr("Later")).clicked() {
 			close = true;
 		}
 		if ui.button(tr("Skip this version")).clicked() {
 			state.update.skip();
+			close = true;
 		}
 	});
 	close

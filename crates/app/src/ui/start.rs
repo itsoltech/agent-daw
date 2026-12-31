@@ -659,6 +659,9 @@ fn footer(ui: &mut Ui, state: &mut AppState) {
 					.font(theme::mono(10.5))
 					.color(theme::TEXT_FAINT),
 			);
+			if !super::updates::chip(ui, state) && link(ui, tr("Check for updates…")).clicked() {
+				state.check_updates();
+			}
 		});
 	});
 }

@@ -22,7 +22,7 @@ fn main() -> ExitCode {
 	match cadenza_app::run(project) {
 		Ok(()) => ExitCode::SUCCESS,
 		Err(e) => {
-			eprintln!("Agent DAW: {e}");
+			cadenza_app::show_launch_error(&e.to_string());
 			ExitCode::FAILURE
 		}
 	}

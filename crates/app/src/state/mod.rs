@@ -2607,12 +2607,35 @@ impl AppState {
 
 	// --- Files ---------------------------------------------------------------------
 
+	/// Wait for captures, edits and writes that can outlive a save prompt.
+	pub(crate) fn update_blocked(&self) -> bool {
+		self.is_recording()
+			|| self.ai.busy()
+			|| self.jobs.dialog.is_some()
+			|| self.jobs.process.is_some()
+			|| self.bounce_busy()
+			|| self.export.running.is_some()
+			|| self.files_jobs.busy()
+	}
+
 	/// Runs `pending` now, or asks first if there are unsaved changes.
 	pub fn request(&mut self, pending: Pending) {
 		if pending == Pending::Quit {
 			self.ai.stop();
 		} else if self.ai_locked() {
 			return;
+		}
+		if pending == Pending::Update {
+			if self.update.ready.is_none() {
+				return;
+			}
+			if self.update_blocked() {
+				self.notices.info(tr(
+					"Finish recording and other active tasks before updating.",
+				));
+				return;
+			}
+			self.capture_editors_now();
 		}
 		if self.dirty {
 			self.confirm = Some(pending);
@@ -2633,7 +2656,9 @@ impl AppState {
 			Pending::Quit => self.quit_confirmed = true,
 			Pending::Collect => self.collect_files(),
 			Pending::Update => {
-				if self.update.arm_relaunch() {
+				if self.dirty || self.update_blocked() {
+					self.request(Pending::Update);
+				} else if self.update.arm_relaunch() {
 					self.ai.stop();
 					self.quit_confirmed = true;
 				}
@@ -2648,7 +2673,7 @@ impl AppState {
 			if self.save() {
 				self.proceed(pending);
 			}
-		} else {
+		} else if self.jobs.dialog.is_none() {
 			self.after_save = Some(pending);
 			self.file_dialog(FileAction::SaveAs);
 		}
@@ -4289,6 +4314,9 @@ impl AppState {
 
 	/// The startup update check (real app only; at most once a day, if enabled).
 	pub fn auto_check_updates(&mut self) {
+		if let Some(e) = self.update.take_install_error() {
+			self.notices.error(trf("Update failed: {e}", &[("e", &e)]));
+		}
 		self.update
 			.auto_check(update::unix_now(), self.waker.clone());
 	}
@@ -4305,7 +4333,7 @@ impl AppState {
 			.open_window(update::unix_now(), self.waker.clone());
 	}
 
-	/// The update window's "Download and install".
+	/// The update window's download action.
 	pub fn download_update(&mut self) {
 		self.update.start_download(self.waker.clone());
 	}
@@ -4427,8 +4455,10 @@ impl AppState {
 				self.open(&path);
 			}
 			FileAction::SaveAs => {
+				// A failed save must not make an unrelated later Save As quit the editor.
+				let next = self.after_save.take();
 				if self.save_as(path)
-					&& let Some(next) = self.after_save.take()
+					&& let Some(next) = next
 				{
 					self.proceed(next);
 				}
@@ -4538,7 +4568,8 @@ impl AppState {
 			|| self.reload_since.is_some()
 			|| self.editors.busy()
 			|| self.jobs.scan.is_some()
-			|| self.update.busy()
+			// Check jobs wake the UI when done. Only byte progress needs animation.
+			|| self.update.downloading().is_some()
 			|| self.export.running.is_some()
 			|| self.files_jobs.busy()
 			|| self.jobs.process.is_some()

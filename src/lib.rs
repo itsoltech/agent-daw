@@ -10,6 +10,7 @@ mod mixer;
 mod project;
 mod refs;
 mod store;
+mod update;
 
 use anyhow::{Context as _, Result, bail, ensure};
 use args::{Args, Request};
@@ -250,11 +251,19 @@ fn desktop(home: &Path, r: &Request, launcher: bool) -> Result<ExitCode> {
         "Desktop working copy: {}. Save here before closing to merge into the session.",
         path.display()
     );
-    cadenza_app::run(Some(path.clone()))?;
+    let update = cadenza_app::run_deferred(Some(path.clone()))?;
     if std::fs::read(&path)? == original {
+        if let Some(update) = update {
+            update.apply(Some(&path))?;
+        }
         return Ok(ExitCode::SUCCESS);
     }
     let reply = merge_desktop(home, &path, epoch, rev)?;
+    if reply["ok"] == true
+        && let Some(update) = update
+    {
+        update.apply(Some(&path))?;
+    }
     if launcher && let Some(message) = reply["error"].as_str() {
         cadenza_app::show_launch_error(message);
     }
@@ -292,6 +301,11 @@ fn runtime() -> Result<tokio::runtime::Runtime> {
 }
 
 fn run(mut r: Request, _launcher: bool) -> Result<ExitCode> {
+    // Updates never open a session and are unavailable to MCP and atomic edits.
+    if r.args.first().is_some_and(|s| s == "update") {
+        let data = update::run(&r.args[1..])?;
+        return Ok(show(json!({"ok":true,"data":data}), r.json));
+    }
     let home = std::path::absolute(match r.home.take() {
         Some(p) => p,
         None => default_home()?,

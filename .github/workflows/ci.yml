@@ -5,7 +5,7 @@ name: CI
 on:
   push:
     branches: ["**"]
-    tags: ["v*"]
+    tags: ["agent-daw-v*"]
     # Release signing requires a successful push run on the exact main commit,
     # including when the last change before tagging was the release notes.
   pull_request:
@@ -60,6 +60,7 @@ jobs:
       - run: cargo fmt --all --check
       - run: sh tests/install.sh
       - run: pwsh -NoProfile -File tests/install.ps1
+      - run: pwsh -NoProfile -File crates/update/src/windows/tests.ps1
       - run: python3 packaging/test_packages.py
       - run: python3 packaging/test_release.py
       - run: python3 packaging/macos/test_signing.py
@@ -88,7 +89,7 @@ jobs:
     name: Optional ASIO (Windows MSVC)
     if: >-
       (github.event_name == 'workflow_dispatch' && (inputs.platforms == 'all' || inputs.platforms == 'windows')) ||
-      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/cross-platform' || startsWith(github.ref, 'refs/tags/v'))) ||
+      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/cross-platform' || startsWith(github.ref, 'refs/tags/agent-daw-v'))) ||
       (github.event_name == 'pull_request' && (github.base_ref == 'main' || github.base_ref == 'staging'))
     runs-on: windows-2022
     timeout-minutes: 45
@@ -106,7 +107,7 @@ jobs:
     name: Windows (clippy, test)
     if: >-
       (github.event_name == 'workflow_dispatch' && (inputs.platforms == 'all' || inputs.platforms == 'windows')) ||
-      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/cross-platform' || startsWith(github.ref, 'refs/tags/v'))) ||
+      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/cross-platform' || startsWith(github.ref, 'refs/tags/agent-daw-v'))) ||
       (github.event_name == 'pull_request' && (github.base_ref == 'main' || github.base_ref == 'staging'))
     runs-on: windows-2022
     timeout-minutes: 90
@@ -119,6 +120,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: windows
+      - name: Test Windows update handoff and rollback
+        shell: powershell
+        run: ./crates/update/src/windows/tests.ps1
       - name: Build Agent DAW with the desktop editor
         run: cargo build --locked -p agent-daw --bins --features desktop,stretch,mp3
       - run: python tests/platform/smoke.py --bin target/debug/agent-daw.exe
@@ -132,7 +136,7 @@ jobs:
     name: macOS (clippy, test; x86_64 check)
     if: >-
       (github.event_name == 'workflow_dispatch' && (inputs.platforms == 'all' || inputs.platforms == 'macos')) ||
-      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/cross-platform' || startsWith(github.ref, 'refs/tags/v'))) ||
+      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/cross-platform' || startsWith(github.ref, 'refs/tags/agent-daw-v'))) ||
       (github.event_name == 'pull_request' && (github.base_ref == 'main' || github.base_ref == 'staging'))
     runs-on: macos-15
     timeout-minutes: 90

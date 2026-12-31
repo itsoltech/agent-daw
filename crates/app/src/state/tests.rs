@@ -2515,7 +2515,7 @@ fn restarting_into_an_update_asks_to_save_first_and_persists_update_prefs() {
 	s.request(Pending::Update);
 	assert!(!s.quit_confirmed);
 	s.update.ready = Some(cadenza_update::Prepared::Restart {
-		app: "/nonexistent/cadenza-app".into(),
+		app: "/nonexistent/agent-daw-gui".into(),
 	});
 	s.dirty = true;
 	s.request(Pending::Update);
@@ -2529,7 +2529,7 @@ fn restarting_into_an_update_asks_to_save_first_and_persists_update_prefs() {
 	s.proceed(Pending::Update);
 	assert!(s.quit_confirmed);
 
-	s.update.prefs.auto_check = false;
+	s.update.prefs.auto_check = true;
 	s.update.prefs.skipped = "9.9.9".into();
 	let mut t = AppState::headless();
 	t.apply_prefs(s.prefs());
@@ -2541,4 +2541,48 @@ fn restarting_into_an_update_asks_to_save_first_and_persists_update_prefs() {
 			.starts_with(&format!("Agent DAW {}\n", crate::APP_VERSION))
 	);
 	assert!(!info.text().contains('/'), "no paths: {}", info.text());
+}
+
+#[test]
+fn update_waits_for_recording_and_a_failed_save_cannot_trigger_a_later_restart() {
+	let mut s = AppState::headless();
+	s.update.ready = Some(cadenza_update::Prepared::Restart {
+		app: "/nonexistent/agent-daw-gui".into(),
+	});
+	s.record.phase = record::Phase::Stopping;
+	s.request(Pending::Update);
+	assert!(s.confirm.is_none() && !s.quit_confirmed);
+	s.record.phase = record::Phase::Idle;
+	let dir = tempfile::tempdir().unwrap();
+	let blocked = dir.path().join("not-a-directory");
+	std::fs::write(&blocked, b"sentinel").unwrap();
+	assert!(s.apply(Command::SetTempo {
+		tick: Tick::ZERO,
+		bpm: 117.0,
+	}));
+	for dest in [None, Some(blocked.join("failed.cdz"))] {
+		s.after_save = Some(Pending::Update);
+		s.finish_dialog(FileAction::SaveAs, dest);
+		assert!(s.dirty && s.after_save.is_none() && !s.quit_confirmed);
+	}
+	s.finish_dialog(FileAction::SaveAs, Some(dir.path().join("later.cdz")));
+	assert!(!s.dirty && !s.quit_confirmed);
+	assert!(s.update.on_quit(None).is_none());
+}
+
+#[test]
+fn startup_update_errors_are_reported_once_even_without_checks() {
+	let mut s = AppState::headless();
+	s.update.prefs.install_error = "installation interrupted".into();
+	s.auto_check_updates();
+	s.auto_check_updates();
+	assert!(!s.update.busy() && s.prefs().updates.install_error.is_empty());
+	assert_eq!(s.notices.log().len(), 1);
+	assert!(
+		s.notices
+			.last()
+			.unwrap()
+			.text
+			.contains("installation interrupted")
+	);
 }

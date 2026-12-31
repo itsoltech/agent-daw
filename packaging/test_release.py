@@ -1,5 +1,7 @@
 """Offline release policy checks, without calling GitHub or signing services."""
+import base64
 import json
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -9,7 +11,7 @@ import release
 
 SHA = "b" * 40
 VERSION = "1.2.3"
-TAG = "v" + VERSION
+TAG = "agent-daw-v" + VERSION
 SUBJECT = "repo:itsoltech@132451117/agent-daw@1519193497:environment:release-windows"
 
 
@@ -22,6 +24,16 @@ class TestRelease(unittest.TestCase):
     def setUp(self):
         self.api = self.enterContext(patch.object(release, "api"))
         self.run = {"head_sha": SHA, "conclusion": "success", "head_branch": "main", "event": "push"}
+        self.trial = dict(self.run, id=1, event="workflow_dispatch")
+        self.jobs = [{"name": n, "conclusion": "success"}
+                     for n in ("sign-windows", "sign-macos", "checksums", "sign-updates")]
+        def respond(path):
+            if path.startswith("actions/workflows/release.yml/runs?"):
+                return {"workflow_runs": [self.trial]}
+            if path == "actions/runs/1/jobs?per_page=100":
+                return {"jobs": self.jobs}
+            return self.api.return_value
+        self.api.side_effect = respond
         self.api.return_value = {"workflow_runs": [self.run]}
         self.remote = self.enterContext(patch.object(release.subprocess, "check_output"))
         self.main = f"{SHA}\trefs/heads/main\n"
@@ -45,8 +57,17 @@ class TestRelease(unittest.TestCase):
             self.remote.return_value = self.main + tag
             self.assertEqual(release.plan(env("refs/tags/" + TAG, "push"), VERSION), (VERSION, True))
 
+    def test_tag_requires_a_signed_rehearsal_on_the_exact_commit(self):
+        for job in self.jobs:
+            with patch.dict(job, conclusion="skipped"), self.assertRaisesRegex(SystemExit, "signed rehearsal"):
+                release.plan(env("refs/tags/" + TAG, "push"), VERSION)
+        for change in (dict(head_sha="c" * 40), dict(head_branch="dev"), dict(conclusion="failure")):
+            with patch.dict(self.trial, change), self.assertRaisesRegex(SystemExit, "signed rehearsal"):
+                release.plan(env("refs/tags/" + TAG, "push"), VERSION)
+
     def test_reject_wrong_event_ref_version_or_repo(self):
-        for config in [env("refs/heads/main", "push"), env("refs/tags/v1.2.4", "push"),
+        for config in [env("refs/heads/main", "push"), env("refs/tags/agent-daw-v1.2.4", "push"),
+                       env("refs/tags/v1.2.3", "push"), env("refs/tags/v0.2.0", "push"),
                        env("refs/tags/" + TAG, mode="signed"), env("refs/heads/test", mode="signed"),
                        env(event="pull_request"), env(mode="unknown"),
                        dict(env(mode="signed"), GITHUB_REPOSITORY="other/repo")]:
@@ -88,6 +109,43 @@ class TestRelease(unittest.TestCase):
         (directory / "install.sh").write_bytes(b"altered")
         with self.assertRaisesRegex(SystemExit, "Checksum"):
             release.manifest(directory, VERSION, verify=True)
+
+    def test_product_tag_is_never_an_upstream_tag(self):
+        self.assertEqual(release.TAG_PREFIX, "agent-daw-v")
+        self.assertEqual(release.plan(env("refs/tags/" + TAG, "push"), VERSION), (VERSION, True))
+
+    def test_signing_requires_exact_files_and_a_matching_private_key(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        public = directory / "test-key.pem"
+        dist = directory / "dist"
+        dist.mkdir()
+        for suffix in (*release.PLATFORMS, "source.tar.gz"):
+            (dist / f"agent-daw-{VERSION}-{suffix}").write_text(suffix)
+        for script in ("install.sh", "install.ps1"):
+            (dist / script).write_text(script)
+        release.manifest(dist, VERSION)
+        def generate():
+            return subprocess.run(["openssl", "genpkey", "-algorithm", "ED25519", "-outform", "DER"],
+                                  check=True, capture_output=True).stdout
+        private = generate()
+        public.write_bytes(subprocess.run(["openssl", "pkey", "-inform", "DER", "-pubout"],
+                                          input=private, check=True, capture_output=True).stdout)
+        self.enterContext(patch.object(release, "PUBLIC_KEY", public))
+        self.enterContext(patch.dict(release.os.environ, {"UPDATE_SIGNING_KEY": ""}))
+        with self.assertRaisesRegex(SystemExit, "required"):
+            release.sign_updates(dist, VERSION)
+        release.os.environ["UPDATE_SIGNING_KEY"] = base64.b64encode(private).decode()
+        release.sign_updates(dist, VERSION)
+        release.manifest(dist, VERSION, verify=True, signed=True)
+        self.assertNotIn("UPDATE_SIGNING_KEY", release.os.environ)
+        sig = dist / "SHA256SUMS.sig"
+        sig.write_bytes(base64.b64encode(bytes(64)))
+        with self.assertRaisesRegex(SystemExit, "Invalid update signature"):
+            release.manifest(dist, VERSION, verify=True, signed=True)
+        sig.unlink()
+        release.os.environ["UPDATE_SIGNING_KEY"] = base64.b64encode(generate()).decode()
+        with self.assertRaisesRegex(SystemExit, "Invalid update signature"):
+            release.sign_updates(dist, VERSION)
 
     def test_limited_azure_identity(self):
         template = json.loads((Path(__file__).parent / "windows/azure.json").read_text())

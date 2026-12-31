@@ -57,6 +57,8 @@ pub const PREFS_KEY: &str = "cadenza-prefs";
 /// The whole application window.
 pub struct CadenzaApp {
 	pub state: AppState,
+	/// Pass a confirmed update to the launcher after a clean editor shutdown.
+	pub(crate) update_on_exit: Option<std::sync::mpsc::Sender<crate::PendingUpdate>>,
 	arrange: arrange::ArrangeUi,
 	browser: browser::BrowserUi,
 	piano: piano_roll::PianoUi,
@@ -86,6 +88,7 @@ impl CadenzaApp {
 			waker_ctx.request_repaint()
 		})));
 		let mut app = Self::with_state(state);
+		app.state.update = crate::state::update::UpdateState::desktop();
 		let prefs = storage
 			.and_then(|s| eframe::get_value::<crate::state::layout::Prefs>(s, PREFS_KEY))
 			.unwrap_or_default();
@@ -103,6 +106,7 @@ impl CadenzaApp {
 		if let Some(notice) = theme::apply(ctx) {
 			app.state.notices.warn(notice);
 		}
+		app.state.auto_check_updates();
 		app
 	}
 
@@ -110,6 +114,7 @@ impl CadenzaApp {
 	pub fn with_state(state: AppState) -> Self {
 		Self {
 			state,
+			update_on_exit: None,
 			arrange: arrange::ArrangeUi::default(),
 			browser: browser::BrowserUi::default(),
 			piano: piano_roll::PianoUi::default(),
@@ -213,6 +218,15 @@ impl CadenzaApp {
 			ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));
 			self.title = title;
 		}
+		// A late edit (e.g. a finished background job) can land between the
+		// confirmation and this frame. Ask again before committing to a restart.
+		if self.state.quit_confirmed
+			&& (self.state.dirty || self.state.update_blocked())
+			&& self.state.update.disarm_relaunch()
+		{
+			self.state.quit_confirmed = false;
+			self.state.request(Pending::Update);
+		}
 		// Closing with unsaved changes asks first.
 		if ctx.input(|i| i.viewport().close_requested()) && !self.state.quit_confirmed {
 			self.state.cancel_humanize();
@@ -220,23 +234,23 @@ impl CadenzaApp {
 				ctx.send_viewport_cmd(ViewportCommand::CancelClose);
 				self.state.request(Pending::Quit);
 			} else {
-				let reopen = self.state.path().map(PathBuf::from);
 				self.state.stop();
 				self.state.shutdown();
-				self.state.update.on_quit(reopen);
 			}
 		}
 		if self.state.quit_confirmed {
-			let reopen = self.state.path().map(PathBuf::from);
 			self.state.stop();
 			self.state.shutdown();
-			self.state.update.on_quit(reopen);
 			ctx.send_viewport_cmd(ViewportCommand::Close);
 		}
 	}
 
 	/// Draws the whole window into `ui`.
 	pub fn ui(&mut self, ui: &mut Ui) {
+		if self.state.quit_confirmed {
+			// A close command was sent in logic(). Do not accept new edits in this pass.
+			return;
+		}
 		if theme::needs_apply(ui.ctx()) {
 			if let Some(notice) = theme::apply(ui.ctx()) {
 				self.state.notices.warn(notice);
@@ -404,6 +418,7 @@ impl CadenzaApp {
 				});
 			rects.push((PanelKind::Mixer, r.response.rect));
 		}
+		let mut drawn_in_dock = None;
 		if docked(PanelKind::PianoRoll) {
 			let piano = &mut self.piano;
 			let audio = &mut self.audio_editor;
@@ -419,6 +434,7 @@ impl CadenzaApp {
 						ui.disable();
 					}
 					if state.view.device_editor {
+						drawn_in_dock = state.view.instrument.device.map(|r| r.device);
 						device.show(ui, state)
 					} else if state.view.audio_editor {
 						audio.show(ui, state)
@@ -495,7 +511,10 @@ impl CadenzaApp {
 			}
 			match center {
 				Some(PanelKind::Arrange) => arrange.show(ui, state),
-				Some(PanelKind::PianoRoll) if state.view.device_editor => device.show(ui, state),
+				Some(PanelKind::PianoRoll) if state.view.device_editor => {
+					drawn_in_dock = state.view.instrument.device.map(|r| r.device);
+					device.show(ui, state)
+				}
 				Some(PanelKind::PianoRoll) if state.view.audio_editor => audio.show(ui, state),
 				Some(PanelKind::PianoRoll) => piano.show(ui, state),
 				Some(PanelKind::Mixer) => {
@@ -535,7 +554,7 @@ impl CadenzaApp {
 		};
 		self.overlays(ui.ctx(), body, rail_rect, overlays, locked, &mut rects);
 		let state = &mut self.state;
-		self.windows.show(ui.ctx(), state, locked);
+		self.windows.show(ui.ctx(), state, locked, drawn_in_dock);
 		// A view that moved the focus itself this frame (double-click opening the piano
 		// roll) wins over the click position; a click in a floating window is its own.
 		if state.view.panels.focus == focus_before && !self.windows.clicked_inside {
@@ -924,6 +943,15 @@ impl eframe::App for CadenzaApp {
 
 	fn on_exit(&mut self) {
 		self.state.shutdown();
+		let reopen = self.state.path().map(PathBuf::from);
+		if let Some(update) = self.state.update.on_quit(reopen)
+			&& self.state.quit_confirmed
+			&& !self.state.dirty
+			&& !self.state.update_blocked()
+			&& let Some(tx) = self.update_on_exit.take()
+		{
+			let _ = tx.send(update);
+		}
 	}
 }
 
@@ -1543,6 +1571,10 @@ fn menu_bar(ui: &mut Ui, state: &mut AppState) {
 				state.view.help = true;
 			}
 			ui.separator();
+			if shortcut_button(ui, tr("Check for updates…"), "") {
+				state.check_updates();
+			}
+			updates::preference(ui, state);
 			if shortcut_button(ui, tr("Release notes on GitHub"), "") {
 				updates::open_url(state, crate::RELEASES_URL);
 			}
@@ -1576,6 +1608,7 @@ fn status_bar(ui: &mut Ui, state: &mut AppState) {
 				.max_rect(full)
 				.layout(Layout::right_to_left(Align::Center)),
 			|ui| {
+				updates::chip(ui, state);
 				let p = state.project();
 				let counts = layout.counts(
 					p.tracks.len(),

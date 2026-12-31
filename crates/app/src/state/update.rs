@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use cadenza_update::{
-	Fetcher, InstallKind, ManualReason, Prepared, Progress, Release, UpdateError, Version,
+	Fetcher, HttpFetcher, InstallKind, ManualReason, Prepared, Progress, Release, UpdateError,
+	Version,
 };
 use serde::{Deserialize, Serialize};
 
@@ -21,10 +22,13 @@ use super::notices::Notices;
 pub const CHECK_INTERVAL_SECS: u64 = 24 * 60 * 60;
 
 /// Saved in `Prefs.updates`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UpdatePrefs {
 	/// Check at startup (at most once per [`CHECK_INTERVAL_SECS`]).
+	// Builds with the updater disabled still saved auto_check = true by
+	// default. That value is not consent, even under agent_daw_updates.
+	#[serde(rename = "daily_check_opt_in")]
 	pub auto_check: bool,
 	/// Unix seconds of the last check (0 = never).
 	pub last_check: u64,
@@ -36,18 +40,9 @@ pub struct UpdatePrefs {
 	/// Why the update staged for the last quit could not be put in place (shown once at
 	/// the next start).
 	pub install_error: String,
-}
-
-impl Default for UpdatePrefs {
-	fn default() -> Self {
-		Self {
-			auto_check: true,
-			last_check: 0,
-			latest: String::new(),
-			skipped: String::new(),
-			install_error: String::new(),
-		}
-	}
+	/// Approved target at the last shutdown. A detached installer can fail
+	/// after the editor has exited and can no longer display an error.
+	pub pending_version: String,
 }
 
 impl UpdatePrefs {
@@ -62,8 +57,10 @@ impl UpdatePrefs {
 	/// The version the status-bar chip offers, if any.
 	pub fn offered(&self, current: &str) -> Option<&str> {
 		let latest = Version::parse(&self.latest)?;
-		let newer = Version::parse(current).is_none_or(|c| latest > c);
-		(newer && self.latest != self.skipped).then_some(self.latest.as_str())
+		(!latest.is_prerelease()
+			&& latest > Version::parse(current)?
+			&& self.latest != self.skipped)
+			.then_some(self.latest.as_str())
 	}
 }
 
@@ -88,8 +85,28 @@ pub fn manual_advice(reason: ManualReason) -> &'static str {
 	}
 }
 
-type CheckJob = Job<Result<Release, String>>;
+type CheckJob = Job<Result<(Release, InstallKind), UpdateError>>;
 type InstallJob = Job<Result<Prepared, UpdateError>>;
+
+/// Headless states have no network backend. Only the desktop enables GitHub.
+#[derive(Clone, Default)]
+enum Source {
+	#[default]
+	Offline,
+	GitHub,
+	Custom(Arc<dyn Fetcher>),
+}
+
+impl Source {
+	/// Construct and drop the blocking HTTP client on the worker.
+	fn fetcher(self) -> Result<Arc<dyn Fetcher>, UpdateError> {
+		match self {
+			Self::Offline => Err(UpdateError::Network("offline".into())),
+			Self::GitHub => Ok(Arc::new(HttpFetcher::new()?)),
+			Self::Custom(fetcher) => Ok(fetcher),
+		}
+	}
+}
 
 #[derive(Default)]
 pub struct UpdateState {
@@ -98,6 +115,8 @@ pub struct UpdateState {
 	pub window: bool,
 	/// The latest release from the last check.
 	pub release: Option<Release>,
+	/// GitHub has no published stable release yet.
+	pub no_release: bool,
 	/// The last check or download failure (shown in the window).
 	pub error: Option<String>,
 	/// A verified update waiting for the restart (or the installer run).
@@ -107,27 +126,31 @@ pub struct UpdateState {
 	kind: Option<InstallKind>,
 	/// Launch `ready` once the app has quit.
 	relaunch: bool,
-	/// Agent DAW uses manual releases. Only the updater tests supply a fetcher.
-	fetcher: Option<Arc<dyn Fetcher>>,
+	source: Source,
 }
 
 impl UpdateState {
-	#[cfg(test)]
-	pub(crate) fn with_fetcher(fetcher: Arc<dyn Fetcher>, kind: InstallKind) -> Self {
+	pub(crate) fn desktop() -> Self {
 		Self {
-			fetcher: Some(fetcher),
+			source: Source::GitHub,
+			..Self::default()
+		}
+	}
+
+	/// Provide a controlled release source and install layout for headless tests.
+	pub fn with_fetcher(fetcher: Arc<dyn Fetcher>, kind: InstallKind) -> Self {
+		Self {
+			source: Source::Custom(fetcher),
 			kind: Some(kind),
 			..Self::default()
 		}
 	}
 
-	/// How this copy was installed (detected once).
-	pub fn kind(&mut self) -> &InstallKind {
+	/// Detected off the UI thread when a release is found.
+	pub fn kind(&self) -> &InstallKind {
 		self.kind
-			.get_or_insert_with(|| match cadenza_update::Context::current() {
-				Ok(ctx) => cadenza_update::detect(&ctx, &cadenza_update::RealProbe),
-				Err(_) => InstallKind::Manual(ManualReason::Unmanaged),
-			})
+			.as_ref()
+			.unwrap_or(&InstallKind::Manual(ManualReason::Unmanaged))
 	}
 
 	pub fn checking(&self) -> bool {
@@ -160,43 +183,56 @@ impl UpdateState {
 	/// window with the answer and reports "up to date" and failures; automatic checks
 	/// stay quiet unless there is something new.
 	pub fn start_check(&mut self, manual: bool, now: u64, waker: Option<Waker>) {
-		// The bundled self-updater targets a different product and package layout.
-		let Some(fetcher) = self.fetcher.clone() else {
-			return;
-		};
 		if manual {
 			self.window = true;
-			self.error = None;
+		}
+		// Keep the version, notes and approval tied to the same download.
+		if self.download.is_some() || self.ready.is_some() {
+			return;
 		}
 		if let Some((m, _)) = &mut self.check {
 			*m |= manual;
 			return;
 		}
+		self.error = None;
+		self.no_release = false;
+		self.release = None;
 		self.prefs.last_check = now;
+		let source = self.source.clone();
+		let kind = self.kind.clone();
 		let job = Job::spawn("update-check", waker, move || {
-			cadenza_update::check(fetcher.as_ref()).map_err(|e| e.to_string())
+			let release = cadenza_update::check(source.fetcher()?.as_ref())?;
+			if release.draft
+				|| release.prerelease
+				|| release.version().is_some_and(|v| v.is_prerelease())
+			{
+				return Err(UpdateError::NoRelease);
+			}
+			let kind = kind.unwrap_or_else(|| match cadenza_update::Context::current() {
+				Ok(ctx) => cadenza_update::detect(&ctx, &cadenza_update::RealProbe),
+				Err(_) => InstallKind::Manual(ManualReason::Unmanaged),
+			});
+			Ok((release, kind))
 		});
 		self.check = Some((manual, job));
 	}
 
-	/// Downloads, verifies and installs the available release on a worker.
+	/// Download and verify only after an explicit request in the update window.
 	pub fn start_download(&mut self, waker: Option<Waker>) {
+		if self.busy() || self.ready.is_some() || !self.kind().can_download() {
+			return;
+		}
 		let Some(release) = self.available().cloned() else {
 			return;
 		};
-		if self.download.is_some() {
-			return;
-		}
-		let Some(fetcher) = self.fetcher.clone() else {
-			return;
-		};
+		let source = self.source.clone();
 		let kind = self.kind().clone();
 		self.error = None;
 		let progress = Arc::new(Progress::default());
 		let p = progress.clone();
-		let work = std::env::temp_dir().join(format!("cadenza-update-{}", std::process::id()));
 		let job = Job::spawn("update-download", waker, move || {
-			cadenza_update::install(&kind, &release, fetcher.as_ref(), &work, &p)
+			let work = tempfile::tempdir().map_err(|e| UpdateError::Install(e.to_string()))?;
+			cadenza_update::install(&kind, &release, source.fetcher()?.as_ref(), work.path(), &p)
 		});
 		self.download = Some((progress, job));
 	}
@@ -220,7 +256,7 @@ impl UpdateState {
 	/// The chip / menu: shows the window, checking first when nothing is known yet.
 	pub fn open_window(&mut self, now: u64, waker: Option<Waker>) {
 		self.window = true;
-		if self.release.is_none() && !self.busy() {
+		if self.release.is_none() {
 			self.start_check(true, now, waker);
 		}
 	}
@@ -229,11 +265,21 @@ impl UpdateState {
 	pub fn poll(&mut self, notices: &mut Notices) {
 		if let Some(r) = self.check.as_ref().and_then(|(_, j)| j.poll()) {
 			let manual = self.check.take().is_some_and(|(m, _)| m);
-			let r = r.unwrap_or_else(|| Err(tr("the worker thread stopped").to_string()));
+			let r = r.unwrap_or_else(|| {
+				Err(UpdateError::Install(tr("the worker thread stopped").into()))
+			});
 			match r {
-				Ok(release) => self.checked(release, manual, notices),
+				Ok((release, kind)) => {
+					self.kind = Some(kind);
+					self.checked(release, manual, notices);
+				}
+				Err(UpdateError::NoRelease) => {
+					self.prefs.latest.clear();
+					self.no_release = true;
+				}
 				Err(e) => {
 					if manual {
+						let e = e.to_string();
 						notices.error(trf("Update check failed: {e}", &[("e", &e)]));
 						self.error = Some(e);
 					}
@@ -241,9 +287,10 @@ impl UpdateState {
 			}
 		}
 		if let Some(r) = self.download.as_ref().and_then(|(_, j)| j.poll()) {
+			let cancelled = self.downloading().is_some_and(Progress::cancelled);
 			self.download = None;
 			match r {
-				Some(Ok(Prepared::OpenFile { file })) => self.open_disk_image(&file, notices),
+				_ if cancelled => notices.info(tr("Update cancelled")),
 				Some(Ok(prepared)) => self.ready = Some(prepared),
 				Some(Err(UpdateError::Cancelled)) => notices.info(tr("Update cancelled")),
 				Some(Err(e)) => {
@@ -286,11 +333,13 @@ impl UpdateState {
 		self.release = Some(release);
 	}
 
-	fn open_disk_image(&mut self, file: &Path, notices: &mut Notices) {
-		let opened = Prepared::OpenFile {
-			file: file.to_path_buf(),
+	/// The user chose to open a verified DMG for a manual installation.
+	pub fn open_disk_image(&mut self, notices: &mut Notices) {
+		let Some(opened @ Prepared::OpenFile { .. }) = self.ready.as_ref() else {
+			return;
 		};
-		match cadenza_update::launch(&opened, None, false) {
+		self.error = None;
+		match cadenza_update::launch(opened, None, false) {
 			Ok(()) => notices.info(tr(
 				"Opened the new disk image: drag Agent DAW onto Applications to finish",
 			)),
@@ -304,33 +353,65 @@ impl UpdateState {
 
 	/// Called when the user confirmed the restart (after the unsaved-changes prompt).
 	pub fn arm_relaunch(&mut self) -> bool {
-		self.relaunch = self.ready.is_some();
+		self.relaunch = self.ready.as_ref().is_some_and(Prepared::needs_quit);
+		if self.relaunch
+			&& let Some(v) = self.available().and_then(Release::version)
+		{
+			// eframe saves preferences before on_exit hands this off to the launcher.
+			self.prefs.pending_version = v.to_string();
+		}
 		self.relaunch
 	}
 
-	/// After the app shut down (any quit). A staged folder / bundle update is swapped in
-	/// now, also on a plain quit after "Later" (it was verified; the next start runs it);
-	/// a failed swap leaves the old install and is reported at the next start
-	/// (`UpdatePrefs.install_error`). With a confirmed restart the app (new, or the old
-	/// one after a failure) starts again, or the installer runs; a Windows installer is
-	/// never run on a plain quit (it is downloaded again next time).
-	pub fn on_quit(&mut self, reopen: Option<PathBuf>) {
-		let restart = std::mem::take(&mut self.relaunch);
-		let Some(p) = self.ready.take() else {
-			return;
-		};
-		if let Err(e) = cadenza_update::finish(&p) {
-			eprintln!("Agent DAW: could not install the update: {e}");
-			self.prefs.install_error = e.to_string();
+	pub(crate) fn disarm_relaunch(&mut self) -> bool {
+		self.prefs.pending_version.clear();
+		std::mem::take(&mut self.relaunch)
+	}
+
+	/// A plain quit (including after "Later") only drops the staging files.
+	pub(crate) fn on_quit(&mut self, reopen: Option<PathBuf>) -> Option<PendingUpdate> {
+		self.cancel_download();
+		let prepared = self.ready.take()?;
+		if !std::mem::take(&mut self.relaunch) {
+			return None;
 		}
-		if restart && let Err(e) = cadenza_update::launch(&p, reopen.as_deref(), true) {
-			eprintln!("Agent DAW: could not start the updated app: {e}");
-		}
+		Some(PendingUpdate { prepared, reopen })
 	}
 
 	/// The failure of the last on-quit install, once (startup notice).
 	pub fn take_install_error(&mut self) -> Option<String> {
-		Some(std::mem::take(&mut self.prefs.install_error)).filter(|e| !e.is_empty())
+		let pending = std::mem::take(&mut self.prefs.pending_version);
+		if !self.prefs.install_error.is_empty() {
+			return Some(std::mem::take(&mut self.prefs.install_error));
+		}
+		let target = Version::parse(&pending)?;
+		(target > Version::parse(CURRENT_VERSION)?).then(|| {
+			trf(
+				"Agent DAW {version} is not active. Check for updates again or visit the release page.",
+				&[("version", &target)],
+			)
+		})
+	}
+}
+
+/// A verified update explicitly approved for installation and restart. The
+/// launcher consumes this only after the editor and its project have closed.
+pub struct PendingUpdate {
+	prepared: Prepared,
+	reopen: Option<PathBuf>,
+}
+
+impl PendingUpdate {
+	/// A merged working copy must reopen through the session, not as a loose file.
+	fn reopen_path(&self, working_copy: Option<&Path>) -> Option<&Path> {
+		self.reopen.as_deref().filter(|p| Some(*p) != working_copy)
+	}
+
+	pub fn apply(self, working_copy: Option<&Path>) -> Result<(), crate::AppError> {
+		let error = |e: String| crate::AppError::Update(trf("Update failed: {e}", &[("e", &e)]));
+		cadenza_update::finish(&self.prepared).map_err(|e| error(e.to_string()))?;
+		cadenza_update::launch(&self.prepared, self.reopen_path(working_copy), true)
+			.map_err(|e| error(e.to_string()))
 	}
 }
 
@@ -353,8 +434,19 @@ mod tests {
 	}
 
 	impl Fetcher for FakeFetcher {
-		fn text(&self, _: &str) -> Result<String, UpdateError> {
+		fn text(&self, url: &str) -> Result<String, UpdateError> {
+			assert_eq!(
+				url,
+				"https://api.github.com/repos/itsoltech/agent-daw/releases/latest"
+			);
+			assert_eq!(
+				std::thread::current().name(),
+				Some("cadenza-job-update-check")
+			);
 			self.calls.fetch_add(1, Ordering::Relaxed);
+			if self.json.is_empty() {
+				return Err(UpdateError::NoRelease);
+			}
 			Ok(self.json.clone())
 		}
 		fn download(&self, _: &str, _: &Path, _: &Progress) -> Result<(), UpdateError> {
@@ -362,9 +454,10 @@ mod tests {
 		}
 	}
 
-	fn release(tag: &str) -> String {
+	fn release(version: &str) -> String {
+		let tag = format!("agent-daw-v{version}");
 		format!(
-			r#"{{"tag_name":"{tag}","html_url":"https://github.com/itsoltech/agent-daw/releases/tag/{tag}","assets":[]}}"#
+			r#"{{"tag_name":"{tag}","html_url":"https://github.com/itsoltech/agent-daw/releases/tag/{tag}","draft":false,"prerelease":false,"assets":[]}}"#
 		)
 	}
 
@@ -378,21 +471,33 @@ mod tests {
 	}
 
 	#[test]
-	fn desktop_cannot_check_or_download_from_the_upstream_channel() {
-		let mut state = UpdateState::default();
-		state.auto_check(42, None);
-		state.start_check(true, 42, None);
-		assert_eq!(state.prefs.last_check, 0);
-		assert!(!state.window);
-		state.release = Some(Release::parse(&release("v999.0.0")).unwrap());
-		state.start_download(None);
-		assert!(!state.busy());
-		assert!(state.ready.is_none());
+	fn checks_are_opt_in_and_an_unpublished_release_is_not_an_error() {
+		let fake = Arc::new(FakeFetcher {
+			json: String::new(),
+			calls: AtomicUsize::new(0),
+		});
+		let mut u = UpdateState::with_fetcher(fake.clone(), InstallKind::WindowsInstaller);
+		let mut notices = Notices::default();
+		u.prefs.latest = "999.0.0".into();
+		u.auto_check(42, None);
+		assert!(!u.busy());
+		assert_eq!(u.prefs.last_check, 0);
+		u.prefs.auto_check = true;
+		u.auto_check(43, None);
+		// A click on a cached chip joins the in-flight check.
+		u.open_window(44, None);
+		wait(&mut u, &mut notices);
+		assert!(u.window && u.no_release && u.error.is_none());
+		assert!(u.prefs.latest.is_empty() && u.available().is_none());
+		assert!(notices.log().is_empty());
+		assert_eq!(fake.calls.load(Ordering::Relaxed), 1);
 	}
 
 	#[test]
 	fn prefs_decide_when_to_check_and_what_to_offer() {
 		let mut p = UpdatePrefs::default();
+		assert!(!p.check_due(1_000));
+		p.auto_check = true;
 		assert!(p.check_due(1_000));
 		p.last_check = 1_000;
 		assert!(!p.check_due(1_000 + CHECK_INTERVAL_SECS - 1));
@@ -412,11 +517,12 @@ mod tests {
 	#[test]
 	fn a_newer_release_is_offered_once_and_can_be_skipped() {
 		let fake = Arc::new(FakeFetcher {
-			json: release("v999.0.0"),
+			json: release("999.0.0"),
 			calls: AtomicUsize::new(0),
 		});
 		let mut u = UpdateState::with_fetcher(fake.clone(), InstallKind::WindowsInstaller);
 		let mut notices = Notices::default();
+		u.prefs.auto_check = true;
 		u.auto_check(5, None);
 		wait(&mut u, &mut notices);
 		assert_eq!(u.prefs.last_check, 5);
@@ -439,7 +545,7 @@ mod tests {
 	#[test]
 	fn up_to_date_and_failed_downloads_are_reported() {
 		let fake = Arc::new(FakeFetcher {
-			json: release(&format!("v{CURRENT_VERSION}")),
+			json: release(CURRENT_VERSION),
 			calls: AtomicUsize::new(0),
 		});
 		let mut u = UpdateState::with_fetcher(fake, InstallKind::WindowsInstaller);
@@ -451,7 +557,7 @@ mod tests {
 		assert!(notices.last().unwrap().text.contains("up to date"));
 
 		let fake = Arc::new(FakeFetcher {
-			json: release("v999.0.0"),
+			json: release("999.0.0"),
 			calls: AtomicUsize::new(0),
 		});
 		let mut u = UpdateState::with_fetcher(fake, InstallKind::WindowsInstaller);
@@ -461,7 +567,10 @@ mod tests {
 		wait(&mut u, &mut notices);
 		assert!(u.ready.is_none());
 		assert!(
-			u.error.as_deref().unwrap().contains("no cadenza-999.0.0"),
+			u.error
+				.as_deref()
+				.unwrap()
+				.contains("agent-daw-999.0.0-windows-x86_64-setup.exe"),
 			"{:?}",
 			u.error
 		);
@@ -469,45 +578,117 @@ mod tests {
 	}
 
 	#[test]
-	fn a_staged_update_is_swapped_in_on_any_quit() {
-		let t = tempfile::tempdir().unwrap();
-		let cur = t.path().join("cadenza");
-		let staging = t.path().join("cadenza.update");
-		let staged = staging.join("cadenza-9.0.0-linux-x86_64");
-		std::fs::create_dir_all(&cur).unwrap();
-		std::fs::create_dir_all(&staged).unwrap();
-		std::fs::write(cur.join("cadenza-app"), "old").unwrap();
-		std::fs::write(staged.join("cadenza-app"), "new").unwrap();
-		let swap = Prepared::Swap {
-			current: cur.clone(),
-			staged,
-			cleanup: staging.clone(),
-			app: cur.join("cadenza-app"),
+	fn a_plain_quit_never_installs_or_restarts() {
+		let mut u = UpdateState::default();
+		let mut notices = Notices::default();
+		u.release = Some(Release::parse(&release("999.0.0")).unwrap());
+		let restart = || Prepared::Restart {
+			app: "missing-agent-daw".into(),
 		};
+		u.ready = Some(restart());
+		u.start_check(true, 1, None);
+		u.start_download(None);
+		assert!(
+			u.window && !u.busy(),
+			"never replace an approval in progress"
+		);
+		assert!(u.on_quit(None).is_none());
+		assert!(u.ready.is_none());
+		u.ready = Some(Prepared::OpenFile {
+			file: "unused.dmg".into(),
+			storage: Default::default(),
+		});
+		assert!(!u.arm_relaunch());
+		assert!(u.on_quit(None).is_none());
+
+		// Even a successful worker result received just after cancellation
+		// must be dropped, not made available for installation.
+		u.download = Some((
+			Arc::new(Progress::default()),
+			Job::spawn("cancelled-test", None, move || Ok(restart())),
+		));
+		u.cancel_download();
+		wait(&mut u, &mut notices);
+		assert!(u.ready.is_none());
+		assert_eq!(notices.last().unwrap().text, "Update cancelled");
+	}
+
+	#[test]
+	fn approved_update_is_handed_off_once_and_suppresses_only_the_working_copy() {
+		let dir = tempfile::tempdir().unwrap();
 		let mut u = UpdateState {
-			ready: Some(swap.clone()),
+			ready: Some(Prepared::Restart {
+				app: dir.path().join("missing-agent-daw"),
+			}),
 			..UpdateState::default()
 		};
-		// "Later", then a plain quit: installed, nothing started.
-		u.on_quit(None);
+		assert!(u.arm_relaunch());
+		let path = Path::new("working-copy.cdz");
+		let update = u.on_quit(Some(path.to_owned())).unwrap();
+		assert!(u.on_quit(None).is_none());
+		assert_eq!(update.reopen_path(Some(path)), None);
 		assert_eq!(
-			std::fs::read_to_string(cur.join("cadenza-app")).unwrap(),
-			"new"
+			update.reopen_path(Some(Path::new("another.cdz"))),
+			Some(path)
 		);
-		assert!(!staging.exists() && u.ready.is_none());
-		assert_eq!(u.take_install_error(), None);
-		// The staged copy vanished: the install stays and the error waits for next start.
-		u.ready = Some(swap);
-		u.on_quit(None);
+		assert_eq!(update.reopen_path(None), Some(path));
+		assert!(matches!(
+			update.apply(None),
+			Err(crate::AppError::Update(_))
+		));
+	}
+
+	#[test]
+	fn an_edit_after_approval_requires_a_fresh_save_before_the_exit_handoff() {
+		use crate::state::{AppState, Pending};
+		let dir = tempfile::tempdir().unwrap();
+		let project = dir.path().join("song.cdz");
+		let mut state = AppState::headless();
+		assert!(state.save_as(project.clone()));
+		state.update.release = Some(Release::parse(&release("999.0.0")).unwrap());
+		state.update.ready = Some(Prepared::Restart {
+			app: dir.path().join("unused"),
+		});
+		state.request(Pending::Update);
+		assert!(state.quit_confirmed);
+		assert!(state.apply(cadenza_model::Command::SetTempo {
+			tick: cadenza_core::Tick::ZERO,
+			bpm: 117.0,
+		}));
+		let (tx, rx) = std::sync::mpsc::channel();
+		let mut app = crate::CadenzaApp::with_state(state);
+		app.update_on_exit = Some(tx);
+		egui::Context::default()
+			.run_ui(Default::default(), |ui| app.logic(ui.ctx()))
+			.textures_delta
+			.clear();
+		assert_eq!(app.state.confirm, Some(Pending::Update));
+		assert!(!app.state.quit_confirmed);
+		assert!(app.state.prefs().updates.pending_version.is_empty());
+		app.state.save_then(Pending::Update);
+		assert!(app.state.quit_confirmed && !app.state.dirty);
 		assert_eq!(
-			std::fs::read_to_string(cur.join("cadenza-app")).unwrap(),
-			"new"
-		);
-		assert!(
-			u.take_install_error()
+			cadenza_model::Project::load_json(&project)
 				.unwrap()
-				.contains("download it again")
+				.tempo
+				.bpm_at(cadenza_core::Tick::ZERO),
+			117.0
 		);
-		assert_eq!(u.take_install_error(), None);
+		let prefs = app.state.prefs();
+		assert_eq!(prefs.updates.pending_version, "999.0.0");
+		assert!(rx.try_recv().is_err());
+		eframe::App::on_exit(&mut app);
+		let pending = rx.try_recv().unwrap();
+		assert_eq!(pending.reopen_path(None), Some(project.as_path()));
+
+		// If a detached installation never finished, show this only once.
+		let mut next = UpdateState {
+			prefs: prefs.updates,
+			..UpdateState::default()
+		};
+		assert!(next.take_install_error().unwrap().contains("999.0.0"));
+		assert!(next.take_install_error().is_none());
+		next.prefs.pending_version = CURRENT_VERSION.into();
+		assert!(next.take_install_error().is_none());
 	}
 }

@@ -1,4 +1,4 @@
-//! How this copy of Cadenza was installed, which decides how (or whether) it updates
+//! How this copy of Agent DAW was installed, which decides how (or whether) it updates
 //! itself and which release asset it needs.
 
 use std::path::{Path, PathBuf};
@@ -72,9 +72,12 @@ pub enum InstallKind {
 	Folder {
 		dir: PathBuf,
 	},
-	/// Windows, installed by the Inno Setup installer (or `install.ps1` in the same
-	/// folder): the new installer upgrades it in place.
+	/// An Inno Setup installation.
 	WindowsInstaller,
+	/// An owned install.ps1 installation with a receipt.
+	WindowsZip {
+		dir: PathBuf,
+	},
 	/// macOS, this writable `.app` bundle: replaced from the new disk image.
 	MacApp {
 		bundle: PathBuf,
@@ -97,10 +100,11 @@ impl InstallKind {
 			Self::AppImage { .. } => "linux-x86_64.AppImage",
 			Self::Folder { .. } => "linux-x86_64.tar.gz",
 			Self::WindowsInstaller => "windows-x86_64-setup.exe",
+			Self::WindowsZip { .. } => "windows-x86_64.zip",
 			Self::MacApp { .. } | Self::MacDmg => "macos-universal.dmg",
 			Self::Manual(_) => return None,
 		};
-		Some(format!("cadenza-{version}-{suffix}"))
+		Some(format!("agent-daw-{version}-{suffix}"))
 	}
 }
 
@@ -115,18 +119,11 @@ pub struct RealProbe;
 
 impl Probe for RealProbe {
 	fn exists(&self, path: &Path) -> bool {
-		path.exists()
+		path.is_file() && !path.is_symlink()
 	}
 
 	fn writable(&self, dir: &Path) -> bool {
-		let probe = dir.join(format!(".cadenza-write-test-{}", std::process::id()));
-		match std::fs::File::create(&probe) {
-			Ok(_) => {
-				let _ = std::fs::remove_file(&probe);
-				true
-			}
-			Err(_) => false,
-		}
+		tempfile::NamedTempFile::new_in(dir).is_ok()
 	}
 }
 
@@ -140,8 +137,6 @@ pub struct Context {
 	pub exe: PathBuf,
 	/// `$APPIMAGE` (set by the AppImage runtime to the image file).
 	pub appimage: Option<PathBuf>,
-	/// `%LOCALAPPDATA%` on Windows.
-	pub local_app_data: Option<PathBuf>,
 }
 
 impl Context {
@@ -156,9 +151,15 @@ impl Context {
 		Ok(Self {
 			os: Os::current(),
 			arch: std::env::consts::ARCH.to_string(),
+			// Ignore APPIMAGE inherited by processes started from another AppImage.
+			appimage: var("APPIMAGE").filter(|p| {
+				p.is_absolute()
+					&& p.is_file() && !p.is_symlink()
+					&& var("APPDIR")
+						.and_then(|d| d.canonicalize().ok())
+						.is_some_and(|d| exe.parent() == Some(d.join("usr/bin").as_path()))
+			}),
 			exe,
-			appimage: var("APPIMAGE"),
-			local_app_data: var("LOCALAPPDATA"),
 		})
 	}
 }
@@ -203,11 +204,29 @@ pub fn detect(ctx: &Context, probe: &dyn Probe) -> InstallKind {
 			if dir.starts_with("/usr") {
 				return Manual(PackageManager);
 			}
-			let installed = ["cadenza", "cadenza-app", "LICENSE"]
+			#[cfg(unix)]
+			let receipt = crate::unix::receipt_path(dir);
+			#[cfg(not(unix))]
+			let receipt = dir.with_file_name(format!(
+				".{}.agent-daw-install",
+				dir.file_name().unwrap_or_default().to_string_lossy()
+			));
+			if !probe.exists(&receipt)
+				|| ![
+					"agent-daw",
+					"agent-daw-gui",
+					"LICENSE",
+					"agent-daw.desktop",
+					"agent-daw.svg",
+				]
 				.iter()
-				.all(|f| probe.exists(&dir.join(f)));
-			if !installed {
-				return Manual(Unmanaged);
+				.all(|f| probe.exists(&dir.join(f)))
+			{
+				return if dir.starts_with("/opt") {
+					Manual(PackageManager)
+				} else {
+					Manual(Unmanaged)
+				};
 			}
 			if !x86_64 {
 				return Manual(Unsupported);
@@ -227,23 +246,36 @@ pub fn detect(ctx: &Context, probe: &dyn Probe) -> InstallKind {
 			if !x86_64 {
 				return Manual(Unsupported);
 			}
-			let per_user = ctx
-				.local_app_data
-				.as_ref()
-				.is_some_and(|l| dir == l.join("Programs").join("Cadenza"));
-			if probe.exists(&dir.join("unins000.exe")) || per_user {
+			if !["agent-daw.exe", "agent-daw-gui.exe"]
+				.iter()
+				.all(|f| probe.exists(&dir.join(f)))
+			{
+				return Manual(Unmanaged);
+			}
+			if probe.exists(&dir.join(".agent-daw-install.json")) {
+				if probe.writable(dir) && dir.parent().is_some_and(|p| probe.writable(p)) {
+					WindowsZip {
+						dir: dir.to_owned(),
+					}
+				} else {
+					Manual(ReadOnly)
+				}
+			} else if probe.exists(&dir.join("unins000.exe"))
+				&& probe.exists(&dir.join("unins000.dat"))
+			{
 				WindowsInstaller
 			} else {
 				Manual(Unmanaged)
 			}
 		}
 		Os::MacOs => {
-			// .../Cadenza.app/Contents/MacOS/<exe>
-			let bundle = dir
-				.parent()
+			// .../Agent DAW.app/Contents/MacOS/<exe>
+			let bundle = Some(dir)
+				.filter(|p| p.file_name().is_some_and(|n| n == "MacOS"))
+				.and_then(Path::parent)
 				.filter(|c| c.file_name().is_some_and(|n| n == "Contents"))
 				.and_then(Path::parent)
-				.filter(|b| b.extension().is_some_and(|e| e == "app"));
+				.filter(|b| b.file_name().is_some_and(|e| e == "Agent DAW.app"));
 			match bundle {
 				Some(b) if probe.writable(b) && b.parent().is_some_and(|p| probe.writable(p)) => {
 					MacApp {
@@ -284,7 +316,6 @@ mod tests {
 			arch: "x86_64".into(),
 			exe: exe.into(),
 			appimage: None,
-			local_app_data: None,
 		}
 	}
 
@@ -297,13 +328,16 @@ mod tests {
 
 	#[test]
 	fn linux_kinds() {
-		let home = "/home/u/.local/opt/cadenza";
+		let home = "/home/u/.local/opt/agent-daw";
 		let shipped = [
-			"/home/u/.local/opt/cadenza/cadenza",
-			"/home/u/.local/opt/cadenza/cadenza-app",
-			"/home/u/.local/opt/cadenza/LICENSE",
+			"/home/u/.local/opt/agent-daw/agent-daw",
+			"/home/u/.local/opt/agent-daw/agent-daw-gui",
+			"/home/u/.local/opt/agent-daw/LICENSE",
+			"/home/u/.local/opt/agent-daw/agent-daw.desktop",
+			"/home/u/.local/opt/agent-daw/agent-daw.svg",
+			"/home/u/.local/opt/.agent-daw.agent-daw-install",
 		];
-		let exe = format!("{home}/cadenza-app");
+		let exe = format!("{home}/agent-daw-gui");
 		let c = ctx(Os::Linux, &exe);
 		assert_eq!(
 			detect(&c, &fake(&shipped, &[home, "/home/u/.local/opt"])),
@@ -324,28 +358,31 @@ mod tests {
 			InstallKind::Manual(ManualReason::Unsupported)
 		);
 		let aur = [
-			"/opt/cadenza/cadenza",
-			"/opt/cadenza/cadenza-app",
-			"/opt/cadenza/LICENSE",
+			"/opt/agent-daw/agent-daw",
+			"/opt/agent-daw/agent-daw-gui",
+			"/opt/agent-daw/LICENSE",
 		];
 		assert_eq!(
 			detect(
-				&ctx(Os::Linux, "/opt/cadenza/cadenza-app"),
+				&ctx(Os::Linux, "/opt/agent-daw/agent-daw-gui"),
 				&fake(&aur, &[])
 			),
 			InstallKind::Manual(ManualReason::PackageManager)
 		);
 		assert_eq!(
 			detect(
-				&ctx(Os::Linux, "/usr/bin/cadenza-app"),
+				&ctx(Os::Linux, "/usr/bin/agent-daw-gui"),
 				&fake(&[], &["/usr/bin"])
 			),
 			InstallKind::Manual(ManualReason::PackageManager)
 		);
 		assert_eq!(
 			detect(
-				&ctx(Os::Linux, "/home/u/src/cadenza/target/release/cadenza-app"),
-				&fake(&[], &["/home/u/src/cadenza/target/release"])
+				&ctx(
+					Os::Linux,
+					"/home/u/src/agent-daw/target/release/agent-daw-gui"
+				),
+				&fake(&[], &["/home/u/src/agent-daw/target/release"])
 			),
 			InstallKind::Manual(ManualReason::Development)
 		);
@@ -353,7 +390,7 @@ mod tests {
 			detect(
 				&ctx(
 					Os::Linux,
-					"/w/target/x86_64-unknown-linux-gnu/debug/cadenza"
+					"/w/target/x86_64-unknown-linux-gnu/debug/agent-daw"
 				),
 				&fake(&[], &[])
 			),
@@ -363,12 +400,12 @@ mod tests {
 
 	#[test]
 	fn appimage_wins_on_linux() {
-		let mut c = ctx(Os::Linux, "/tmp/.mount_cadXYZ/usr/bin/cadenza-app");
-		c.appimage = Some("/home/u/Apps/cadenza.AppImage".into());
+		let mut c = ctx(Os::Linux, "/tmp/.mount_cadXYZ/usr/bin/agent-daw-gui");
+		c.appimage = Some("/home/u/Apps/agent-daw.AppImage".into());
 		assert_eq!(
 			detect(&c, &fake(&[], &["/home/u/Apps"])),
 			InstallKind::AppImage {
-				file: "/home/u/Apps/cadenza.AppImage".into()
+				file: "/home/u/Apps/agent-daw.AppImage".into()
 			}
 		);
 		assert_eq!(
@@ -379,49 +416,50 @@ mod tests {
 
 	#[test]
 	fn windows_kinds() {
-		let dir = PathBuf::from("C:/Users/u/AppData/Local/Programs/Cadenza");
-		let exe = dir.join("cadenza-app.exe");
-		let mut c = ctx(Os::Windows, exe.to_str().unwrap());
-		let none = fake(&[], &[]);
+		let dir = PathBuf::from("C:/Users/u/AppData/Local/Programs/Agent DAW");
+		let exe = dir.join("agent-daw-gui.exe");
+		let c = ctx(Os::Windows, exe.to_str().unwrap());
+		let mut probe = fake(&[], &[]);
+		for file in ["agent-daw.exe", "agent-daw-gui.exe"] {
+			probe.files.insert(dir.join(file));
+		}
 		assert_eq!(
-			detect(&c, &none),
+			detect(&c, &probe),
 			InstallKind::Manual(ManualReason::Unmanaged)
 		);
-		c.local_app_data = Some("C:/Users/u/AppData/Local".into());
-		assert_eq!(detect(&c, &none), InstallKind::WindowsInstaller);
-		let all_users = ctx(Os::Windows, "C:/Program Files/Cadenza/cadenza-app.exe");
+		probe.files.insert(dir.join("unins000.exe"));
+		probe.files.insert(dir.join("unins000.dat"));
+		assert_eq!(detect(&c, &probe), InstallKind::WindowsInstaller);
+		probe.files.insert(dir.join(".agent-daw-install.json"));
 		assert_eq!(
-			detect(
-				&all_users,
-				&fake(&["C:/Program Files/Cadenza/unins000.exe"], &[])
-			),
-			InstallKind::WindowsInstaller
+			detect(&c, &probe),
+			InstallKind::Manual(ManualReason::ReadOnly)
 		);
-		assert_eq!(
-			detect(&ctx(Os::Windows, "D:/tools/cadenza/cadenza-app.exe"), &none),
-			InstallKind::Manual(ManualReason::Unmanaged)
-		);
+		probe
+			.writable
+			.extend([dir.clone(), dir.parent().unwrap().to_owned()]);
+		assert_eq!(detect(&c, &probe), InstallKind::WindowsZip { dir });
 	}
 
 	#[test]
 	fn mac_kinds() {
 		let c = ctx(
 			Os::MacOs,
-			"/Applications/Cadenza.app/Contents/MacOS/cadenza-app",
+			"/Applications/Agent DAW.app/Contents/MacOS/agent-daw-gui",
 		);
 		assert_eq!(
 			detect(
 				&c,
-				&fake(&[], &["/Applications", "/Applications/Cadenza.app"])
+				&fake(&[], &["/Applications", "/Applications/Agent DAW.app"])
 			),
 			InstallKind::MacApp {
-				bundle: "/Applications/Cadenza.app".into()
+				bundle: "/Applications/Agent DAW.app".into()
 			}
 		);
 		assert_eq!(detect(&c, &fake(&[], &[])), InstallKind::MacDmg);
 		assert_eq!(
 			detect(
-				&ctx(Os::MacOs, "/opt/homebrew/bin/cadenza"),
+				&ctx(Os::MacOs, "/opt/homebrew/bin/agent-daw"),
 				&fake(&[], &[])
 			),
 			InstallKind::Manual(ManualReason::Unmanaged)
@@ -434,19 +472,19 @@ mod tests {
 		let name = |k: InstallKind| k.asset_name(v);
 		assert_eq!(
 			name(InstallKind::AppImage { file: "/a".into() }).unwrap(),
-			"cadenza-0.4.0-linux-x86_64.AppImage"
+			"agent-daw-0.4.0-linux-x86_64.AppImage"
 		);
 		assert_eq!(
 			name(InstallKind::Folder { dir: "/a".into() }).unwrap(),
-			"cadenza-0.4.0-linux-x86_64.tar.gz"
+			"agent-daw-0.4.0-linux-x86_64.tar.gz"
 		);
 		assert_eq!(
 			name(InstallKind::WindowsInstaller).unwrap(),
-			"cadenza-0.4.0-windows-x86_64-setup.exe"
+			"agent-daw-0.4.0-windows-x86_64-setup.exe"
 		);
 		assert_eq!(
 			name(InstallKind::MacDmg).unwrap(),
-			"cadenza-0.4.0-macos-universal.dmg"
+			"agent-daw-0.4.0-macos-universal.dmg"
 		);
 		assert_eq!(name(InstallKind::Manual(ManualReason::Development)), None);
 	}

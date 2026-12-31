@@ -205,10 +205,9 @@ enum Command {
 	Unpack { archive: PathBuf, dest: PathBuf },
 	/// Run the MCP server over stdio, for an AI client to connect to
 	Mcp,
-	/// Check GitHub for a newer release and install it (AppImage, install.sh folder,
-	/// Windows installer, macOS app). Package-manager and development builds only report
+	/// Explain how to update this source build without installing a different product
 	Update {
-		/// Only report whether a newer version exists
+		/// Show update instructions for a source build
 		#[arg(long)]
 		check: bool,
 	},

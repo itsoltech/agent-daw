@@ -1,7 +1,9 @@
 //! Headless UI tests: the whole window driven through egui_kittest (AccessKit), without
 //! an audio device.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use cadenza_app::CadenzaApp;
 use cadenza_app::state::AppState;
@@ -9,6 +11,7 @@ use cadenza_app::state::layout::PanelKind;
 use cadenza_app::state::notices::Level;
 use cadenza_app::state::selection::DeviceRef;
 use cadenza_core::{PPQ, Tick};
+use cadenza_update::{Fetcher, InstallKind, Prepared, Progress, UpdateError};
 use egui::{Key, Modifiers, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
@@ -36,7 +39,7 @@ fn harness(app: CadenzaApp) -> Harness<'static, CadenzaApp> {
 }
 
 #[test]
-fn desktop_identity_and_manual_release_channel() {
+fn desktop_identity_and_release_channel() {
 	let mut h = harness(app());
 	h.run_steps(2);
 	assert!(h.state().state.title().ends_with("— Agent DAW"));
@@ -47,11 +50,187 @@ fn desktop_identity_and_manual_release_channel() {
 		h.query_by_label_contains("Release notes on GitHub")
 			.is_some()
 	);
-	assert!(h.query_by_label_contains("Check for updates").is_none());
+	assert!(h.query_by_label_contains("Check for updates…").is_some());
+	assert!(!h.state().state.update.prefs.auto_check);
+	assert!(
+		h.query_by_label_contains("Check GitHub for updates at startup")
+			.is_some()
+	);
 	h.get_by_label_contains("Report a problem…").click();
 	h.run_steps(2);
 	assert!(h.query_by_label("Copy report").is_some());
 	assert!(h.query_by_label("Open the report on GitHub").is_none());
+}
+
+/// This release exists only in memory. An invalid signature must stop the
+/// updater before the package download, even after the user opts in.
+#[derive(Default)]
+struct OfflineReleases {
+	published: bool,
+	checks: AtomicUsize,
+	verification: AtomicUsize,
+}
+
+impl Fetcher for OfflineReleases {
+	fn text(&self, url: &str) -> Result<String, UpdateError> {
+		if url != cadenza_update::LATEST_URL {
+			self.verification.fetch_add(1, Ordering::Relaxed);
+			return Ok("invalid".into());
+		}
+		self.checks.fetch_add(1, Ordering::Relaxed);
+		if !self.published {
+			return Err(UpdateError::NoRelease);
+		}
+		let tag = "agent-daw-v999.0.0";
+		let base = "https://github.com/itsoltech/agent-daw/releases";
+		let assets = [
+			"agent-daw-999.0.0-windows-x86_64.zip",
+			"SHA256SUMS",
+			"SHA256SUMS.sig",
+		]
+		.map(|name| {
+			serde_json::json!({
+				"name": name, "browser_download_url": format!("{base}/download/{tag}/{name}"),
+			})
+		});
+		Ok(serde_json::json!({
+			"tag_name": tag, "html_url": format!("{base}/tag/{tag}"),
+			"body": "Release notes for the offline UI test.",
+			"draft": false, "prerelease": false, "assets": assets,
+		})
+		.to_string())
+	}
+
+	fn download(&self, _: &str, _: &Path, _: &Progress) -> Result<(), UpdateError> {
+		panic!("unverified download");
+	}
+}
+
+fn finish_update_job(h: &mut Harness<'_, CadenzaApp>) {
+	h.run_steps(3);
+	let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+	while h.state().state.update.busy() {
+		assert!(std::time::Instant::now() < until);
+		h.run_steps(1);
+	}
+	h.run_steps(3);
+}
+
+#[test]
+fn start_screen_update_check_reports_no_release_and_offers_daily_checks() {
+	let mut state = AppState::headless();
+	state.view.start_screen = true;
+	let fake = Arc::new(OfflineReleases::default());
+	state.update = cadenza_app::state::update::UpdateState::with_fetcher(
+		fake.clone(),
+		InstallKind::WindowsInstaller,
+	);
+	let mut h = harness(CadenzaApp::with_state(state));
+	h.run_steps(3);
+	assert_eq!(fake.checks.load(Ordering::Relaxed), 0);
+	h.get_by_label("Check for updates…").click();
+	finish_update_job(&mut h);
+	assert!(
+		h.query_by_label_contains("No stable release of Agent DAW")
+			.is_some()
+	);
+	h.get_by_label_contains("Check GitHub for updates at startup")
+		.click();
+	h.run_steps(2);
+	assert!(h.state().state.prefs().updates.auto_check);
+	assert_eq!(fake.checks.load(Ordering::Relaxed), 1);
+	assert_eq!(fake.verification.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn updater_falls_back_to_the_release_page_without_a_signed_platform_download() {
+	let mut app = app();
+	let fake = Arc::new(OfflineReleases {
+		published: true,
+		..Default::default()
+	});
+	app.state.update = cadenza_app::state::update::UpdateState::with_fetcher(
+		fake.clone(),
+		InstallKind::WindowsInstaller,
+	);
+	app.state.check_updates();
+	let mut h = harness(app);
+	finish_update_job(&mut h);
+	assert!(h.query_by_label("Download update").is_none());
+	assert!(h.query_by_label("Open the download page").is_some());
+	h.get_by_label("Skip this version").click();
+	h.run_steps(3);
+	assert_eq!(h.state().state.prefs().updates.skipped, "999.0.0");
+	assert!(h.query_by_label_contains("Update 999.0.0").is_none());
+	assert_eq!(fake.verification.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn help_update_check_and_chip_require_separate_download_and_restart_approval() {
+	let mut app = app();
+	let fake = Arc::new(OfflineReleases {
+		published: true,
+		..Default::default()
+	});
+	app.state.update = cadenza_app::state::update::UpdateState::with_fetcher(
+		fake.clone(),
+		InstallKind::WindowsZip {
+			dir: "unused".into(),
+		},
+	);
+	let mut h = harness(app);
+	h.run_steps(2);
+	h.get_by_label("Help").click();
+	h.run_steps(2);
+	h.get_by_label_contains("Check for updates…").click();
+	finish_update_job(&mut h);
+	assert!(
+		h.query_by_label("agent-daw-999.0.0-windows-x86_64.zip")
+			.is_some()
+	);
+	assert!(h.query_by_label_contains("signed SHA-256").is_some());
+	h.get_by_label("Later").click();
+	h.run_steps(3);
+	assert!(!h.state().state.update.window);
+	h.get_by_label_contains("Update 999.0.0").click();
+	h.run_steps(3);
+	assert_eq!(fake.checks.load(Ordering::Relaxed), 1);
+	assert_eq!(fake.verification.load(Ordering::Relaxed), 0);
+	h.get_by_label("Download update").click();
+	finish_update_job(&mut h);
+	assert!(fake.verification.load(Ordering::Relaxed) > 0);
+	assert!(
+		h.state()
+			.state
+			.update
+			.error
+			.as_deref()
+			.unwrap()
+			.contains("signature")
+	);
+	assert!(h.state().state.update.ready.is_none());
+	assert!(!h.state().state.quit_confirmed);
+
+	// Simulate an already verified update, without ever starting another process.
+	let s = &mut h.state_mut().state;
+	s.update.error = None;
+	s.update.ready = Some(Prepared::Restart {
+		app: "unused".into(),
+	});
+	assert!(s.apply(cadenza_model::Command::SetTempo {
+		tick: Tick::ZERO,
+		bpm: 117.0,
+	}));
+	h.run_steps(3);
+	h.get_by_label("Restart now").click();
+	h.run_steps(3);
+	assert!(h.query_by_label("Unsaved changes").is_some());
+	assert!(h.query_by_label_contains("restarting to update").is_some());
+	h.get_by_label("Cancel").click();
+	h.run_steps(3);
+	let s = &h.state().state;
+	assert!(s.dirty && s.confirm.is_none() && !s.quit_confirmed);
+	assert!(s.update.ready.is_some());
 }
 
 #[test]

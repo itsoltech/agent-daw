@@ -56,4 +56,9 @@ Deliver
   agent-daw-gui [FILE.cdz]                           gui [FILE.cdz] (desktop build)
   mcp                                               tools [NAME] | tool NAME JSON
 
+Updates (terminal only)
+  update [--check]                                  check for a newer stable release
+  update --install                                  download, verify and install it
+  Save your projects and close Agent DAW before installing an update.
+
 See docs/ for more commands, including recording, MIDI controllers and mastering.

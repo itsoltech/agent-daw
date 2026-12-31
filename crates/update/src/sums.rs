@@ -21,10 +21,9 @@ pub fn parse_sums(text: &str) -> Vec<(String, String)> {
 
 /// The hash `SHA256SUMS` lists for `name`.
 pub fn expected_hash(sums: &str, name: &str) -> Option<String> {
-	parse_sums(sums)
-		.into_iter()
-		.find(|(_, n)| n == name)
-		.map(|(h, _)| h)
+	let mut entries = parse_sums(sums).into_iter().filter(|(_, n)| n == name);
+	let (hash, _) = entries.next()?;
+	entries.next().is_none().then_some(hash)
 }
 
 pub fn sha256_file(path: &Path) -> std::io::Result<String> {
@@ -79,6 +78,7 @@ mod tests {
 		assert_eq!(expected_hash(&text, "a.tar.gz").as_deref(), Some(HELLO));
 		assert_eq!(expected_hash(&text, "b.dmg").as_deref(), Some(HELLO));
 		assert_eq!(expected_hash(&text, "c"), None);
+		assert!(expected_hash(&text.repeat(2), "a.tar.gz").is_none());
 	}
 
 	#[test]

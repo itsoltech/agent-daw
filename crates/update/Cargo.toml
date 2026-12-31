@@ -1,6 +1,6 @@
 [package]
 name = "cadenza-update"
-description = "Cadenza update check and self-update from GitHub releases (shared by the app and the CLI)"
+description = "Agent DAW update check and self-update from signed GitHub releases"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -15,5 +15,12 @@ sha2.workspace = true
 open.workspace = true
 reqwest = { workspace = true, features = ["blocking"] }
 
-[dev-dependencies]
 tempfile.workspace = true
+base64.workspace = true
+ring = "0.17"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
+[build-dependencies]
+toml.workspace = true

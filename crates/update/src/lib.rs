@@ -1,5 +1,5 @@
-//! Update check and self-update from the GitHub releases of Cadenza, shared by the app
-//! (`Help → Check for updates…`) and the CLI (`cadenza update`). No UI and no async: the
+//! Update check and self-update from the GitHub releases of Agent DAW, shared by the app
+//! (`Help → Check for updates…`) and the CLI (`agent-daw update`). No UI and no async: the
 //! callers run these blocking functions on a worker thread.
 //!
 //! - [`check`] reads `releases/latest` (one anonymous request, nothing else is sent).
@@ -14,11 +14,13 @@ mod fetch;
 mod install;
 mod release;
 mod sums;
+#[cfg(unix)]
+mod unix;
 mod version;
+#[cfg(windows)]
+mod windows;
 
-pub use apply::{
-	INSTALLER_ARGS, Prepared, RELAUNCH_ARG, finish, install, installer_args, launch, swap_dirs,
-};
+pub use apply::{Prepared, finish, install, launch};
 pub use fetch::{Fetcher, HttpFetcher, Progress};
 pub use install::{Context, InstallKind, ManualReason, Os, Probe, RealProbe, detect};
 pub use release::{Asset, Release, check};
@@ -26,17 +28,21 @@ pub use sums::{expected_hash, parse_sums, sha256_file, verify_file};
 pub use version::Version;
 
 /// The GitHub repository releases come from.
-pub const REPO: &str = "Pep3M/cadenza";
+pub const REPO: &str = "itsoltech/agent-daw";
 /// The latest published (non-draft, non-prerelease) release, GitHub REST API.
-pub const LATEST_URL: &str = "https://api.github.com/repos/Pep3M/cadenza/releases/latest";
+pub const LATEST_URL: &str = "https://api.github.com/repos/itsoltech/agent-daw/releases/latest";
 /// The release list, for people who update by hand.
-pub const RELEASES_URL: &str = "https://github.com/Pep3M/cadenza/releases";
+pub const RELEASES_URL: &str = "https://github.com/itsoltech/agent-daw/releases";
 /// This build's version.
-pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const CURRENT_VERSION: &str = env!("AGENT_DAW_VERSION");
 
 /// Why a check or an update failed. The text is shown to the user as is.
 #[derive(Debug, thiserror::Error)]
 pub enum UpdateError {
+	#[error("no stable Agent DAW release is published yet")]
+	NoRelease,
+	#[error("the update signature is missing or invalid; nothing was installed")]
+	Signature,
 	#[error("could not reach GitHub ({0}); check the internet connection and try again later")]
 	Network(String),
 	#[error(

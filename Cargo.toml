@@ -94,7 +94,7 @@ opt-level = 3
 
 [package]
 name = "agent-daw"
-version = "0.1.0"
+version = "0.2.0"
 license = "GPL-3.0-or-later"
 edition = "2024"
 rust-version = "1.95"
@@ -145,6 +145,7 @@ cadenza-midi-io = { workspace = true }
 cadenza-dsp = { workspace = true }
 cadenza-theory = { workspace = true }
 cadenza-app = { workspace = true, optional = true }
+cadenza-update.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["fs"] }

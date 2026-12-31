@@ -7,6 +7,7 @@ sandbox=$(mktemp -d)
 trap 'rm -rf "$sandbox"' EXIT
 export HOME="$sandbox/user home" XDG_DATA_HOME="$sandbox/user data" TMPDIR="$sandbox/tmp"
 export PATH="$sandbox/mock:$PATH" RELEASE="$sandbox/release" OS=Linux ARCH=x86_64
+export LATEST_TAG=agent-daw-v0.2.0
 unset AGENT_DAW_VERSION AGENT_DAW_APP_DIR AGENT_DAW_BIN_DIR
 mkdir -p "$sandbox/mock" "$RELEASE" "$TMPDIR" "$HOME"
 script="$root/install.sh"
@@ -27,8 +28,9 @@ set -eu
 while [ "$1" != -o ]; do shift; done
 case "$3" in
 	https://api.github.com/repos/itsoltech/agent-daw/releases/latest)
-		printf '{"tag_name":"v1.2.3"}' > "$2" ;;
-	https://github.com/itsoltech/agent-daw/releases/download/v1.2.3/*)
+		printf '{"tag_name":"%s"}' "$LATEST_TAG" > "$2" ;;
+	https://github.com/itsoltech/agent-daw/releases/download/agent-daw-v0.2.0/*)
+		touch "$RELEASE/downloaded"
 		cp "$RELEASE/${3##*/}" "$2" ;;
 	*) exit 1 ;;
 esac
@@ -52,10 +54,18 @@ cat > "$sandbox/mock/codesign" <<'EOF'
 #!/bin/sh
 [ "$1" = --verify ] && [ -x "$4/Contents/MacOS/agent-daw-gui" ] && [ ! -e "$RELEASE/unsigned" ]
 EOF
+cat > "$sandbox/mock/spctl" <<'EOF'
+#!/bin/sh
+set -eu
+[ "$1" = --assess ] && [ "$2" = --type ] && [ "$3" = execute ] && [ "$4" = --verbose=4 ] || exit 1
+[ -x "$5/Contents/MacOS/agent-daw-gui" ]
+touch "$RELEASE/assessed"
+[ ! -e "$RELEASE/rejected" ]
+EOF
 printf '#!/bin/sh\nexit 0\n' > "$sandbox/mock/update-desktop-database"
 chmod +x "$sandbox/mock/"*
 
-name=agent-daw-1.2.3-linux-x86_64
+name=agent-daw-0.2.0-linux-x86_64
 asset="$name.tar.gz"
 src="$RELEASE/$name"
 mkdir -p "$src/samples" "$src/licenses"
@@ -70,7 +80,12 @@ chmod +x "$src/agent-daw" "$src/agent-daw-gui"
 tar -C "$RELEASE" -czf "$RELEASE/$asset" "$name"
 sums="$RELEASE/SHA256SUMS"
 hash=$(sha256sum < "$RELEASE/$asset" | cut -d' ' -f1)
-printf '%s  %s\n' "$hash" "agent-daw-1x2x3-linux-x86_64.tar.gz" > "$sums"
+printf '%s  %s\n' "$hash" "agent-daw-0x2x0-linux-x86_64.tar.gz" > "$sums"
+for tag in v0.2.0 0.2.0 agent-daw-V0.2.0 agent-daw-v0.2; do
+	LATEST_TAG="$tag" fail_install
+	grep -q 'expected a release tag' "$sandbox/log"
+done
+[ ! -e "$RELEASE/downloaded" ]
 fail_install
 printf '%064d  %s\n' 0 "$asset" > "$sums"
 fail_install
@@ -104,10 +119,12 @@ sh "$script"
 [ "$("$bin/agent-daw-gui" gui)" = gui ]
 grep -Fxq "Exec=\"$app/agent-daw-gui\" %f" "$desktop"
 if command -v desktop-file-validate >/dev/null; then desktop-file-validate "$desktop"; fi
-sh "$script" --version 1.2.3
+for version in 0.2.0 v0.2.0 agent-daw-v0.2.0; do
+	LATEST_TAG=v0.2.0 sh "$script" --version "$version"
+done
 touch "$app/samples/my song.cdz"
 fail_install --uninstall
-fail_install --version v1.2.3
+fail_install --version v0.2.0
 rm "$app/samples/my song.cdz"
 echo modified > "$app/licenses/notice"
 fail_install --uninstall
@@ -139,7 +156,7 @@ AGENT_DAW_APP_DIR="$custom" AGENT_DAW_BIN_DIR="$HOME/extra bin" sh "$script" --u
 # macOS exercises mount, signature verification, bundle copy, links and cleanup.
 export OS=Darwin ARCH=arm64
 mac="$HOME/Applications/Agent DAW.app"
-asset=agent-daw-1.2.3-macos-universal.dmg
+asset=agent-daw-0.2.0-macos-universal.dmg
 mkdir -p "$RELEASE/Agent DAW.app/Contents/MacOS"
 cp "$src/agent-daw" "$src/agent-daw-gui" "$RELEASE/Agent DAW.app/Contents/MacOS/"
 touch "$RELEASE/$asset" "$RELEASE/unsigned"
@@ -147,9 +164,18 @@ touch "$RELEASE/$asset" "$RELEASE/unsigned"
 fail_install
 [ ! -e "$mac" ]
 [ -f "$RELEASE/detached" ]
+[ ! -e "$RELEASE/assessed" ]
 rm "$RELEASE/unsigned" "$RELEASE/detached"
 sh "$script"
 [ -f "$RELEASE/detached" ]
+[ -f "$RELEASE/assessed" ]
+rm "$RELEASE/assessed" "$RELEASE/detached"
+touch "$RELEASE/rejected" "$RELEASE/Agent DAW.app/rejected-update"
+fail_install
+grep -q 'Gatekeeper' "$sandbox/log"
+[ -f "$RELEASE/assessed" ]
+[ -f "$RELEASE/detached" ]
+[ ! -e "$mac/rejected-update" ]
 [ "$("$bin/agent-daw-gui" gui)" = gui ]
 sh "$script" --uninstall
 [ ! -e "$mac" ]

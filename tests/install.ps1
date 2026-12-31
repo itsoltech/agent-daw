@@ -1,5 +1,5 @@
 # pwsh -NoProfile -File tests/install.ps1
-# Exercise real ZIP extraction and receipt checks with mock GitHub, registry and COM.
+# Exercise real ZIP extraction and receipt checks with mock GitHub, Authenticode, registry and COM.
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/../install.ps1"
 
@@ -17,11 +17,11 @@ function Assert-Rejected([scriptblock] $Run, [string] $Expected) {
 
 function Invoke-RestMethod($Uri, [switch] $UseBasicParsing) {
     Assert-True ($Uri -ceq 'https://api.github.com/repos/itsoltech/agent-daw/releases/latest')
-    @{tag_name = 'v1.2.3'}
+    @{tag_name = $script:latestTag}
 }
 
 function Invoke-WebRequest($Uri, $OutFile, [switch] $UseBasicParsing) {
-    $base = 'https://github.com/itsoltech/agent-daw/releases/download/v1.2.3'
+    $base = 'https://github.com/itsoltech/agent-daw/releases/download/agent-daw-v0.2.0'
     if ($Uri -ceq "$base/SHA256SUMS") {
         $script:sums | Set-Content -LiteralPath $OutFile
     } elseif ($Uri -ceq "$base/$script:asset") {
@@ -29,6 +29,14 @@ function Invoke-WebRequest($Uri, $OutFile, [switch] $UseBasicParsing) {
     } else {
         throw "Unexpected URL $Uri"
     }
+}
+
+function Get-AuthenticodeSignature([string] $LiteralPath) {
+    $file = Get-Item -LiteralPath $LiteralPath
+    Assert-True ($file.Directory.Name -ceq $script:name)
+    Assert-True ($file.Directory.Parent.Name -like '.agent-daw-*')
+    $script:verified += $file.Name
+    $script:signatures[$file.Name]
 }
 
 function Get-AgentUserPath { $script:mockPath }
@@ -51,10 +59,13 @@ $lnk = Join-Path $tmpRoot 'Agent DAW.lnk'
 $options = @{ InstallDir = $dest; Shortcut = $lnk }
 $basePath = '%USERPROFILE%\bin;C:\Program Files\Other'
 $mockPath = $basePath
-$name = 'agent-daw-1.2.3-windows-x86_64'
+$name = 'agent-daw-0.2.0-windows-x86_64'
 $payload = Join-Path $tmpRoot $name
 $asset = "$name.zip"
 $zip = Join-Path $tmpRoot $asset
+$valid = @{ Status = 'Valid'; SignatureType = 'Authenticode'; SignerCertificate = 'Test' }
+$signatures = @{ 'agent-daw.exe' = $valid; 'agent-daw-gui.exe' = $valid }
+$verified = @()
 
 try {
     [IO.Directory]::CreateDirectory("$payload/samples") | Out-Null
@@ -66,13 +77,30 @@ try {
 
     $sums = "$hash  $name-setup.exe"
     Assert-Rejected { Install-AgentDaw @options -Version '../escape' } 'Expected a release tag'
+    foreach ($latestTag in 'v0.2.0', '0.2.0', 'agent-daw-V0.2.0', 'agent-daw-v0.2') {
+        Assert-Rejected { Install-AgentDaw @options } 'Expected a release tag'
+    }
+    $latestTag = 'agent-daw-v0.2.0'
     Assert-Rejected { Install-AgentDaw @options } 'SHA256SUMS'
     $sums = "$hash *$asset", "$hash  $asset"
     Assert-Rejected { Install-AgentDaw @options } 'SHA256SUMS'
     $sums = "$('0' * 64)  $asset"
     Assert-Rejected { Install-AgentDaw @options } 'Checksum mismatch'
     Assert-True (!(Test-Path -LiteralPath $dest))
+    Assert-True ($verified.Count -eq 0)
     $sums = "$hash  $name-setup.exe", "$hash *$asset"
+
+    foreach ($result in $null, @{ Status = 'NotSigned' }, @{ Status = 'Valid'; SignatureType = 'Authenticode' }) {
+        $signatures['agent-daw.exe'] = $result
+        Assert-Rejected { Install-AgentDaw @options } 'Authenticode signature on agent-daw.exe'
+    }
+    $signatures['agent-daw.exe'] = $valid
+    $signatures['agent-daw-gui.exe'] = @{ Status = 'Valid'; SignatureType = 'Catalog'; SignerCertificate = 'Test' }
+    Assert-Rejected { Install-AgentDaw @options } 'Authenticode signature on agent-daw-gui.exe'
+    $signatures['agent-daw-gui.exe'] = $valid
+    Assert-True (!(Test-Path -LiteralPath $dest))
+    Assert-True (!(Test-Path -LiteralPath $lnk))
+    Assert-True ($mockPath -ceq $basePath)
 
     [IO.Directory]::CreateDirectory($dest) | Out-Null
     Set-Content -LiteralPath "$dest/agent-daw-gui.exe" 'portable installation'
@@ -83,13 +111,23 @@ try {
     Assert-Rejected { Install-AgentDaw @options } 'unrelated shortcut'
     Remove-Item -LiteralPath $lnk
 
+    $verified = @()
     Install-AgentDaw @options
+    Assert-True (($verified -join ',') -ceq 'agent-daw.exe,agent-daw-gui.exe')
     Assert-True ((Get-AgentShortcut $lnk).TargetPath -eq (Join-Path $dest 'agent-daw-gui.exe'))
     Assert-True (Test-Path -LiteralPath "$dest/agent-daw.exe")
-    Install-AgentDaw @options -Version 1.2.3
+    $latestTag = 'v0.2.0'
+    foreach ($version in '0.2.0', 'v0.2.0', 'agent-daw-v0.2.0') {
+        Install-AgentDaw @options -Version $version
+    }
+    $latestTag = 'agent-daw-v0.2.0'
     Assert-True ($mockPath -ceq "$basePath;$dest")
     $receipt = "$dest/.agent-daw-install.json"
     $saved = Get-Content -LiteralPath $receipt -Raw -Encoding UTF8
+    $signatures['agent-daw-gui.exe'] = @{ Status = 'HashMismatch'; SignatureType = 'Authenticode'; SignerCertificate = 'Test' }
+    Assert-Rejected { Install-AgentDaw @options } 'Authenticode signature on agent-daw-gui.exe'
+    $signatures['agent-daw-gui.exe'] = $valid
+    Assert-True ((Get-Content -LiteralPath $receipt -Raw -Encoding UTF8) -ceq $saved)
     $invalid = $saved | ConvertFrom-Json
     $invalid.Inventory = @()
     $invalid | ConvertTo-Json | Set-Content -LiteralPath $receipt -Encoding UTF8
@@ -114,7 +152,7 @@ try {
 
     # Respect an existing PATH entry and a shortcut replaced by the user.
     $mockPath = "$dest;$basePath"
-    Install-AgentDaw @options -Version v1.2.3
+    Install-AgentDaw @options -Version v0.2.0
     Set-Content -LiteralPath $lnk '{"TargetPath":"other"}'
     Install-AgentDaw @options -Uninstall
     Assert-True ($mockPath -ceq "$dest;$basePath")

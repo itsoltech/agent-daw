@@ -1,6 +1,6 @@
 # Agent DAW na trzech systemach
 
-Paczki powstają w [GitHub Actions](https://github.com/itsoltech/agent-daw/actions/workflows/release.yml). Ręczne uruchomienie tworzy załączniki do przebiegu testowego. [Publikacja](releases.md) wymaga tagu zgodnego z wersją pakietu `agent-daw`, pomyślnego CI dla bieżącego commitu na `main` i zatwierdzenia obu środowisk podpisujących. Do czasu pierwszego wydania pobierz artefakt z Actions lub zbuduj program ze źródeł.
+Pobierz pliki z [wydań Agent DAW](https://github.com/itsoltech/agent-daw/releases/latest). [Publikacja](releases.md) wymaga tagu zgodnego z wersją pakietu `agent-daw`, pomyślnego CI dla bieżącego commitu na `main` i zatwierdzenia trzech środowisk podpisujących. Ręczne uruchomienia [GitHub Actions](https://github.com/itsoltech/agent-daw/actions/workflows/release.yml) tworzą paczki do testów.
 
 ## Wybór paczki
 
@@ -15,6 +15,18 @@ Na Linuksie środowiskiem budowania jest Ubuntu 24.04. Edytor wymaga sterownika 
 W trybie `preview` Windows otrzymuje pliki bez podpisu, a macOS z podpisem ad hoc. System może wyświetlić ostrzeżenie lub zablokować plik. Wydania wymagają podpisów Authenticode dla obu programów i instalatora Windows oraz podpisów Developer ID i notaryzacji dla aplikacji i obrazu DMG. Sprawdź pochodzenie i sumę SHA-256 przed instalacją.
 
 Skrypty `sh install.sh` oraz `.\install.ps1` pobierają paczki z wydań itsoltech/agent-daw i sprawdzają je względem `SHA256SUMS`. Do odinstalowania użyj odpowiednio `sh install.sh --uninstall` lub `.\install.ps1 -Uninstall`. Dla instalacji wykonanej przez instalator EXE użyj ustawień aplikacji w Windows. Skrypty odmawiają usuwania instalacji ze zmodyfikowanymi plikami. Przechowuj projekty we własnym katalogu.
+
+## Aktualizacje
+
+Wersję testową 0.1.0 zastąp ręcznie. Od 0.2.0 użyj **Help → Check for updates…**. Opcjonalne sprawdzanie przy starcie jest domyślnie wyłączone. Po włączeniu aplikacja pyta GitHub o najnowszą stabilną wersję najwyżej raz dziennie. Zapytanie zawiera wersję aplikacji, bez danych projektu. Aktualizator rozpoznaje wyłącznie wydania Agent DAW z tagami `agent-daw-vX.Y.Z`.
+
+1. Przeczytaj opis i wybierz **Download update**. Pobieranie możesz przerwać. Aplikacja sprawdzi podpis Ed25519 pliku `SHA256SUMS` i sumę pobranej paczki.
+2. Zakończ nagrywanie i zapisz projekt. **Install and restart** zatwierdza instalację i ponowne uruchomienie. **Later** odkłada decyzję. Zwykłe zamknięcie edytora nie zatwierdza instalacji.
+3. Na Windows aktualizator używa instalatora EXE albo plików zarządzanych przez `install.ps1`. Sprawdza też podpisy Authenticode. Na macOS weryfikuje tożsamość Developer ID i ocenę Gatekeeper. Gdy nie może zapisać aplikacji, otwórz zweryfikowany DMG i przenieś aplikację ręcznie. Na Linuksie obsługiwane są AppImage i instalacje zarządzane przez `install.sh`.
+
+Ręcznie rozpakowane archiwa ZIP i tar.gz, kompilacje źródłowe i pakiety z dystrybucji aktualizuj metodą używaną przy instalacji. W przypadku odmowy z powodu zmienionych plików najpierw zachowaj własne dane. Nigdy nie usuwaj zabezpieczeń systemowych, aby wymusić instalację.
+
+W terminalu `agent-daw update` i `agent-daw update --check` sprawdzają wersję. Opcja `--json` daje wynik do skryptu. Aby zaakceptować pobranie i instalację, zamknij edytor i uruchom `agent-daw update --install`. Dla AppImage poprzedź polecenie przełącznikiem `--cli`, np. `./AgentDAW.AppImage --cli update --check`. Operacje aktualizacji są niedostępne przez MCP.
 
 ## Uruchamianie i audio
 
