@@ -839,21 +839,7 @@ pub fn audio_settings(ctx: &egui::Context, state: &mut AppState) {
 			section(ui, tr("Status"));
 			match &status {
 				Some(s) => {
-					ui.label(trf(
-						"Output: {output} at {sample_rate} Hz (latency {latency} ms)",
-						&[
-							("output", &format!("{} · {}", s.host, s.output)),
-							("sample_rate", &s.sample_rate),
-							(
-								"latency",
-								&crate::i18n::decimal(format!(
-									"{:.1}",
-									s.output_latency as f64 * 1000.0
-										/ f64::from(s.sample_rate.max(1))
-								)),
-							),
-						],
-					));
+					ui.label(s.output_summary());
 					match (&s.input, &s.input_error) {
 						(Some(i), _) => ui.label(trn_with(
 							"Input: {device} — {n} channel at {rate} Hz{clock}; recordings shift by \

@@ -4553,12 +4553,8 @@ impl AppState {
 			|| self.midi.learning.is_some()
 	}
 
-	/// The player thread behind `self.audio` has exited (its command receiver is
-	/// dropped), so every later send to it is silently lost. Clears the recording
-	/// phase and the clock so `record()`'s "no audio device" guard fires instead of
-	/// starting a recording that would sit in `Phase::Starting` forever with no
-	/// `Ready`/`Unavailable` ever following it; the app otherwise stays usable
-	/// without sound. Pure state change, unit-tested directly.
+	/// Keep the session editable without audio. The worker can accept a new
+	/// configuration and report Ready even after an output stream was lost.
 	pub(crate) fn handle_audio_unavailable(&mut self, e: String) {
 		self.stop_humanize_loop();
 		self.probes.clear();
@@ -4566,8 +4562,10 @@ impl AppState {
 		self.notices.warn(trf("No audio output: {e}", &[("e", &e)]));
 		self.audio_status = AudioStatus::Unavailable(e);
 		self.record.status = None;
-		// The audio thread that would have answered a pending start/stop is gone:
-		// without this the record button stays lit forever.
+		self.record.input_stats = None;
+		self.record.input_levels.clear();
+		self.record.test_tone = false;
+		// No further recording callback is expected on the failed stream.
 		self.abort_stuck_recording();
 		self.clock = None;
 	}
@@ -4593,6 +4591,9 @@ impl AppState {
 					self.master_loudness.attach(master);
 					self.attach_midi_map(Some(midi_map));
 					self.record.input_stats = Some(input);
+					if matches!(self.audio_status, AudioStatus::Unavailable(_)) {
+						self.notices.info(status.output_summary());
+					}
 					self.record.status = Some(status);
 					self.resend_record_state();
 					self.audio_status = AudioStatus::Ready {

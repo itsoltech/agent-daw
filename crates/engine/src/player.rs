@@ -1671,6 +1671,11 @@ impl Player {
 		if self.recording.is_some() {
 			return Err(EngineError::Record("already recording".into()));
 		}
+		// A start can arrive while the control thread is waiting for work,
+		// before it polls the device again. Don't queue a tap for a dead stream.
+		if let Some(error) = self.stream_error() {
+			return Err(EngineError::Record(error.into()));
+		}
 		if setup.tracks.is_empty() {
 			return Err(EngineError::Record(
 				"no track is armed; arm an audio or instrument track first".into(),
@@ -2895,6 +2900,7 @@ mod tests {
 				.contains("before any")
 		);
 		assert!(!player.is_recording());
+		assert!(player.start_recording(&setup).is_err());
 		assert!(dir.path().read_dir().unwrap().next().is_none());
 	}
 

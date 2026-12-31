@@ -149,6 +149,25 @@ pub struct DeviceStatus {
 	pub audio_thread: Option<String>,
 }
 
+impl DeviceStatus {
+	pub(crate) fn output_summary(&self) -> String {
+		trf(
+			"Output: {output} at {sample_rate} Hz (latency {latency} ms)",
+			&[
+				("output", &format!("{} · {}", self.host, self.output)),
+				("sample_rate", &self.sample_rate),
+				(
+					"latency",
+					&crate::i18n::decimal(format!(
+						"{:.1}",
+						self.output_latency as f64 * 1000.0 / f64::from(self.sample_rate.max(1))
+					)),
+				),
+			],
+		)
+	}
+}
+
 /// What the player thread reports back.
 pub enum AudioEvent {
 	Ready {
@@ -756,6 +775,13 @@ fn run_player(
 			next_crash_poll.min(next_editor_poll)
 		} else {
 			next_crash_poll
+		};
+		// A failed input can leave the output recording silence. Detect that
+		// promptly even when the UI is idle and there are no open editors.
+		let next = if player.is_recording() {
+			next.min(now + Duration::from_millis(50))
+		} else {
+			next
 		};
 		let next = schedules
 			.poll(&mut player, &emit, now)
