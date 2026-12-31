@@ -2,8 +2,7 @@
 //! output parity with in-process hosting, state, latency, crash and hang
 //! isolation, restart, and a round-trip benchmark (ignored).
 
-// Plugin sandboxing is Unix-only (`SANDBOX_SUPPORTED`).
-#![cfg(unix)]
+#![cfg(any(unix, windows))]
 
 mod common;
 
@@ -75,6 +74,15 @@ fn exercise(p: &mut dyn Processor, sizes: &[usize], automate: bool) -> Vec<f32> 
 	out
 }
 
+// Sample equality tests must not intentionally enter the dropout path on a
+// busy CI runner. The dedicated stall tests exercise the production deadline.
+fn parity_options() -> SandboxOptions {
+	SandboxOptions {
+		realtime_timeout: Duration::from_millis(100),
+		..sandbox_options()
+	}
+}
+
 fn sandboxed(id: &str, state: Option<&[u8]>) -> cadenza_plugin_host::SandboxedProcessor {
 	instantiate_sandboxed(
 		descriptor(id),
@@ -82,7 +90,7 @@ fn sandboxed(id: &str, state: Option<&[u8]>) -> cadenza_plugin_host::SandboxedPr
 		BLOCK,
 		state,
 		ProcessMode::Realtime,
-		sandbox_options(),
+		parity_options(),
 	)
 	.unwrap()
 }
@@ -173,7 +181,7 @@ fn batched_blocks_match_in_process_output_delayed_by_the_reported_latency() {
 			let mut local = instantiate(descriptor(id), SR, max_block, None).unwrap();
 			let opts = SandboxOptions {
 				realtime_chunk: chunk,
-				..sandbox_options()
+				..parity_options()
 			};
 			let mut remote = instantiate_sandboxed(
 				descriptor(id),
@@ -188,6 +196,7 @@ fn batched_blocks_match_in_process_output_delayed_by_the_reported_latency() {
 			assert_eq!(extra, added, "{id}: batching adds chunk - max_block");
 			let a = quanta(local.as_mut(), sizes, 400);
 			let b = quanta(&mut remote, sizes, 400);
+			assert_eq!(remote.monitor().stats(), Default::default());
 			assert!(a.iter().any(|&x| x != 0.0), "{id} produced silence");
 			assert!(b[..extra].iter().all(|&x| x == 0.0));
 			assert_eq!(
@@ -195,13 +204,12 @@ fn batched_blocks_match_in_process_output_delayed_by_the_reported_latency() {
 				&b[extra..],
 				"{id}/{max_block}: not the same audio"
 			);
-			assert_eq!(remote.monitor().stats(), Default::default());
-
 			// A reset empties the pipeline: same output again after it.
 			local.reset();
 			remote.reset();
 			let a = quanta(local.as_mut(), sizes, 100);
 			let b = quanta(&mut remote, sizes, 100);
+			assert_eq!(remote.monitor().stats(), Default::default());
 			assert_eq!(&a[..a.len() - extra], &b[extra..], "{id} after reset");
 			assert!(remote.crashed().is_none());
 		}
@@ -350,6 +358,10 @@ fn state_round_trips_through_the_sandbox() {
 	let mut d = sandboxed(GAIN_ID, None);
 	assert!(d.load_state(&state));
 	assert!(!d.load_state(b"garbage!"));
+	// Larger than the pipe buffers. Even a rejected state must leave the
+	// following request on a frame boundary.
+	assert!(!d.load_state(&vec![0; 256 * 1024]));
+	assert!(d.load_state(&state));
 	for p in [b.as_mut(), &mut c as &mut dyn Processor, &mut d] {
 		let mut l = vec![1.0f32; 500];
 		let mut r = vec![1.0f32; 500];
@@ -369,6 +381,29 @@ fn state_round_trips_through_the_sandbox() {
 		Err(e) => panic!("unexpected error {e}"),
 		Ok(_) => panic!("bad state accepted"),
 	}
+}
+
+#[test]
+fn vst3_presets_audio_and_state_survive_a_sandbox_restart() {
+	let mut p = instantiate_sandboxed(
+		common::vst3_gain_descriptor(),
+		SR,
+		BLOCK,
+		None,
+		ProcessMode::Offline,
+		sandbox_options(),
+	)
+	.unwrap();
+	assert_eq!(p.latency(), 32);
+	let preset = p.presets().into_iter().find(|p| p.name == "Quiet").unwrap();
+	assert!(p.load_preset(&preset.key));
+	let state = p.monitor().last_state().unwrap();
+	assert!(state.starts_with(b"CDZV3"));
+	let expected = 10f32.powf(-12.0 / 20.0);
+	let before = process_ones(&mut p, BLOCK).0;
+	assert!((before[BLOCK - 1] - expected).abs() < 1e-4);
+	p.restart().unwrap();
+	assert_eq!(process_ones(&mut p, BLOCK).0, before);
 }
 
 fn crash_param(name: &str) -> usize {
@@ -424,18 +459,34 @@ fn a_crashing_plugin_is_isolated_bypassed_and_restartable() {
 		"effect bypass passes through"
 	);
 	assert!(took < Duration::from_millis(600), "detected in {took:?}");
+	// Windows may finish reporting the abort after the short audio deadline.
+	#[cfg(windows)]
+	{
+		let started = Instant::now();
+		while monitor.crashed().is_none() {
+			assert!(started.elapsed() < Duration::from_secs(5));
+			std::thread::sleep(Duration::from_millis(5));
+		}
+	}
 	assert!(monitor.is_crashed());
 	let info = p.crashed().expect("crash reported");
 	assert_eq!(info.plugin_id, CRASH_ID);
+	#[cfg(unix)]
 	match &info.reason {
 		CrashReason::Signal { name, .. } => assert_eq!(name, "SIGABRT"),
 		other => panic!("unexpected reason {other:?}"),
 	}
+	#[cfg(unix)]
 	assert!(
 		info.message
 			.contains("'Cadenza Test Crash' crashed (SIGABRT)"),
 		"{}",
 		info.message
+	);
+	#[cfg(windows)]
+	assert!(
+		matches!(info.reason, CrashReason::Exited { code } if code != 0),
+		"{info:?}"
 	);
 	assert_eq!(monitor.crashed(), Some(info.clone()));
 
@@ -529,18 +580,81 @@ fn an_idle_dead_child_is_noticed_and_instruments_go_silent() {
 	unsafe {
 		libc::kill(p.pid().unwrap() as i32, libc::SIGTERM);
 	}
+	#[cfg(windows)]
+	{
+		use std::os::windows::io::AsRawHandle;
+		use windows_sys::Win32::System::Threading::{PROCESS_TERMINATE, TerminateProcess};
+		let handle = child_handle(p.pid().unwrap(), PROCESS_TERMINATE);
+		// SAFETY: this is our sandbox child. Exit code 259 also tests the
+		// distinction between a real exit and the STILL_ACTIVE sentinel.
+		assert_ne!(unsafe { TerminateProcess(handle.as_raw_handle(), 259) }, 0);
+	}
 	let started = Instant::now();
 	while monitor.crashed().is_none() {
 		assert!(started.elapsed() < Duration::from_secs(5));
 		std::thread::sleep(Duration::from_millis(5));
 	}
 	let info = monitor.crashed().unwrap();
+	#[cfg(unix)]
 	assert!(matches!(&info.reason, CrashReason::Signal { name, .. } if name == "SIGTERM"));
+	#[cfg(windows)]
+	assert_eq!(info.reason, CrashReason::Exited { code: 259 });
 	assert!(info.message.contains("outputs silence"), "{}", info.message);
 	let mut l = vec![0.3f32; 128];
 	let mut r = vec![0.3f32; 128];
 	p.process(&mut l, &mut r, &[], &transport(0.0));
 	assert!(l.iter().chain(&r).all(|&x| x == 0.0));
+}
+
+#[cfg(windows)]
+fn child_handle(pid: u32, access: u32) -> std::os::windows::io::OwnedHandle {
+	use std::os::windows::io::{FromRawHandle, OwnedHandle};
+	use windows_sys::Win32::System::Threading::OpenProcess;
+	// SAFETY: caller supplies the pid of a sandbox child from this test.
+	let handle = unsafe { OpenProcess(access, 0, pid) };
+	assert!(!handle.is_null(), "{}", std::io::Error::last_os_error());
+	// SAFETY: OpenProcess returned an owned process handle.
+	unsafe { OwnedHandle::from_raw_handle(handle) }
+}
+
+#[cfg(windows)]
+#[test]
+fn dropped_instances_exit_cleanly_and_release_their_mapping() {
+	use std::os::windows::io::AsRawHandle;
+	use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, WAIT_OBJECT_0};
+	use windows_sys::Win32::System::Memory::{FILE_MAP_READ, OpenFileMappingW};
+	use windows_sys::Win32::System::Threading::{
+		GetExitCodeProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+		WaitForSingleObject,
+	};
+	let p = sandboxed(GAIN_ID, None);
+	let process = child_handle(
+		p.pid().unwrap(),
+		PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+	);
+	let monitor = p.monitor();
+	let editor = p.editor();
+	let name: Vec<_> = p.shm_name().unwrap().encode_utf16().chain([0]).collect();
+	drop(p);
+	let mut code = 1;
+	// SAFETY: the process handle stays live, code is writable, and the
+	// mapping name has a terminating NUL.
+	unsafe {
+		assert_eq!(
+			WaitForSingleObject(process.as_raw_handle(), 5000),
+			WAIT_OBJECT_0
+		);
+		assert_ne!(GetExitCodeProcess(process.as_raw_handle(), &mut code), 0);
+		assert_eq!(code, 0, "graceful exit, not a forced kill by the reaper");
+		let mapping = OpenFileMappingW(FILE_MAP_READ, 0, name.as_ptr());
+		assert!(mapping.is_null(), "mapping still exists");
+		assert_eq!(
+			std::io::Error::last_os_error().raw_os_error(),
+			Some(ERROR_FILE_NOT_FOUND as i32)
+		);
+	}
+	assert!(monitor.crashed().is_none());
+	assert!(editor.save_state().is_err());
 }
 
 #[cfg(target_os = "linux")]

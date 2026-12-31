@@ -90,7 +90,7 @@ doubtful notes), `tune_audio_notes` (toward the targets, overrides for your deci
 `edit_audio_notes`, `split_audio_note`/`merge_audio_notes`, `get_audio_notes`. \
 `export_stems` writes per-track/bus stems (and the mixdown) with range, format, \
 normalization and metadata. Project files: `list_missing_files`/`relink_files` fix moved \
-audio, `collect_files` copies outside files into the project folder, `pack_project` zips it.\n\n\
+audio, `relink_plugins` resolves moved plugins, `collect_files` copies outside files into the project folder, `pack_project` zips it.\n\n\
 Positions and durations are always in beats (quarter notes); pitches are note names \
 (\"C4\") or MIDI numbers (60 = C4); velocity is 0..1; volume is dB; pan is -1..1.";
 
@@ -1294,6 +1294,16 @@ impl CadenzaServer {
 		Parameters(args): Parameters<portable::RelinkFilesArgs>,
 	) -> Result<Json<portable::RelinkFilesOutput>, ErrorData> {
 		Ok(Json(self.run_mut(|s| portable::relink_files(s, args))?))
+	}
+
+	#[tool(
+		description = "Preview moved CLAP and VST3 plugins after scan_plugins. Set dry_run to false to update unambiguous paths in one undo step. Missing and incompatible devices are reported and left unchanged."
+	)]
+	fn relink_plugins(
+		&self,
+		Parameters(args): Parameters<portable::RelinkPluginsArgs>,
+	) -> Result<Json<portable::RelinkPluginsOutput>, ErrorData> {
+		Ok(Json(self.run_mut(|s| portable::relink_plugins(s, args))?))
 	}
 
 	#[tool(

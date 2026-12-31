@@ -42,7 +42,12 @@ pub(crate) fn locate_executable(env: &str, file_name: &str) -> Result<PathBuf, P
 	}
 	let exe = std::env::current_exe().map_err(|_| PathBuf::from(file_name))?;
 	let dir = exe.parent().unwrap_or(Path::new("."));
+	// Cargo also puts test binaries in <profile>/build/<package>/<hash>/out.
+	let profile = dir.ancestors().nth(4).filter(|_| {
+		dir.ends_with("out") && dir.ancestors().nth(3).is_some_and(|p| p.ends_with("build"))
+	});
 	let candidates = [
+		profile.map(|d| d.join(file_name)),
 		Some(dir.join(file_name)),
 		dir.parent().map(|d| d.join(file_name)),
 	];
@@ -110,7 +115,13 @@ pub fn scan_in_subprocess(
 	timeout: Duration,
 ) -> Result<Vec<PluginDescriptor>, ScanFailure> {
 	let output = unique_output_path();
-	let mut child = Command::new(scanner)
+	let mut command = Command::new(scanner);
+	#[cfg(windows)]
+	{
+		use std::os::windows::process::CommandExt;
+		command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+	}
+	let mut child = command
 		.arg(plugin)
 		.arg("--output")
 		.arg(&output)

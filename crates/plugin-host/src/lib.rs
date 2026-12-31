@@ -15,12 +15,10 @@
 //! main thread (`cadenza-plugin-main`, see `main_thread.rs`), which is also
 //! the event loop of plugin editor windows ([`editor`], [`PluginEditor`]).
 //!
-//! Platforms: hosting, scanning and the catalog work everywhere; the sandbox
-//! needs Unix ([`SANDBOX_SUPPORTED`]) and editor windows X11 (Linux/BSD,
-//! [`EDITORS_SUPPORTED`]).
+//! Desktop plugins run in isolated processes with a native editor backend:
+//! X11/XWayland on Linux, HWND on Windows and AppKit on macOS.
 
-// Elsewhere the sandbox transport, the editor windows and the fd event loop
-// they share are compiled (type-checked) but not wired up.
+// POSIX descriptor polling and X11-specific APIs are unused on some platforms.
 #![cfg_attr(
 	not(all(unix, not(target_os = "macos"))),
 	allow(dead_code, unused_imports)

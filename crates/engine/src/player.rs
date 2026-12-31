@@ -1,4 +1,4 @@
-//! Realtime playback through the default cpal output device.
+//! Realtime playback through a selected CPAL host and output device.
 //!
 //! Threading: [`Player::load`] compiles the project on the calling thread and hands the
 //! boxed [`Graph`] to the audio callback through a wait-free `rtrb` ring buffer. The
@@ -109,6 +109,10 @@ const TEST_TONE_DB: f32 = -20.0;
 #[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct AudioConfig {
+	/// CPAL host name, e.g. `WASAPI`. `None` honors [`crate::AUDIO_HOST_ENV`],
+	/// while `"default"` always uses the platform's native host.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub host: Option<String>,
 	/// Output device name (`None`: the system default).
 	pub output: Option<String>,
 	/// Open an audio input (for recording and input monitoring).
@@ -1069,7 +1073,15 @@ impl PlayerClock {
 	}
 }
 
-/// Realtime player on the default output device.
+/// Keep the resolved host and driver for all subsequent input changes.
+struct OpenOutput {
+	_stream: cpal::Stream,
+	host: cpal::Host,
+	device: cpal::Device,
+	config: cpal::StreamConfig,
+}
+
+/// Realtime player on a selected output device.
 pub struct Player {
 	control: Control,
 	sample_rate: u32,
@@ -1120,7 +1132,7 @@ pub struct Player {
 	next_recording_id: u64,
 	/// How the output callback thread is scheduled, once the helper thread raised it.
 	audio_scheduling: Arc<Mutex<Option<String>>>,
-	_stream: Option<cpal::Stream>,
+	output: Option<OpenOutput>,
 }
 
 /// Drives a [`Player`]'s audio callback without hardware: tests feed input frames and
@@ -1231,6 +1243,30 @@ fn warn_discarded_recording(rec: Option<Recording>) {
 	}
 }
 
+// Some ASIO drivers report 0 Hz before the first stream starts. In that case
+// choose a supported rate instead of initializing the engine with a zero clock.
+fn output_config(
+	default: cpal::SupportedStreamConfig,
+	rate: u32,
+	configs: impl Iterator<Item = cpal::SupportedStreamConfigRange>,
+) -> cpal::SupportedStreamConfig {
+	let candidate = configs
+		.filter(|c| c.channels() >= default.channels().clamp(1, 2) && c.max_sample_rate() > 0)
+		.filter(|c| c.contains_rate(rate) || default.sample_rate() == 0)
+		.max_by(|a, b| {
+			a.contains_rate(rate)
+				.cmp(&b.contains_rate(rate))
+				.then_with(|| a.cmp_default_heuristics(b))
+		});
+	match candidate {
+		Some(c) => c
+			.try_with_sample_rate(rate)
+			.or_else(|| c.try_with_standard_sample_rate())
+			.unwrap_or_else(|| c.with_max_sample_rate()),
+		None => default,
+	}
+}
+
 impl Player {
 	/// Opens the default output device and starts a (silent) output stream.
 	/// Fails with [`EngineError::NoOutputDevice`] when the system has no output device.
@@ -1241,23 +1277,32 @@ impl Player {
 	/// Opens the output (and, if enabled, input) devices of `config`. A failing input
 	/// does not fail the player: see [`Player::input_error`].
 	pub fn open(config: &AudioConfig) -> Result<Self, EngineError> {
-		let device = crate::input::find_device(config.output.as_deref(), false)?;
+		let host = crate::audio_host::open_host(config.host.as_deref())?;
+		let device = crate::input::find_device(&host, config.output.as_deref(), false)?;
 		let output_device = crate::input::device_name(&device);
-		let default = device
-			.default_output_config()
-			.map_err(|e| EngineError::Audio(e.to_string()))?;
-		let supported = match config.sample_rate {
-			Some(rate) if rate != default.sample_rate() => device
-				.supported_output_configs()
-				.map_err(|e| EngineError::Audio(e.to_string()))?
-				.filter(|c| {
-					c.channels() >= 2 && (c.min_sample_rate()..=c.max_sample_rate()).contains(&rate)
-				})
-				.max_by_key(|c| c.sample_format() == SampleFormat::F32)
-				.map(|c| c.with_sample_rate(rate))
-				.unwrap_or(default),
-			_ => default,
+		let audio = |e: &dyn std::fmt::Display| {
+			EngineError::Audio(format!(
+				"cannot open {} output '{output_device}': {e}",
+				host.id().name()
+			))
 		};
+		let default = device.default_output_config().map_err(|e| audio(&e))?;
+		let rate = config
+			.sample_rate
+			.filter(|r| *r != 0)
+			.unwrap_or(default.sample_rate());
+		let supported = if rate == 0 || rate != default.sample_rate() {
+			output_config(
+				default,
+				if rate == 0 { 48_000 } else { rate },
+				device.supported_output_configs().map_err(|e| audio(&e))?,
+			)
+		} else {
+			default
+		};
+		if supported.sample_rate() == 0 || supported.channels() == 0 {
+			return Err(audio(&"driver reported zero sample rate or channels"));
+		}
 		let format = supported.sample_format();
 		let mut config_out: cpal::StreamConfig = supported.config();
 		if let Some(frames) = config.buffer_frames.filter(|f| *f > 0) {
@@ -1278,20 +1323,25 @@ impl Player {
 			SampleFormat::F32 => build::<f32>(&device, config_out, channels, core, lat, shared),
 			SampleFormat::F64 => build::<f64>(&device, config_out, channels, core, lat, shared),
 			SampleFormat::I16 => build::<i16>(&device, config_out, channels, core, lat, shared),
+			SampleFormat::I24 => {
+				build::<cpal::I24>(&device, config_out, channels, core, lat, shared)
+			}
 			SampleFormat::I32 => build::<i32>(&device, config_out, channels, core, lat, shared),
 			SampleFormat::U16 => build::<u16>(&device, config_out, channels, core, lat, shared),
-			other => Err(EngineError::Audio(format!(
-				"unsupported output sample format {other}"
-			))),
-		}?;
-		stream
-			.play()
-			.map_err(|e| EngineError::Audio(e.to_string()))?;
+			other => return Err(audio(&format!("unsupported output sample format {other}"))),
+		}
+		.map_err(|e| audio(&e))?;
+		stream.play().map_err(|e| audio(&e))?;
 		let mut player = Self::with_parts(
 			control,
 			config_out.sample_rate,
 			output_device,
-			Some(stream),
+			Some(OpenOutput {
+				_stream: stream,
+				host,
+				device,
+				config: config_out,
+			}),
 			output_latency,
 		);
 		promote_output_thread(
@@ -1354,7 +1404,7 @@ impl Player {
 		control: Control,
 		sample_rate: u32,
 		output_device: String,
-		stream: Option<cpal::Stream>,
+		output: Option<OpenOutput>,
 		output_latency: Arc<AtomicU64>,
 	) -> Self {
 		Self {
@@ -1391,13 +1441,20 @@ impl Player {
 			recording: None,
 			next_recording_id: 0,
 			audio_scheduling: Arc::new(Mutex::new(None)),
-			_stream: stream,
+			output,
 		}
 	}
 
 	/// Name of the output device.
 	pub fn output_device(&self) -> &str {
 		&self.output_device
+	}
+
+	/// Actual host of the running streams (`virtual` for a [`VirtualDevice`]).
+	pub fn audio_host(&self) -> &'static str {
+		self.output
+			.as_ref()
+			.map_or("virtual", |out| out.host.id().name())
 	}
 
 	/// Opens audio input device `device` (`Some(None)`: the default input) for input
@@ -1418,10 +1475,14 @@ impl Player {
 		let Some(name) = device else {
 			return Ok(());
 		};
+		let output = self.output.as_ref().ok_or_else(|| {
+			EngineError::Audio("cannot attach a hardware input to a virtual player".into())
+		})?;
 		let open = crate::input::open_input(
+			&output.host,
 			name,
-			self.sample_rate,
-			&self.output_device,
+			&output.device,
+			&output.config,
 			self.input_stats.clone(),
 		)?;
 		let channels = usize::from(open.info.channels).min(MAX_INPUT_CHANNELS);
@@ -2541,30 +2602,28 @@ fn build<T: SizedSample + FromSample<f32>>(
 	mut core: AudioCore,
 	output_latency: Arc<AtomicU64>,
 	shared: Arc<Shared>,
-) -> Result<cpal::Stream, EngineError> {
+) -> Result<cpal::Stream, cpal::Error> {
 	let rate = f64::from(config.sample_rate);
-	device
-		.build_output_stream(
-			config,
-			move |data: &mut [T], info: &cpal::OutputCallbackInfo| {
-				let ts = info.timestamp();
-				let playback = u64::try_from(ts.playback.as_nanos()).unwrap_or(0);
-				core.playback_ns = (playback > 0).then_some(playback);
-				if let Some(d) = ts.playback.checked_duration_since(ts.callback) {
-					let frames = (d.as_secs_f64() * rate) as u64;
-					output_latency.store(frames, Ordering::Relaxed);
-				}
-				core.fill_interleaved(data, channels)
-			},
-			move |err: cpal::Error| {
-				// Counted for the UI's xrun indicator; recovery is cpal's job.
-				if err.kind() == cpal::ErrorKind::Xrun {
-					shared.device_xruns.fetch_add(1, Ordering::Relaxed);
-				}
-			},
-			None,
-		)
-		.map_err(|e| EngineError::Audio(e.to_string()))
+	device.build_output_stream(
+		config,
+		move |data: &mut [T], info: &cpal::OutputCallbackInfo| {
+			let ts = info.timestamp();
+			let playback = u64::try_from(ts.playback.as_nanos()).unwrap_or(0);
+			core.playback_ns = (playback > 0).then_some(playback);
+			if let Some(d) = ts.playback.checked_duration_since(ts.callback) {
+				let frames = (d.as_secs_f64() * rate) as u64;
+				output_latency.store(frames, Ordering::Relaxed);
+			}
+			core.fill_interleaved(data, channels)
+		},
+		move |err: cpal::Error| {
+			// Counted for the UI's xrun indicator; recovery is cpal's job.
+			if err.kind() == cpal::ErrorKind::Xrun {
+				shared.device_xruns.fetch_add(1, Ordering::Relaxed);
+			}
+		},
+		None,
+	)
 }
 
 #[cfg(test)]
@@ -2574,6 +2633,26 @@ mod tests {
 	use cadenza_core::PPQ;
 	use cadenza_model::{Clip, Device, Note, Track, TrackKind};
 	use rtrb::Producer;
+
+	#[test]
+	fn output_config_handles_an_unreported_driver_rate_and_24_bit_pcm() {
+		use cpal::{SupportedBufferSize, SupportedStreamConfig, SupportedStreamConfigRange};
+		let buf = SupportedBufferSize::Unknown;
+		let default = SupportedStreamConfig::new(8, 0, buf, SampleFormat::I24);
+		let ranges = [44_100, 48_000, 96_000]
+			.map(|r| SupportedStreamConfigRange::new(2, r, r, buf, SampleFormat::I24));
+		let supported = output_config(default, 96_000, ranges.into_iter());
+		assert_eq!(supported.sample_rate(), 96_000);
+		assert_eq!(supported.sample_format(), SampleFormat::I24);
+		assert_eq!(
+			output_config(default, 8_000, ranges.into_iter()).sample_rate(),
+			48_000
+		);
+		assert_eq!(
+			output_config(supported, 8_000, ranges.into_iter()),
+			supported
+		);
+	}
 
 	fn project() -> Project {
 		let mut p = Project::new("t");

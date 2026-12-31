@@ -498,6 +498,7 @@ pub struct AppState {
 	pub recovery: Option<safety::Recovery>,
 	/// The "Locate missing files" dialog.
 	pub relink: Option<project_io::RelinkDialog>,
+	pub plugin_relink: Option<cadenza_mcp::tools::portable::RelinkPluginsOutput>,
 	/// After "Save As" into a folder that lacks the project's files: offer to collect.
 	pub collect_prompt: bool,
 	/// An archive being opened, waiting for its destination folder.
@@ -644,6 +645,7 @@ impl AppState {
 			safety: SafetyState::default(),
 			recovery: None,
 			relink: None,
+			plugin_relink: None,
 			collect_prompt: false,
 			pending_archive: None,
 			files_jobs: project_io::FileJobs::default(),
@@ -4312,13 +4314,13 @@ impl AppState {
 	/// project content, paths or keys.
 	pub fn system_info(&self) -> report::SystemInfo {
 		let config = &self.record.audio.config;
-		let backend = if cfg!(target_os = "macos") {
-			"CoreAudio"
-		} else if cfg!(windows) {
-			"WASAPI"
-		} else {
-			"ALSA"
-		};
+		let backend = self
+			.record
+			.status
+			.as_ref()
+			.map(|s| s.host)
+			.or(config.host.as_deref())
+			.unwrap_or(cadenza_engine::default_audio_host());
 		let device = config.output.as_deref().unwrap_or("default device");
 		let rate = match &self.audio_status {
 			AudioStatus::Ready { sample_rate } => format!("{sample_rate} Hz"),
@@ -4563,6 +4565,7 @@ impl AppState {
 		self.master_loudness.detach();
 		self.notices.warn(trf("No audio output: {e}", &[("e", &e)]));
 		self.audio_status = AudioStatus::Unavailable(e);
+		self.record.status = None;
 		// The audio thread that would have answered a pending start/stop is gone:
 		// without this the record button stays lit forever.
 		self.abort_stuck_recording();
@@ -4656,7 +4659,22 @@ impl AppState {
 					self.editors.closed(device);
 					self.notices.error(error);
 				}
-				AudioEvent::Devices { audio, midi } => self.record.devices = Some((audio, midi)),
+				AudioEvent::Devices { host, audio, midi } => {
+					if let Some(dialog) = &mut self.record.dialog
+						&& dialog.draft.config.host == host
+					{
+						match audio {
+							Ok(audio) => {
+								dialog.error = None;
+								self.record.devices = Some((audio, midi));
+							}
+							Err(e) => {
+								dialog.error = Some(e);
+								self.record.devices = None;
+							}
+						}
+					}
+				}
 				AudioEvent::RecordingStarted(m) => {
 					self.record_event(record::RecordEvent::Started(m));
 				}

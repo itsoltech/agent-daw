@@ -137,10 +137,49 @@ pub fn read_lock(path: &Path) -> Option<u32> {
 	std::fs::read_to_string(path).ok()?.trim().parse().ok()
 }
 
-/// Whether process `pid` is running (Linux: `/proc/<pid>`; elsewhere assumed not, so a
-/// stale marker counts as a crash).
+/// A live session in another window must not be offered as a crashed project.
 pub fn pid_alive(pid: u32) -> bool {
-	cfg!(target_os = "linux") && Path::new("/proc").join(pid.to_string()).exists()
+	if pid == 0 {
+		return false;
+	}
+	#[cfg(target_os = "macos")]
+	{
+		// SAFETY: Signal 0 only queries existence/permissions. No process group IDs.
+		let Ok(pid) = i32::try_from(pid) else {
+			return false;
+		};
+		unsafe {
+			libc::kill(pid, 0) == 0
+				|| std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+		}
+	}
+	#[cfg(windows)]
+	{
+		use windows_sys::Win32::{
+			Foundation::{CloseHandle, ERROR_ACCESS_DENIED, GetLastError, WAIT_TIMEOUT},
+			System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject},
+		};
+		// SAFETY: We own the non-inheritable handle and close it once after the nonblocking query.
+		unsafe {
+			let process = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+			if process.is_null() {
+				return GetLastError() == ERROR_ACCESS_DENIED;
+			}
+			let alive = WaitForSingleObject(process, 0) == WAIT_TIMEOUT;
+			CloseHandle(process);
+			alive
+		}
+	}
+	#[cfg(not(any(windows, target_os = "macos")))]
+	{
+		Path::new("/proc").join(pid.to_string()).exists()
+	}
+}
+
+#[test]
+fn distinguishes_own_session_from_invalid_pid() {
+	assert!(pid_alive(std::process::id()));
+	assert!(!pid_alive(0));
 }
 
 /// Autosaves in `dir`, newest first.

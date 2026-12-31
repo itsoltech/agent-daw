@@ -2456,3 +2456,5 @@
 "Velocity RMS" = "RMS velocity"
 "Whole clip" = "Intera clip"
 "{n} of {total} changed" = "Modifiche a {n} su {total}"
+"Audio driver" = "Driver audio"
+"Relink plugins" = "Ricollega i plugin"

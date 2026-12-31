@@ -10,15 +10,15 @@
 //! # Transport
 //!
 //! - **Audio** goes through a shared memory block (layout in `shm.rs`,
-//!   `mlock`ed): a header of atomics (request/ack sequence numbers, command,
+//!   pinned where possible): a header of atomics (request/ack sequence numbers, command,
 //!   flags), a table of sub-blocks (frames, transport, sidechain flag, where
 //!   their events and parameter changes end), a fixed-capacity event area, a
 //!   parameter-change area and in-place audio channels of
 //!   `max(max_block, 4096)` frames. The audio thread stages each `process`
 //!   call (input, events, sidechain key, pending parameter changes) and, once
 //!   a chunk is complete, writes it, bumps the request sequence and wakes the
-//!   child (Linux futex), then waits for the acknowledgement with a bounded
-//!   deadline. The child runs one `process` call per sub-block, so batching
+//!   child (Linux futex, Windows event), then waits for the acknowledgement
+//!   until a deadline. The child runs one `process` call per sub-block, so batching
 //!   changes nothing the plugin sees. The audio thread never allocates, locks
 //!   or does I/O.
 //! - **Batching** ([`SandboxOptions::realtime_chunk`], default 128 frames):
@@ -30,7 +30,8 @@
 //!   (bypassed effects stay aligned too: their dry signal goes through the
 //!   same delay). Offline renders and blocks of 128+ frames are not batched.
 //! - **Control** (create, prepare, state, shutdown) is length-prefixed JSON
-//!   over the child's stdin/stdout, off the audio thread, with a deadline.
+//!   over pipes, off the audio thread, with a deadline. Replies use a private
+//!   pipe so logging by plugins cannot corrupt the stream.
 //! - **Editors** (see [`crate::editor`]) use the same control channel through
 //!   a [`crate::PluginEditor`] handle that does not need the processor (which
 //!   may be on the audio thread meanwhile): the child creates the window and
@@ -38,9 +39,8 @@
 //!   hands them over when the host polls. With an editor open and the
 //!   transport stopped, `Processor::idle` sends an idle round trip so the
 //!   plugin can flush parameter changes.
-//! - **Scheduling**: the child's audio thread asks for `SCHED_FIFO` (directly
-//!   or through RealtimeKit; see `rt.rs`), so neither the plugin's own GUI
-//!   thread nor a busy desktop can delay its answers.
+//! - **Scheduling**: the child's audio thread requests realtime scheduling
+//!   (`SCHED_FIFO` on Linux, time-critical priority on Windows, see `rt.rs`).
 //!
 //! # Failure semantics
 //!
@@ -55,7 +55,7 @@
 //! the next delivered chunk), and [`SandboxStats`] counts it all. Only a
 //! child that gives no on-time answer for [`SandboxOptions::hang_timeout`]
 //! (2 s) is declared hung. A hung (or offline: late, 30 s) or dead child is
-//! marked crashed, `SIGKILL`ed, and from then on bypassed without touching
+//! marked crashed, terminated, and from then on bypassed without touching
 //! it. `latency`/`tail_seconds` keep their last values so delay compensation
 //! stays stable; `save_state` returns the last state saved or loaded, so a
 //! project can still be saved.
@@ -63,29 +63,29 @@
 //! # Lifetime
 //!
 //! Children are spawned from the long-lived plugin main thread so that
-//! `PR_SET_PDEATHSIG` (Linux) kills them with the host; on every OS they also
-//! exit when their stdin reaches EOF. Dropped children are reaped by a
-//! background thread (no zombies), and the shared memory name is unlinked as
-//! soon as the child has mapped it.
+//! `PR_SET_PDEATHSIG` (Linux) kills them with the host. On Windows the child
+//! watches the host's process handle. On every OS children also exit at EOF.
+//! A background thread reaps dropped children. Unix unlinks the shared memory
+//! name after startup. Windows releases the mapping with the last reference.
 //!
 //! # Platforms
 //!
-//! Linux and other Unix systems (macOS included; see `sync.rs` for how each
-//! one waits). On Windows ([`SANDBOX_SUPPORTED`] is false) the code is
-//! compiled but never spawns a child: hosts run plugins in-process there.
-//!
-//! Future work: grouping several plugins per sandbox process (lower overhead,
-//! weaker isolation), Windows support (named file mappings + events).
+//! Linux and other Unix systems (macOS included), and Windows. See `sync.rs`
+//! for how each one waits.
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod child;
 mod protocol;
 pub(crate) mod rt;
 mod shm;
 mod sync;
 
+#[cfg(windows)]
+use std::os::windows::io::{AsHandle, AsRawHandle, OwnedHandle};
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, Command, Stdio};
+#[cfg(not(windows))]
+use std::process::{ChildStdin, ChildStdout};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -107,8 +107,8 @@ use shm::{
 
 use crate::ports::KeyInput;
 
-/// Whether this OS can run plugins in a sandbox process (Unix: Linux, macOS, BSD).
-pub const SANDBOX_SUPPORTED: bool = cfg!(unix);
+/// Whether this OS can run plugins in a sandbox process.
+pub const SANDBOX_SUPPORTED: bool = cfg!(any(unix, windows));
 
 /// Environment variable overriding the sandbox executable location.
 pub const SANDBOX_ENV: &str = "CADENZA_PLUGIN_SANDBOX";
@@ -130,11 +130,15 @@ pub fn sandbox_path() -> Result<PathBuf, PluginError> {
 /// Entry point of the `cadenza-plugin-sandbox` executable. Not for hosts.
 #[doc(hidden)]
 pub fn run_sandbox_child() -> std::process::ExitCode {
-	#[cfg(unix)]
+	#[cfg(target_os = "macos")]
+	{
+		crate::main_thread::sandbox_main(|| child::run(std::env::args_os().skip(1)))
+	}
+	#[cfg(any(windows, all(unix, not(target_os = "macos"))))]
 	{
 		child::run(std::env::args_os().skip(1))
 	}
-	#[cfg(not(unix))]
+	#[cfg(not(any(unix, windows)))]
 	{
 		eprintln!("Agent DAW plugin sandbox: sandboxed hosting is not implemented on this OS yet");
 		std::process::ExitCode::from(2)
@@ -187,12 +191,12 @@ pub struct SandboxOptions {
 	/// the round trip is cheap and the added latency would show up in
 	/// `MixReport::latency_samples`).
 	pub offline_chunk: usize,
-	/// `SCHED_FIFO` priority requested for the child's audio thread in
-	/// realtime mode (directly or through RealtimeKit, falling back to a
-	/// negative nice value); `0` keeps normal scheduling.
+	/// Audio thread priority in realtime mode (Linux `SCHED_FIFO` level,
+	/// nonzero enables the realtime class on Windows and macOS).
+	/// `0` keeps normal scheduling.
 	pub realtime_priority: u8,
-	/// Let crashing plugins write core dumps (useful for reporting bugs to
-	/// vendors; slows down crash detection while the dump is written).
+	/// Allow core dumps on Unix and normal Windows error reporting. Disabling
+	/// this suppresses Windows fault dialogs during unattended runs.
 	pub core_dumps: bool,
 	/// Sandbox executable; `None` uses [`sandbox_path`].
 	pub executable: Option<PathBuf>,
@@ -259,9 +263,8 @@ const DIED: u8 = 2;
 const LOST: u8 = 3;
 
 struct StatusInner {
-	/// Live (unreaped) child pid; `None` once the owner is reaping it, so a
-	/// monitor never inspects a recycled pid.
-	pid: Option<u32>,
+	/// Cleared before reaping so a monitor never inspects a recycled pid.
+	process: Option<Process>,
 	info: Option<CrashInfo>,
 	lost_detail: String,
 	last_state: Option<Vec<u8>>,
@@ -293,7 +296,7 @@ impl Status {
 		let mut state = self.state.load(Ordering::Acquire);
 		if state == HEALTHY {
 			// Notice a child that died while no block was being processed.
-			match inner.pid.and_then(peek_exit) {
+			match inner.process.as_ref().and_then(peek_exit) {
 				Some(_) => {
 					state = DIED;
 					self.state.store(DIED, Ordering::Release);
@@ -304,11 +307,17 @@ impl Status {
 		if let Some(info) = &inner.info {
 			return Some(info.clone());
 		}
-		let exit = inner.pid.and_then(|pid| {
-			// A killed or aborting process may take a moment to become a zombie.
+		let exit = inner.process.as_ref().and_then(|process| {
+			// A control failure already terminated the live Windows child.
+			// Its forced exit code would hide the actual protocol error.
+			#[cfg(windows)]
+			if state == LOST {
+				return None;
+			}
+			// A killed or aborting process may take a moment to finish exiting.
 			let deadline = Instant::now() + Duration::from_millis(500);
 			loop {
-				if let Some(e) = peek_exit(pid) {
+				if let Some(e) = peek_exit(process) {
 					return Some(e);
 				}
 				if Instant::now() >= deadline {
@@ -408,6 +417,27 @@ impl SandboxMonitor {
 
 // ------------------------------------------------------------ child exit
 
+/// Stable identity shared with the monitor. Opening a process by pid in an
+/// audio callback would be both expensive and subject to pid reuse.
+#[derive(Clone)]
+struct Process {
+	#[cfg(not(windows))]
+	pid: u32,
+	#[cfg(windows)]
+	handle: Arc<OwnedHandle>,
+}
+
+impl Process {
+	fn new(child: &Child) -> std::io::Result<Self> {
+		Ok(Self {
+			#[cfg(not(windows))]
+			pid: child.id(),
+			#[cfg(windows)]
+			handle: Arc::new(child.as_handle().try_clone_to_owned()?),
+		})
+	}
+}
+
 enum ExitKind {
 	Signal(i32),
 	Code(i32),
@@ -415,14 +445,14 @@ enum ExitKind {
 
 /// Exit status of an exited-but-unreaped child, without reaping it.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn peek_exit(pid: u32) -> Option<ExitKind> {
+fn peek_exit(process: &Process) -> Option<ExitKind> {
 	// SAFETY: zeroed siginfo is a valid out-parameter; WNOWAIT leaves the
 	// child reapable by its `std::process::Child`; WNOHANG never blocks.
 	unsafe {
 		let mut info: libc::siginfo_t = std::mem::zeroed();
 		let r = libc::waitid(
 			libc::P_PID,
-			pid as libc::id_t,
+			process.pid as libc::id_t,
 			&mut info,
 			libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
 		);
@@ -444,9 +474,26 @@ fn peek_exit(pid: u32) -> Option<ExitKind> {
 	}
 }
 
+#[cfg(windows)]
+fn peek_exit(process: &Process) -> Option<ExitKind> {
+	use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+	use windows_sys::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
+
+	let handle = process.handle.as_raw_handle();
+	// SAFETY: the owned process handle remains live through both calls. A
+	// zero-time wait distinguishes an actual exit with code 259 from STILL_ACTIVE.
+	unsafe {
+		if WaitForSingleObject(handle, 0) != WAIT_OBJECT_0 {
+			return None;
+		}
+		let mut code = 0;
+		(GetExitCodeProcess(handle, &mut code) != 0).then_some(ExitKind::Code(code as i32))
+	}
+}
+
 /// Other systems detect dead children by the block deadline only.
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn peek_exit(_pid: u32) -> Option<ExitKind> {
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+fn peek_exit(_process: &Process) -> Option<ExitKind> {
 	None
 }
 
@@ -472,14 +519,22 @@ fn signal_name(signal: i32) -> String {
 }
 
 #[cfg(unix)]
-fn kill_now(pid: u32) {
+fn kill_now(process: &Process) {
 	// SAFETY: async-signal-safe syscall, no allocation; the pid is our
 	// unreaped child, so it cannot have been recycled.
-	unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+	unsafe { libc::kill(process.pid as libc::pid_t, libc::SIGKILL) };
 }
 
-#[cfg(not(unix))]
-fn kill_now(_pid: u32) {}
+#[cfg(windows)]
+fn kill_now(process: &Process) {
+	use windows_sys::Win32::System::Threading::TerminateProcess;
+	// SAFETY: this is a live handle to our child, even if it already exited.
+	// Terminating a different process does not wait for it to finish.
+	unsafe { TerminateProcess(process.handle.as_raw_handle(), 1) };
+}
+
+#[cfg(not(any(unix, windows)))]
+fn kill_now(_process: &Process) {}
 
 /// Reaps dropped children in the background: gives them a grace period to
 /// exit after their stdin closes, then kills them.
@@ -529,16 +584,34 @@ fn reap_later(child: Child) {
 
 // ------------------------------------------------------------ connection
 
+#[cfg(windows)]
+use protocol::worker::Pipes;
+
 /// The control pipes of one sandbox child.
+#[cfg(not(windows))]
 struct Pipes {
 	stdin: ChildStdin,
 	stdout: ChildStdout,
 	next_id: u64,
 }
 
+#[cfg(not(windows))]
 impl Pipes {
+	fn open(child: &mut Child) -> std::io::Result<Self> {
+		let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+			return Err(std::io::Error::other(
+				"the sandbox process has no control pipes",
+			));
+		};
+		Ok(Self {
+			stdin,
+			stdout,
+			next_id: 0,
+		})
+	}
+
 	#[cfg(unix)]
-	fn request(&mut self, req: &Request, timeout: Duration) -> std::io::Result<Reply> {
+	fn request(&mut self, req: Request, timeout: Duration) -> std::io::Result<Reply> {
 		self.next_id += 1;
 		let id = self.next_id;
 		protocol::write_frame(&mut self.stdin, &protocol::Envelope { id, body: req })?;
@@ -546,7 +619,7 @@ impl Pipes {
 	}
 
 	#[cfg(not(unix))]
-	fn request(&mut self, _req: &Request, _timeout: Duration) -> std::io::Result<Reply> {
+	fn request(&mut self, _req: Request, _timeout: Duration) -> std::io::Result<Reply> {
 		Err(std::io::Error::other(
 			"sandboxed hosting is not implemented on this OS",
 		))
@@ -568,8 +641,14 @@ impl Link {
 		self.pipes.lock().unwrap_or_else(|e| e.into_inner())
 	}
 
-	fn request(&self, req: &Request, timeout: Duration) -> std::io::Result<Reply> {
-		match self.lock().as_mut() {
+	fn request(&self, req: Request, timeout: Duration) -> std::io::Result<Reply> {
+		#[cfg(windows)]
+		let pipes = self.lock().clone();
+		#[cfg(not(windows))]
+		let mut guard = self.lock();
+		#[cfg(not(windows))]
+		let pipes = guard.as_mut();
+		match pipes {
 			Some(p) => p.request(req, timeout),
 			None => Err(std::io::Error::new(
 				std::io::ErrorKind::NotConnected,
@@ -580,13 +659,17 @@ impl Link {
 
 	/// Asks the child to exit and drops the pipes (EOF on its stdin).
 	fn shutdown(&self) {
+		// The Windows control worker sends Shutdown when its sender closes.
+		#[cfg(windows)]
+		drop(self.lock().take());
+		#[cfg(not(windows))]
 		if let Some(mut p) = self.lock().take() {
 			p.next_id += 1;
 			let _ = protocol::write_frame(
 				&mut p.stdin,
 				&protocol::Envelope {
 					id: p.next_id,
-					body: &Request::Shutdown,
+					body: Request::Shutdown,
 				},
 			);
 		}
@@ -596,7 +679,7 @@ impl Link {
 /// One live sandbox child and its shared memory.
 struct Connection {
 	child: Child,
-	pid: u32,
+	process: Process,
 	region: Region,
 	layout: Layout,
 	seq: u32,
@@ -645,8 +728,17 @@ impl Connection {
 			.arg("--parent")
 			.arg(std::process::id().to_string())
 			.stdin(Stdio::piped())
-			.stdout(Stdio::piped())
 			.stderr(Stdio::inherit());
+		#[cfg(windows)]
+		{
+			use std::os::windows::process::CommandExt;
+			use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+			// A separate reply pipe keeps both CRT and Win32 stdout private
+			// from the protocol, including during process startup.
+			cmd.creation_flags(CREATE_NO_WINDOW).stdout(Stdio::null());
+		}
+		#[cfg(not(windows))]
+		cmd.stdout(Stdio::piped());
 		if !options.core_dumps {
 			cmd.arg("--no-core-dumps");
 		}
@@ -658,19 +750,23 @@ impl Connection {
 		// host: PR_SET_PDEATHSIG fires when the *spawning thread* exits.
 		let mut child = crate::main_thread::run_on_main(move |_| cmd.spawn())?
 			.map_err(|e| fail(format!("cannot start '{}': {e}", exe.display())))?;
-		let pid = child.id();
-		let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
-			reap_later(child);
-			return Err(fail("the sandbox process has no control pipes".into()));
+		let (process, pipes) = match Process::new(&child)
+			.and_then(|process| Pipes::open(&mut child).map(|p| (process, p)))
+		{
+			Ok(pair) => pair,
+			Err(e) => {
+				let _ = child.kill();
+				reap_later(child);
+				return Err(fail(format!(
+					"cannot open the sandbox control channel: {e}"
+				)));
+			}
 		};
-		let mut pipes = Pipes {
-			stdin,
-			stdout,
-			next_id: 0,
-		};
+		#[cfg(not(windows))]
+		let mut pipes = pipes;
 		let mut conn = Connection {
 			child,
-			pid,
+			process,
 			region,
 			layout,
 			seq: 0,
@@ -682,13 +778,15 @@ impl Connection {
 			offline: mode == ProcessMode::Offline,
 			state: state.map(encode_state),
 		};
-		let reply = pipes.request(&init, options.control_timeout);
+		let reply = pipes.request(init, options.control_timeout);
 		// The child has mapped the region (or is gone): drop the name.
 		conn.region.unlink();
 		let reply = match reply {
 			Ok(r) => r,
 			Err(e) => {
-				let detail = describe_spawn_failure(&mut conn.child, e);
+				let detail = describe_spawn_failure(&conn.process, e);
+				#[cfg(windows)]
+				kill_now(&conn.process);
 				drop(pipes);
 				reap_later(conn.child);
 				return Err(fail(detail));
@@ -745,7 +843,7 @@ impl EditorLink {
 		let reply = self
 			.link
 			.request(
-				&Request::EditorOpen {
+				Request::EditorOpen {
 					title: title.to_string(),
 				},
 				self.link.control_timeout,
@@ -763,7 +861,7 @@ impl EditorLink {
 			return Ok(());
 		}
 		self.link
-			.request(&Request::EditorClose, EDITOR_CLOSE_TIMEOUT)
+			.request(Request::EditorClose, EDITOR_CLOSE_TIMEOUT)
 			.map(|_| ())
 			.map_err(|e| self.error(format!("the sandbox process did not answer ({e})")))
 	}
@@ -784,7 +882,7 @@ impl EditorLink {
 		if self.link.status.state.load(Ordering::Acquire) != HEALTHY {
 			return lost();
 		}
-		match self.link.request(&Request::EditorPoll, EDITOR_POLL_TIMEOUT) {
+		match self.link.request(Request::EditorPoll, EDITOR_POLL_TIMEOUT) {
 			Ok(reply) => {
 				if reply.events.contains(&EditorEvent::Closed) {
 					self.link.editor_open.store(false, Ordering::Release);
@@ -800,7 +898,7 @@ impl EditorLink {
 		self.alive()?;
 		let reply = self
 			.link
-			.request(&Request::EditorState, self.link.control_timeout)
+			.request(Request::EditorState, self.link.control_timeout)
 			.map_err(|e| self.error(format!("the sandbox process did not answer ({e})")))?;
 		if let Some(e) = reply.error {
 			return Err(self.error(e));
@@ -816,11 +914,11 @@ impl EditorLink {
 	}
 }
 
-fn describe_spawn_failure(child: &mut Child, e: std::io::Error) -> String {
+fn describe_spawn_failure(process: &Process, e: std::io::Error) -> String {
 	// Give a crashing child a moment to finish dying for a precise report.
 	let deadline = Instant::now() + Duration::from_millis(500);
 	while Instant::now() < deadline {
-		if let Some(exit) = peek_exit(child.id()) {
+		if let Some(exit) = peek_exit(process) {
 			return match exit {
 				ExitKind::Signal(s) => {
 					format!("the plugin crashed while loading ({})", signal_name(s))
@@ -1070,7 +1168,7 @@ impl SandboxedProcessor {
 			plugin_name: desc.name.clone(),
 			role: desc.role,
 			inner: Mutex::new(StatusInner {
-				pid: Some(conn.pid),
+				process: Some(conn.process.clone()),
 				info: None,
 				lost_detail: String::new(),
 				last_state: state.map(<[u8]>::to_vec),
@@ -1184,8 +1282,8 @@ impl SandboxedProcessor {
 		})
 	}
 
-	/// Name of the shared memory block of the running child (unlinked once
-	/// the child mapped it). For leak tests.
+	/// Name of the running child's shared memory block. Unix unlinks it at
+	/// startup. Windows releases it on last close. For leak tests.
 	#[doc(hidden)]
 	pub fn shm_name(&self) -> Option<String> {
 		self.conn.as_ref().map(|c| c.region.name().to_string())
@@ -1193,7 +1291,7 @@ impl SandboxedProcessor {
 
 	/// Process id of the sandbox child, if one is running.
 	pub fn pid(&self) -> Option<u32> {
-		self.conn.as_ref().map(|c| c.pid)
+		self.conn.as_ref().map(|c| c.child.id())
 	}
 
 	/// Replaces the sandbox child with a fresh one (even if healthy), restoring
@@ -1205,9 +1303,9 @@ impl SandboxedProcessor {
 		// Settle the old crash report and stop monitors from looking at the
 		// old pid before reaping it.
 		let _ = self.status.crash_info();
-		self.status.lock().pid = None;
+		self.status.lock().process = None;
 		if let Some(conn) = self.conn.take() {
-			kill_now(conn.pid);
+			kill_now(&conn.process);
 			self.link.shutdown();
 			reap_later(conn.child);
 		}
@@ -1237,7 +1335,7 @@ impl SandboxedProcessor {
 		};
 		{
 			let mut inner = self.status.lock();
-			inner.pid = Some(conn.pid);
+			inner.process = Some(conn.process.clone());
 			inner.info = None;
 			inner.lost_detail.clear();
 			inner.scheduling = reply.scheduling.clone();
@@ -1300,7 +1398,7 @@ impl SandboxedProcessor {
 		if let Some(conn) = &self.conn {
 			// A hung child must not keep running (or touching the shared
 			// block) behind our back.
-			kill_now(conn.pid);
+			kill_now(&conn.process);
 		}
 		self.status.state.store(state, Ordering::Release);
 	}
@@ -1311,8 +1409,8 @@ impl SandboxedProcessor {
 		self.outstanding = None;
 		self.status.lock().lost_detail = detail;
 		if let Some(conn) = &self.conn {
-			let dead = peek_exit(conn.pid).is_some();
-			kill_now(conn.pid);
+			let dead = peek_exit(&conn.process).is_some();
+			kill_now(&conn.process);
 			self.status
 				.state
 				.store(if dead { DIED } else { LOST }, Ordering::Release);
@@ -1333,7 +1431,7 @@ impl SandboxedProcessor {
 			self.outstanding = None;
 			return Ok(());
 		}
-		if peek_exit(conn.pid).is_some() {
+		if peek_exit(&conn.process).is_some() {
 			return Err(NotReady::Died);
 		}
 		let stalled = self.stall_since.map_or(Duration::ZERO, |s| s.elapsed());
@@ -1375,13 +1473,12 @@ impl SandboxedProcessor {
 		};
 		let (req, ack) = (block.word(W_REQ_SEQ), block.word(W_ACK_SEQ));
 		req.store(seq, Ordering::Release);
-		sync::wake(req);
+		conn.region.wake_request();
 
 		let slice = match self.mode {
 			ProcessMode::Realtime => Duration::from_micros(500),
 			ProcessMode::Offline => Duration::from_millis(10),
 		};
-		let pid = conn.pid;
 		sync::spin_until_changed(ack, seq.wrapping_sub(1), 4_000);
 		loop {
 			let seen = ack.load(Ordering::Acquire);
@@ -1392,11 +1489,11 @@ impl SandboxedProcessor {
 			if elapsed >= timeout {
 				return (Wait::TimedOut, seq, start);
 			}
-			sync::wait(ack, seen, (timeout - elapsed).min(slice));
+			conn.region.wait_ack(seen, (timeout - elapsed).min(slice));
 			if ack.load(Ordering::Acquire) == seq {
 				return (Wait::Done, seq, start);
 			}
-			if peek_exit(pid).is_some() {
+			if peek_exit(&conn.process).is_some() {
 				return (Wait::Died, seq, start);
 			}
 		}
@@ -1731,7 +1828,7 @@ impl SandboxedProcessor {
 						let ack = conn.block().word(W_ACK_SEQ);
 						let seen = ack.load(Ordering::Acquire);
 						if seen != seq {
-							sync::wait(ack, seen, Duration::from_millis(10));
+							conn.region.wait_ack(seen, Duration::from_millis(10));
 						}
 					}
 				}
@@ -1750,7 +1847,7 @@ impl SandboxedProcessor {
 
 	/// Sends a non-realtime request; `None` if the instance is (or just
 	/// became) crashed.
-	fn control(&mut self, req: &Request) -> Option<Reply> {
+	fn control(&mut self, req: Request) -> Option<Reply> {
 		if self.crashed || self.conn.is_none() || !self.settle() {
 			return None;
 		}
@@ -1789,7 +1886,7 @@ impl Processor for SandboxedProcessor {
 	}
 
 	fn prepare(&mut self, sample_rate: f32, max_block: usize) {
-		self.control(&Request::Prepare {
+		self.control(Request::Prepare {
 			sample_rate,
 			max_block,
 		});
@@ -1870,7 +1967,7 @@ impl Processor for SandboxedProcessor {
 	}
 
 	fn presets(&mut self) -> Vec<cadenza_dsp::PresetInfo> {
-		self.control(&Request::ListPresets)
+		self.control(Request::ListPresets)
 			.map(|reply| {
 				reply
 					.presets
@@ -1887,7 +1984,7 @@ impl Processor for SandboxedProcessor {
 
 	fn load_preset(&mut self, key: &str) -> bool {
 		let accepted = self
-			.control(&Request::LoadPreset {
+			.control(Request::LoadPreset {
 				key: key.to_string(),
 			})
 			.is_some_and(|r| r.accepted);
@@ -1936,7 +2033,7 @@ impl Processor for SandboxedProcessor {
 	}
 
 	fn save_state(&mut self) -> Option<Vec<u8>> {
-		match self.control(&Request::SaveState) {
+		match self.control(Request::SaveState) {
 			Some(reply) => {
 				let data = base64::engine::general_purpose::STANDARD
 					.decode(reply.state?)
@@ -1950,7 +2047,7 @@ impl Processor for SandboxedProcessor {
 
 	fn load_state(&mut self, data: &[u8]) -> bool {
 		let accepted = self
-			.control(&Request::LoadState {
+			.control(Request::LoadState {
 				data: encode_state(data),
 			})
 			.is_some_and(|r| r.accepted);
@@ -1964,7 +2061,7 @@ impl Processor for SandboxedProcessor {
 
 impl Drop for SandboxedProcessor {
 	fn drop(&mut self) {
-		self.status.lock().pid = None;
+		self.status.lock().process = None;
 		self.link.editor_open.store(false, Ordering::Release);
 		self.link.shutdown();
 		if let Some(conn) = self.conn.take() {

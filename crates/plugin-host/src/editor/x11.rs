@@ -249,8 +249,7 @@ impl Display {
 					.background_pixel(STRIP_BG)
 					.event_mask(
 						EventMask::STRUCTURE_NOTIFY
-							| EventMask::EXPOSURE
-							| EventMask::BUTTON_PRESS
+							| EventMask::EXPOSURE | EventMask::BUTTON_PRESS
 							| EventMask::BUTTON_RELEASE
 							| EventMask::POINTER_MOTION,
 					),

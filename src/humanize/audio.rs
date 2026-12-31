@@ -1,6 +1,6 @@
 //! Strict, level-matched auditions of the same region of the full mix.
 use std::{
-    fs::{self, File},
+    fs,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -15,7 +15,10 @@ use serde_json::{Value, json};
 
 use crate::{
     Context, error,
-    export::{Staged, check_report, incomplete, inspect_inputs, verify_audio},
+    export::{
+        Staged, check_report, incomplete, inspect_inputs, staging_dir, sync_directory, sync_output,
+        validate_destination, verify_audio,
+    },
 };
 
 const RATE: u32 = 48_000;
@@ -52,7 +55,7 @@ pub(super) async fn render(
         ),
     };
     ensure!(end > start, "end must be after start");
-    ensure!(out.file_name().is_some(), "specify a new output directory");
+    validate_destination(out)?;
 
     // Keep the session (including its lazy plugin catalog) untouched. The project
     // already contains the resolved media paths used by normal offline exports.
@@ -97,28 +100,10 @@ fn stage(
         frames <= u64::from(u32::MAX - 128) / 8,
         "render exceeds the 4 GiB WAV limit, choose a shorter range"
     );
-    match fs::symlink_metadata(&dest) {
-        Ok(_) => {
-            return Err(incomplete(format!(
-                "destination '{}' exists, choose a new directory",
-                dest.display()
-            )));
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(incomplete(e)),
-    }
     // The only edits are note patches. Media and plugin inputs are shared by all
     // three passes, and Staged checks their stamps again just before publication.
     let inputs = inspect_inputs(project, opts)?;
-    let parent = dest
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    fs::create_dir_all(parent).map_err(incomplete)?;
-    let temp = tempfile::Builder::new()
-        .prefix(".agent-daw-compare-")
-        .tempdir_in(parent)
-        .map_err(incomplete)?;
+    let temp = staging_dir(&dest, ".agent-daw-compare-")?;
     let source = temp.path().join("finished");
     fs::create_dir(&source).map_err(incomplete)?;
 
@@ -175,9 +160,7 @@ fn stage(
             "true_peak_db":stats.true_peak_db, "clipped_samples":stats.clipped_samples,
         }));
     }
-    File::open(&source)
-        .and_then(|dir| dir.sync_all())
-        .map_err(incomplete)?;
+    sync_directory(&source).map_err(incomplete)?;
     let data = json!({
         "path":dest, "sample_rate":RATE, "channels":2, "bit_depth":32, "frames":frames,
         "duration_seconds":frames as f64 / RATE as f64,
@@ -229,7 +212,7 @@ fn match_loudness(
         );
         let difference = target - stats.lufs_integrated;
         if difference.abs() <= 0.05 {
-            File::open(output)?.sync_all()?;
+            sync_output(output)?;
             return Ok((gain, stats));
         }
         gain = (gain + difference).min(CEILING_DBTP - PEAK_MARGIN_DB - input.true_peak_db);
@@ -297,7 +280,7 @@ mod tests {
         )
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[tokio::test]
     async fn matched_full_mix_keeps_transients_tempo_and_source_document() -> Result<()> {
         use cadenza_audio_io::{AudioBuffer, ExportOptions, WavSampleFormat, export};
@@ -399,7 +382,7 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
     fn destination_created_during_comparison_wins_even_if_empty() -> Result<()> {
         let tmp = tempfile::tempdir()?;

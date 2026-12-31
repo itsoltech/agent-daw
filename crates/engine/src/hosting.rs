@@ -4,8 +4,7 @@
 //! ([`HostingMode::Sandboxed`]): a plugin that crashes or hangs is bypassed (instruments go
 //! silent, effects pass audio through) and reported, while the render, analysis or playback
 //! keeps going. [`HostingMode::InProcess`] is kept for debugging and benchmarks, and is the
-//! default where sandboxing is not available ([`cadenza_plugin_host::SANDBOX_SUPPORTED`],
-//! i.e. Windows for now).
+//! default where sandboxing is not available ([`cadenza_plugin_host::SANDBOX_SUPPORTED`]).
 
 use std::path::PathBuf;
 

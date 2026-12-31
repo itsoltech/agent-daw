@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use cadenza_model::files::{
 	ARCHIVE_SUFFIX, AUDIO_DIR, CACHE_DIR, LEGACY_PROJECT_SUFFIX, PROJECT_SUFFIX, SAMPLES_DIR,
+	reference_name, sanitize_file_name,
 };
 use cadenza_model::{Command, Document, FileRef, Project, ProjectLayout};
 use schemars::JsonSchema;
@@ -19,6 +20,9 @@ use sha2::{Digest, Sha256};
 
 use crate::error::McpError;
 use crate::session::Session;
+
+mod plugins;
+pub use plugins::*;
 
 /// Extensions of project archives: `.cdzpack` is written; archives made before 0.2
 /// (`.cadenzapack`, `.cadenza.zip`) and plain `.zip` files are still read.
@@ -34,6 +38,54 @@ fn io(path: &Path, e: impl std::fmt::Display) -> McpError {
 		path: path.display().to_string(),
 		message: e.to_string(),
 	}
+}
+
+fn absolute(path: &Path) -> Result<PathBuf, McpError> {
+	std::path::absolute(path).map_err(|e| io(path, e))
+}
+
+/// Never follow a pre-existing temporary file or truncate an unrelated one.
+struct PendingFile(PathBuf);
+
+impl PendingFile {
+	fn create(path: PathBuf) -> Result<(Self, File), McpError> {
+		let file = File::create_new(&path).map_err(|e| io(&path, e))?;
+		Ok((Self(path), file))
+	}
+}
+
+impl Drop for PendingFile {
+	fn drop(&mut self) {
+		let _ = std::fs::remove_file(&self.0);
+	}
+}
+
+/// Avoid writing through redirecting directories, including Windows junctions.
+fn check_directory(path: &Path) -> Result<(), McpError> {
+	match path.symlink_metadata() {
+		Ok(meta) => {
+			#[cfg(windows)]
+			{
+				use std::os::windows::fs::MetadataExt;
+				if meta.file_attributes() & 0x400 != 0 {
+					// FILE_ATTRIBUTE_REPARSE_POINT
+					return Err(McpError::Invalid(format!(
+						"Refusing linked folder '{}'",
+						path.display()
+					)));
+				}
+			}
+			if !meta.is_dir() {
+				return Err(McpError::Invalid(format!(
+					"Expected a regular folder at '{}'",
+					path.display()
+				)));
+			}
+		}
+		Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+		Err(e) => return Err(io(path, e)),
+	}
+	Ok(())
 }
 
 /// SHA-256 of a file's content.
@@ -92,7 +144,8 @@ fn destination(
 	hash: &[u8; 32],
 	reserved: &HashMap<PathBuf, [u8; 32]>,
 ) -> Result<(PathBuf, bool), McpError> {
-	let p = Path::new(name);
+	let name = sanitize_file_name(name);
+	let p = Path::new(&name);
 	let stem = p
 		.file_stem()
 		.map(|s| s.to_string_lossy().into_owned())
@@ -111,6 +164,9 @@ fn destination(
 			if h == hash {
 				return Ok((candidate, true));
 			}
+			continue;
+		}
+		if candidate.is_symlink() {
 			continue;
 		}
 		if candidate.exists() {
@@ -134,7 +190,7 @@ pub fn plan_collect(
 	include_factory: bool,
 	factory: &Path,
 ) -> Result<CollectPlan, McpError> {
-	let layout = ProjectLayout::new(project_file);
+	let layout = ProjectLayout::new(absolute(project_file)?);
 	let mut plan = CollectPlan::default();
 	let mut by_hash: HashMap<[u8; 32], PathBuf> = HashMap::new();
 	let mut reserved: HashMap<PathBuf, [u8; 32]> = HashMap::new();
@@ -143,7 +199,11 @@ pub fn plan_collect(
 		if !seen.insert(r.path.clone()) {
 			continue;
 		}
-		if layout.contains(&r.path) {
+		if !r.path.is_file() {
+			plan.missing.push(r.path);
+			continue;
+		}
+		if layout.contains(&r.path) && !r.path.is_symlink() {
 			plan.inside += 1;
 			continue;
 		}
@@ -151,14 +211,7 @@ pub fn plan_collect(
 			plan.factory_skipped += 1;
 			continue;
 		}
-		let Ok(meta) = std::fs::metadata(&r.path) else {
-			plan.missing.push(r.path.clone());
-			continue;
-		};
-		if !meta.is_file() {
-			plan.missing.push(r.path.clone());
-			continue;
-		}
+		let meta = std::fs::metadata(&r.path).map_err(|e| io(&r.path, e))?;
 		let hash = hash_file(&r.path)?;
 		if let Some(dest) = by_hash.get(&hash) {
 			plan.mapping.insert(r.path.clone(), dest.clone());
@@ -170,6 +223,7 @@ pub fn plan_collect(
 		} else {
 			layout.audio_dir()
 		};
+		check_directory(&dir)?;
 		let name = if r.name.is_empty() {
 			file_name(&r.path)
 		} else {
@@ -207,12 +261,21 @@ pub fn run_copies(
 	let mut bytes = 0;
 	for (i, c) in plan.copies.iter().enumerate() {
 		if let Some(dir) = c.to.parent() {
+			check_directory(dir)?;
 			std::fs::create_dir_all(dir).map_err(|e| io(dir, e))?;
 		}
 		// Copy to a temp name first so an interrupted copy never looks like a good file.
-		let tmp = c.to.with_extension("collecting");
-		bytes += std::fs::copy(&c.from, &tmp).map_err(|e| io(&c.from, e))?;
-		std::fs::rename(&tmp, &c.to).map_err(|e| io(&c.to, e))?;
+		let (tmp, mut output) = PendingFile::create(c.to.with_extension("collecting"))?;
+		let mut input = File::open(&c.from).map_err(|e| io(&c.from, e))?;
+		bytes += std::io::copy(&mut input, &mut output).map_err(|e| io(&c.to, e))?;
+		drop(output);
+		if c.to.try_exists().map_err(|e| io(&c.to, e))? || c.to.is_symlink() {
+			return Err(McpError::Invalid(format!(
+				"'{}' already exists. Retry collection.",
+				c.to.display()
+			)));
+		}
+		std::fs::rename(&tmp.0, &c.to).map_err(|e| io(&c.to, e))?;
 		progress(i + 1, plan.copies.len());
 	}
 	Ok(bytes)
@@ -354,7 +417,7 @@ pub fn index_folder(root: &Path) -> Result<(HashMap<String, Vec<PathBuf>>, usize
 		)));
 	}
 	let mut index: HashMap<String, Vec<PathBuf>> = HashMap::new();
-	let mut stack = vec![root.to_path_buf()];
+	let mut stack = vec![absolute(root)?];
 	let mut count = 0;
 	while let Some(dir) = stack.pop() {
 		let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -390,32 +453,40 @@ pub fn index_folder(root: &Path) -> Result<(HashMap<String, Vec<PathBuf>>, usize
 
 /// How many trailing folder names `a` and `b` share (ranks same-named candidates).
 fn shared_tail(a: &Path, b: &Path) -> usize {
-	a.components()
-		.rev()
-		.zip(b.components().rev())
-		.take_while(|(x, y)| x.as_os_str().eq_ignore_ascii_case(y.as_os_str()))
+	a.to_string_lossy()
+		.rsplit(['/', '\\'])
+		.zip(b.to_string_lossy().rsplit(['/', '\\']))
+		.take_while(|(x, y)| x.eq_ignore_ascii_case(y))
 		.count()
 }
 
 /// For every missing file, the best match under the indexed folder: same original name
 /// (or same file name), preferring candidates whose folders match the old path's.
+/// Tied best matches stay missing until the search is narrowed.
 pub fn find_relinks(
 	missing: &[FileRef],
 	index: &HashMap<String, Vec<PathBuf>>,
 ) -> HashMap<PathBuf, PathBuf> {
 	let mut out = HashMap::new();
 	for r in missing {
-		let names = [r.name.to_lowercase(), file_name(&r.path).to_lowercase()];
-		let best = names
-			.iter()
-			.filter_map(|n| index.get(n))
-			.flatten()
-			.max_by(|a, b| {
-				shared_tail(a, &r.path)
-					.cmp(&shared_tail(b, &r.path))
-					.then_with(|| b.cmp(a))
-			});
-		if let Some(found) = best {
+		let names = [
+			r.name.to_lowercase(),
+			reference_name(&r.path).to_lowercase(),
+		];
+		let mut best = None;
+		let mut score = 0;
+		let mut tied = false;
+		for candidate in names.iter().filter_map(|n| index.get(n)).flatten() {
+			let rank = shared_tail(candidate, &r.path);
+			if best.is_none() || rank > score {
+				best = Some(candidate);
+				score = rank;
+				tied = false;
+			} else if rank == score && best != Some(candidate) {
+				tied = true;
+			}
+		}
+		if !tied && let Some(found) = best {
 			out.insert(r.path.clone(), found.clone());
 		}
 	}
@@ -425,7 +496,7 @@ pub fn find_relinks(
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct RelinkFilesArgs {
 	/// Folder searched recursively for the missing files (matched by original file name;
-	/// when several files share it, the one whose folders match the old path best wins).
+	/// only a unique best match is used. Narrow the folder to resolve ties).
 	pub search_folder: String,
 	/// Only report the matches (default false).
 	#[serde(default)]
@@ -484,12 +555,17 @@ pub fn relink_files(
 pub fn factory_relinks(project: &Project, factory: &Path) -> HashMap<PathBuf, PathBuf> {
 	let mut out = HashMap::new();
 	for r in project.missing_files() {
-		let parent = r.path.parent().unwrap_or(Path::new(""));
+		let normalized = r.path.to_string_lossy().replace('\\', "/");
+		let parent = Path::new(&normalized).parent().unwrap_or(Path::new(""));
 		let from_factory = parent.ends_with("samples/factory") || parent.starts_with(factory);
 		if !from_factory {
 			continue;
 		}
-		let local = factory.join(file_name(&r.path));
+		let name = reference_name(&r.path);
+		if !portable_component(&name) {
+			continue;
+		}
+		let local = factory.join(name);
 		if local != r.path && local.is_file() {
 			out.insert(r.path.clone(), local);
 		}
@@ -518,6 +594,67 @@ pub fn open_document(path: &Path) -> Result<(Document, Vec<FileRef>), McpError> 
 
 // --- archives ----------------------------------------------------------------------------
 
+/// One ordinary file or folder name on all supported platforms. Reject Windows
+/// device names, NTFS streams and names that Windows would silently shorten.
+fn portable_component(part: &str) -> bool {
+	if part.is_empty()
+		|| part.ends_with(['.', ' '])
+		|| part.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+		|| part.chars().any(char::is_control)
+	{
+		return false;
+	}
+	let stem = part
+		.split('.')
+		.next()
+		.unwrap_or_default()
+		.trim_end()
+		.to_ascii_uppercase();
+	if matches!(
+		stem.as_str(),
+		"CON" | "NUL" | "PRN" | "AUX" | "CONIN$" | "CONOUT$"
+	) {
+		return false;
+	}
+	!stem
+		.strip_prefix("COM")
+		.or_else(|| stem.strip_prefix("LPT"))
+		.is_some_and(|n| {
+			matches!(
+				n,
+				"1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+			)
+		})
+}
+
+/// Check the original spelling too. ZIP readers may silently strip a drive or
+/// root prefix. Older Windows writers used backslashes for relative paths.
+fn archive_path(raw: &str) -> Option<PathBuf> {
+	if raw.starts_with(['/', '\\']) {
+		return None;
+	}
+	let mut path = PathBuf::new();
+	for part in raw
+		.split(['/', '\\'])
+		.filter(|p| !p.is_empty() && *p != ".")
+	{
+		if !portable_component(part) {
+			return None;
+		}
+		path.push(part);
+	}
+	(!path.as_os_str().is_empty()).then_some(path)
+}
+
+fn packed_name(name: String, names: &mut HashSet<String>) -> Result<String, McpError> {
+	if !name.split('/').all(portable_component) || !names.insert(name.to_lowercase()) {
+		return Err(McpError::Invalid(format!(
+			"Cannot pack '{name}'. Rename it to a portable name unique even on case-insensitive systems."
+		)));
+	}
+	Ok(name)
+}
+
 /// Whether `path` names a project archive (see [`ARCHIVE_EXTENSIONS`]).
 pub fn is_archive(path: &Path) -> bool {
 	let name = path
@@ -541,8 +678,7 @@ pub struct PackOutput {
 	pub files: usize,
 	/// Uncompressed size of the packed files.
 	pub bytes: u64,
-	/// Referenced files outside the project folder, not in the archive (run collect_files
-	/// first to include them).
+	/// Referenced files missing from the archive, including skipped or external files.
 	#[serde(skip_serializing_if = "Vec::is_empty")]
 	pub outside: Vec<String>,
 }
@@ -556,7 +692,7 @@ pub fn pack_project(
 	out: &Path,
 	include_renders: bool,
 ) -> Result<PackOutput, McpError> {
-	let layout = ProjectLayout::new(project_file);
+	let layout = ProjectLayout::new(absolute(project_file)?);
 	let top = layout
 		.root
 		.file_name()
@@ -566,31 +702,36 @@ pub fn pack_project(
 	if let Some(dir) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
 		std::fs::create_dir_all(dir).map_err(|e| io(dir, e))?;
 	}
-	let tmp = out.with_extension("packing");
-	let file = File::create(&tmp).map_err(|e| io(&tmp, e))?;
+	let out_abs = absolute(out)?;
+	if out_abs == layout.file {
+		return Err(McpError::Invalid(
+			"Choose an archive path distinct from the project.".into(),
+		));
+	}
+	let (tmp, file) = PendingFile::create(out_abs.with_extension("packing"))?;
 	let mut zip = zip::ZipWriter::new(file);
 	let options = zip::write::SimpleFileOptions::default()
 		.compression_method(zip::CompressionMethod::Deflated)
 		.large_file(true);
 	let zerr = |e: zip::result::ZipError| io(out, e);
 	let project_name = file_name(project_file);
-	zip.start_file(format!("{top}/{project_name}"), options)
-		.map_err(zerr)?;
+	let mut names = HashSet::new();
+	zip.start_file(
+		packed_name(format!("{top}/{project_name}"), &mut names)?,
+		options,
+	)
+	.map_err(zerr)?;
 	zip.write_all(json.as_bytes()).map_err(|e| io(out, e))?;
 	let mut files = 1;
 	let mut bytes = json.len() as u64;
-	let out_abs = std::path::absolute(out).unwrap_or_else(|_| out.to_path_buf());
 	let mut stack = vec![layout.root.clone()];
 	let mut entries: Vec<PathBuf> = Vec::new();
 	while let Some(dir) = stack.pop() {
-		let Ok(list) = std::fs::read_dir(&dir) else {
-			continue;
-		};
-		for entry in list.flatten() {
+		let list = std::fs::read_dir(&dir).map_err(|e| io(&dir, e))?;
+		for entry in list {
+			let entry = entry.map_err(|e| io(&dir, e))?;
 			let path = entry.path();
-			let Ok(kind) = entry.file_type() else {
-				continue;
-			};
+			let kind = entry.file_type().map_err(|e| io(&path, e))?;
 			let rel = path.strip_prefix(&layout.root).unwrap_or(&path);
 			let first = rel
 				.components()
@@ -603,13 +744,14 @@ pub fn pack_project(
 				continue;
 			}
 			if kind.is_dir() {
+				check_directory(&path)?;
 				stack.push(path);
 				continue;
 			}
 			let name = file_name(&path);
-			let skip = path == project_file
+			let skip = path == layout.file
 				|| path == out_abs
-				|| path == tmp
+				|| name.ends_with(".packing")
 				|| name.ends_with(".bak")
 				|| name.contains(".tmp-")
 				|| name.ends_with(".collecting")
@@ -620,24 +762,27 @@ pub fn pack_project(
 		}
 	}
 	entries.sort();
-	for path in entries {
-		let rel = path.strip_prefix(&layout.root).unwrap_or(&path);
+	for path in &entries {
+		let rel = path.strip_prefix(&layout.root).unwrap_or(path);
 		let rel: Vec<String> = rel
 			.components()
 			.map(|c| c.as_os_str().to_string_lossy().into_owned())
 			.collect();
-		zip.start_file(format!("{top}/{}", rel.join("/")), options)
-			.map_err(zerr)?;
-		let mut f = File::open(&path).map_err(|e| io(&path, e))?;
-		bytes += std::io::copy(&mut f, &mut zip).map_err(|e| io(&path, e))?;
+		zip.start_file(
+			packed_name(format!("{top}/{}", rel.join("/")), &mut names)?,
+			options,
+		)
+		.map_err(zerr)?;
+		let mut f = File::open(path).map_err(|e| io(path, e))?;
+		bytes += std::io::copy(&mut f, &mut zip).map_err(|e| io(path, e))?;
 		files += 1;
 	}
 	zip.finish().map_err(zerr)?;
-	std::fs::rename(&tmp, out).map_err(|e| io(out, e))?;
+	std::fs::rename(&tmp.0, out).map_err(|e| io(out, e))?;
 	let outside = project
 		.file_refs()
 		.into_iter()
-		.filter(|r| !layout.contains(&r.path))
+		.filter(|r| entries.binary_search(&r.path).is_err())
 		.map(|r| r.path.display().to_string())
 		.collect::<HashSet<_>>()
 		.into_iter()
@@ -652,6 +797,39 @@ pub fn pack_project(
 	})
 }
 
+/// Check file/directory conflicts and equivalent spellings before creating anything.
+/// A pre-existing symlink under the extraction folder must not redirect a write.
+fn check_targets(dest_dir: &Path, targets: &[(usize, PathBuf, bool)]) -> Result<(), McpError> {
+	let mut seen = HashMap::new();
+	for (_, name, dir) in targets {
+		let mut current = PathBuf::new();
+		for part in name.components() {
+			current.push(part);
+			let is_dir = *dir || current != *name;
+			let key = current.to_string_lossy().to_lowercase();
+			if let Some((previous, previous_dir)) = seen.insert(key, (current.clone(), is_dir)) {
+				if is_dir && previous_dir && previous == current {
+					continue;
+				}
+				return Err(McpError::Invalid(format!(
+					"Conflicting archive entries for '{}'. Rename duplicate files before packing.",
+					current.display()
+				)));
+			}
+			let dest = dest_dir.join(&current);
+			if is_dir {
+				check_directory(&dest)?;
+			} else if dest.try_exists().map_err(|e| io(&dest, e))? || dest.is_symlink() {
+				return Err(McpError::Invalid(format!(
+					"'{}' already exists. Extract the archive into an empty folder.",
+					dest.display()
+				)));
+			}
+		}
+	}
+	Ok(())
+}
+
 /// Extracts an archive made by [`pack_project`] (or any zip holding a `.cdz`)
 /// into `dest_dir` and returns the project file. The project file of an archive made
 /// before 0.2 (`<Name>.cadenza.json`) is extracted as `<Name>.cdz`. Entries that would land outside
@@ -663,21 +841,19 @@ pub fn unpack_project(archive: &Path, dest_dir: &Path) -> Result<PathBuf, McpErr
 	let mut targets = Vec::with_capacity(zip.len());
 	for i in 0..zip.len() {
 		let entry = zip.by_index(i).map_err(zerr)?;
-		let name = entry.enclosed_name().ok_or_else(|| {
-			McpError::Invalid(format!(
-				"'{}' contains an unsafe path ('{}'); refusing to extract it",
-				archive.display(),
-				entry.name().map(|n| n.into_owned()).unwrap_or_default()
-			))
-		})?;
-		let dest = dest_dir.join(name);
-		if !entry.is_dir() && dest.exists() {
-			return Err(McpError::Invalid(format!(
-				"'{}' already exists; extract the archive into an empty folder",
-				dest.display()
-			)));
+		let raw = entry.name().map_err(zerr)?;
+		if entry.is_dir() && matches!(raw.as_ref(), "./" | ".\\") {
+			continue;
 		}
-		targets.push((i, dest, entry.is_dir()));
+		let name = archive_path(&raw)
+			.filter(|_| !entry.is_symlink() && entry.enclosed_name().is_some())
+			.ok_or_else(|| {
+				McpError::Invalid(format!(
+					"'{}' contains an unsafe path ('{raw}'). Extraction cancelled.",
+					archive.display()
+				))
+			})?;
+		targets.push((i, name, entry.is_dir()));
 	}
 	let shallowest = |suffix: &str| {
 		targets
@@ -686,7 +862,7 @@ pub fn unpack_project(archive: &Path, dest_dir: &Path) -> Result<PathBuf, McpErr
 			.filter(|(_, (_, p, dir))| {
 				!dir && p
 					.file_name()
-					.is_some_and(|n| n.to_string_lossy().ends_with(suffix))
+					.is_some_and(|n| n.to_string_lossy().to_ascii_lowercase().ends_with(suffix))
 			})
 			.min_by_key(|(_, (_, p, _))| p.components().count())
 			.map(|(k, _)| k)
@@ -696,14 +872,8 @@ pub fn unpack_project(archive: &Path, dest_dir: &Path) -> Result<PathBuf, McpErr
 	} else if let Some(k) = shallowest(LEGACY_PROJECT_SUFFIX) {
 		let old = &targets[k].1;
 		let name = file_name(old);
-		let stem = name.strip_suffix(LEGACY_PROJECT_SUFFIX).unwrap_or(&name);
+		let stem = &name[..name.len() - LEGACY_PROJECT_SUFFIX.len()];
 		let renamed = old.with_file_name(format!("{stem}{PROJECT_SUFFIX}"));
-		if renamed.exists() {
-			return Err(McpError::Invalid(format!(
-				"'{}' already exists; extract the archive into an empty folder",
-				renamed.display()
-			)));
-		}
 		targets[k].1 = renamed.clone();
 		renamed
 	} else {
@@ -712,8 +882,10 @@ pub fn unpack_project(archive: &Path, dest_dir: &Path) -> Result<PathBuf, McpErr
 			archive.display()
 		)));
 	};
+	check_targets(dest_dir, &targets)?;
 	std::fs::create_dir_all(dest_dir).map_err(|e| io(dest_dir, e))?;
-	for (i, dest, dir) in targets {
+	for (i, name, dir) in targets {
+		let dest = dest_dir.join(name);
 		if dir {
 			std::fs::create_dir_all(&dest).map_err(|e| io(&dest, e))?;
 			continue;
@@ -722,10 +894,10 @@ pub fn unpack_project(archive: &Path, dest_dir: &Path) -> Result<PathBuf, McpErr
 			std::fs::create_dir_all(parent).map_err(|e| io(parent, e))?;
 		}
 		let mut entry = zip.by_index(i).map_err(zerr)?;
-		let mut out = File::create(&dest).map_err(|e| io(&dest, e))?;
+		let mut out = File::create_new(&dest).map_err(|e| io(&dest, e))?;
 		std::io::copy(&mut entry, &mut out).map_err(|e| io(&dest, e))?;
 	}
-	Ok(project)
+	Ok(dest_dir.join(project))
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

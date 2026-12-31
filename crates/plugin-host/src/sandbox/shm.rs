@@ -26,6 +26,7 @@
 //! the plugin sees.
 
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 
 use cadenza_dsp::{MidiEvent, NoteExpressionKind, Transport};
 
@@ -39,7 +40,7 @@ pub(crate) const W_EVENT_CAPACITY: usize = 3;
 pub(crate) const W_PARAM_CAPACITY: usize = 4;
 pub(crate) const W_AUX_OUTPUTS: usize = 5;
 pub(crate) const W_BLOCK_CAPACITY: usize = 6;
-/// Written by the host to post a request; the child futex-waits on it.
+/// Written by the host to post a request. The child waits for it to change.
 pub(crate) const W_REQ_SEQ: usize = 16;
 pub(crate) const W_CMD: usize = 17;
 /// `FLAG_*` bits of the request.
@@ -48,7 +49,7 @@ pub(crate) const W_EVENTS: usize = 19;
 pub(crate) const W_PARAMS: usize = 20;
 /// Sub-blocks of a `CMD_PROCESS` request.
 pub(crate) const W_BLOCKS: usize = 21;
-/// Written by the child when a request is done; the host futex-waits on it.
+/// Written by the child when a request is done. The host waits for it to change.
 pub(crate) const W_ACK_SEQ: usize = 32;
 const HEADER_WORDS: usize = 64;
 const BLOCK_WORDS: usize = 12;
@@ -487,9 +488,9 @@ impl<'a> Block<'a> {
 
 // --------------------------------------------------------------- regions
 
-/// A named shared-memory mapping. The host creates it (and unlinks the name as
-/// soon as the child has mapped it, so nothing is left behind even if both
-/// processes crash afterwards); the child opens it by name.
+/// A named shared-memory mapping. The host creates it and the child opens it
+/// by name. Unix unlinks it after startup. Windows kernel objects disappear
+/// when both processes release their references, including on a crash.
 pub(crate) struct Region {
 	inner: imp::Region,
 }
@@ -507,7 +508,7 @@ impl Region {
 		self.inner.name()
 	}
 
-	/// Removes the name; existing mappings stay valid. Idempotent.
+	/// Removes the name on Unix. Existing mappings stay valid. Idempotent.
 	pub fn unlink(&mut self) {
 		self.inner.unlink();
 	}
@@ -517,6 +518,38 @@ impl Region {
 		// SAFETY: the mapping is page aligned, `len` bytes long and lives as
 		// long as `self`; it is only ever accessed through atomics.
 		unsafe { std::slice::from_raw_parts(ptr.cast::<AtomicU32>(), len / 4) }
+	}
+
+	// Each direction has one waiter. Sequence numbers carry the state, so
+	// callers always recheck them after a wake or timeout.
+	pub fn wait_request(&self, current: u32, timeout: Duration) {
+		let word = &self.words()[W_REQ_SEQ];
+		#[cfg(windows)]
+		self.inner.request.wait(word, current, timeout);
+		#[cfg(not(windows))]
+		super::sync::wait(word, current, timeout);
+	}
+
+	pub fn wake_request(&self) {
+		#[cfg(windows)]
+		self.inner.request.wake();
+		#[cfg(not(windows))]
+		super::sync::wake(&self.words()[W_REQ_SEQ]);
+	}
+
+	pub fn wait_ack(&self, current: u32, timeout: Duration) {
+		let word = &self.words()[W_ACK_SEQ];
+		#[cfg(windows)]
+		self.inner.ack.wait(word, current, timeout);
+		#[cfg(not(windows))]
+		super::sync::wait(word, current, timeout);
+	}
+
+	pub fn wake_ack(&self) {
+		#[cfg(windows)]
+		self.inner.ack.wake();
+		#[cfg(not(windows))]
+		super::sync::wake(&self.words()[W_ACK_SEQ]);
 	}
 }
 
@@ -691,10 +724,188 @@ mod imp {
 	}
 }
 
-/// Windows would use a named `CreateFileMappingW`/`MapViewOfFile` section
-/// (closed rather than unlinked) behind the same interface. Not implemented
-/// yet: sandboxed hosting reports itself unsupported on non-Unix systems.
-#[cfg(not(unix))]
+#[cfg(windows)]
+mod imp {
+	use std::io;
+	use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+	use std::ptr::{null, null_mut};
+
+	use windows_sys::Win32::Foundation::{
+		ERROR_ALREADY_EXISTS, GetLastError, INVALID_HANDLE_VALUE,
+	};
+	use windows_sys::Win32::Security::Cryptography::{
+		BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom,
+	};
+	use windows_sys::Win32::System::Memory::{
+		CreateFileMappingW, FILE_MAP_READ, FILE_MAP_WRITE, MEM_COMMIT, MEMORY_BASIC_INFORMATION,
+		MEMORY_MAPPED_VIEW_ADDRESS, MapViewOfFile, OpenFileMappingW, PAGE_READWRITE,
+		UnmapViewOfFile, VirtualLock, VirtualQuery,
+	};
+
+	use super::super::sync::Event;
+	use super::{Layout, MAX_AUX_OUTPUTS, MAX_BLOCKS, MAX_CAPACITY, MAX_EVENTS, MAX_PARAMS};
+
+	const PREFIX: &str = r"Local\AgentDAW.";
+	const PAGE: usize = 4096;
+	const ACCESS: u32 = FILE_MAP_READ | FILE_MAP_WRITE;
+
+	pub struct Region {
+		name: String,
+		len: usize,
+		view: MEMORY_MAPPED_VIEW_ADDRESS,
+		_mapping: OwnedHandle,
+		pub request: Event,
+		pub ack: Event,
+	}
+
+	// SAFETY: the view stays mapped for the lifetime of the region and is
+	// accessed only through atomics. Windows handles work across threads.
+	unsafe impl Send for Region {}
+	unsafe impl Sync for Region {}
+
+	impl Region {
+		pub fn create(bytes: usize) -> Result<Self, String> {
+			let len = bytes
+				.max(1)
+				.checked_next_multiple_of(PAGE)
+				.ok_or("shared memory size overflow")?;
+			let mut nonce = [0u8; 16];
+			// SAFETY: the system RNG takes a null provider and fills our buffer.
+			let status = unsafe {
+				BCryptGenRandom(
+					null_mut(),
+					nonce.as_mut_ptr(),
+					nonce.len() as u32,
+					BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+				)
+			};
+			if status < 0 {
+				return Err(format!(
+					"cannot generate sandbox name (NTSTATUS {status:#x})"
+				));
+			}
+			// Include the exact view size in --shm. Neither side derives a slice
+			// length from the mutable header. MapViewOfFile checks the requested
+			// range against the section size in both processes.
+			let name = format!("{PREFIX}{:032x}.{len}", u128::from_le_bytes(nonce));
+			Self::map(name, len, true)
+		}
+
+		pub fn open(name: &str) -> Result<Self, String> {
+			let Some((nonce, size)) = name.strip_prefix(PREFIX).and_then(|s| s.split_once('.'))
+			else {
+				return Err("invalid sandbox mapping name".into());
+			};
+			if nonce.len() != 32 || !nonce.bytes().all(|b| b.is_ascii_hexdigit()) {
+				return Err("invalid sandbox mapping nonce".into());
+			}
+			if size.len() > 10 || !size.bytes().all(|b| b.is_ascii_digit()) {
+				return Err("invalid sandbox mapping size".into());
+			}
+			let len = size.parse().map_err(|_| "invalid sandbox mapping size")?;
+			Self::map(name.to_owned(), len, false)
+		}
+
+		fn map(name: String, len: usize, create: bool) -> Result<Self, String> {
+			let largest = Layout {
+				capacity: MAX_CAPACITY as usize,
+				event_capacity: MAX_EVENTS as usize,
+				param_capacity: MAX_PARAMS as usize,
+				aux_outputs: MAX_AUX_OUTPUTS as usize,
+				block_capacity: MAX_BLOCKS as usize,
+			};
+			if len == 0 || !len.is_multiple_of(PAGE) || len > largest.bytes().next_multiple_of(PAGE)
+			{
+				return Err("invalid sandbox mapping size".into());
+			}
+			let wide: Vec<_> = name.encode_utf16().chain([0]).collect();
+			// SAFETY: a NUL-terminated name, default security, non-inheritable
+			// handles and a page-file-backed section bounded well below 4 GiB.
+			let handle = unsafe {
+				if create {
+					CreateFileMappingW(
+						INVALID_HANDLE_VALUE,
+						null(),
+						PAGE_READWRITE,
+						0,
+						len as u32,
+						wide.as_ptr(),
+					)
+				} else {
+					OpenFileMappingW(ACCESS, 0, wide.as_ptr())
+				}
+			};
+			if handle.is_null() {
+				return Err(format!(
+					"cannot {} shared memory: {}",
+					if create { "create" } else { "open" },
+					io::Error::last_os_error()
+				));
+			}
+			// SAFETY: capture the creation result before any further OS call.
+			let exists = create && unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+			// SAFETY: the successful call returned a new handle owned by us.
+			let mapping = unsafe { OwnedHandle::from_raw_handle(handle) };
+			if exists {
+				return Err("sandbox mapping name already in use".into());
+			}
+			let (request, ack) = Event::pair(&name, create)?;
+			// SAFETY: the section is open for read/write, and len is nonzero.
+			let view = unsafe { MapViewOfFile(mapping.as_raw_handle(), ACCESS, 0, 0, len) };
+			if view.Value.is_null() {
+				return Err(format!(
+					"cannot map shared memory: {}",
+					io::Error::last_os_error()
+				));
+			}
+			let region = Self {
+				name,
+				len,
+				view,
+				_mapping: mapping,
+				request,
+				ack,
+			};
+			// An arbitrary --shm can refer to a section created with SEC_RESERVE.
+			// Mapping it succeeds even if touching those pages would fault.
+			let mut info = MEMORY_BASIC_INFORMATION::default();
+			// SAFETY: query our live view into a properly sized output buffer.
+			let queried = unsafe {
+				VirtualQuery(view.Value, &mut info, size_of::<MEMORY_BASIC_INFORMATION>())
+			};
+			if queried == 0
+				|| info.State != MEM_COMMIT
+				|| info.Protect != PAGE_READWRITE
+				|| info.RegionSize < len
+			{
+				return Err("sandbox mapping is not fully committed and writable".into());
+			}
+			// SAFETY: best-effort pinning of our entire live view, as on Unix.
+			// Unmapping also releases the lock.
+			unsafe { VirtualLock(view.Value, len) };
+			Ok(region)
+		}
+
+		pub fn name(&self) -> &str {
+			&self.name
+		}
+
+		pub fn raw(&self) -> (*const u8, usize) {
+			(self.view.Value.cast(), self.len)
+		}
+
+		pub fn unlink(&mut self) {}
+	}
+
+	impl Drop for Region {
+		fn drop(&mut self) {
+			// SAFETY: the view is uniquely owned and all borrowed slices expired.
+			unsafe { UnmapViewOfFile(self.view) };
+		}
+	}
+}
+
+#[cfg(not(any(unix, windows)))]
 mod imp {
 	pub struct Region;
 
@@ -731,13 +942,15 @@ mod tests {
 		}
 	}
 
-	#[cfg(unix)]
+	#[cfg(any(unix, windows))]
 	#[test]
-	fn region_round_trips_a_block_and_unlinks() {
+	fn region_round_trips_a_block_and_cleans_up() {
 		let mut a = Region::create(layout().bytes()).unwrap();
 		layout().write_header(a.words());
 		let b = Region::open(a.name()).unwrap();
+		let name = a.name().to_owned();
 		a.unlink();
+		#[cfg(unix)]
 		assert!(Region::open(a.name()).is_err(), "name is gone after unlink");
 		let la = Layout::from_header(a.words()).unwrap();
 		let lb = Layout::from_header(b.words()).unwrap();
@@ -836,6 +1049,87 @@ mod tests {
 		seen.clear();
 		bb.for_each_param(1, 1, |i, v| seen.push((i, v)));
 		assert!(seen.is_empty());
+		drop(a);
+		assert_eq!(Layout::from_header(b.words()).unwrap(), layout());
+		drop(b);
+		assert!(Region::open(&name).is_err(), "name survived final close");
+	}
+
+	#[cfg(windows)]
+	#[test]
+	fn mapping_rejects_bad_names_and_lengths() {
+		assert!(Region::create(usize::MAX).is_err());
+		let region = Region::create(4097).unwrap();
+		let name = region.name();
+		let (prefix, _) = name.rsplit_once('.').unwrap();
+		assert_eq!(Region::open(name).unwrap().words().len(), 8192 / 4);
+		assert!(Region::open(&format!("{name}\0.8192")).is_err());
+		for len in ["0", "4097", "4294967296", "-1"] {
+			let error = Region::open(&format!("{prefix}.{len}")).err().unwrap();
+			assert_eq!(error, "invalid sandbox mapping size");
+		}
+	}
+
+	#[cfg(any(unix, windows))]
+	#[test]
+	fn region_wakes_across_processes() {
+		use std::process::{Command, Stdio};
+		use std::time::Instant;
+
+		const CHILD: &str = "AGENT_DAW_TEST_REGION";
+		const ROUNDS: u32 = 64;
+
+		fn wait_for(word: &AtomicU32, expected: u32, wait: impl Fn(u32, Duration)) {
+			let start = Instant::now();
+			loop {
+				let seen = word.load(Ordering::Acquire);
+				if seen == expected {
+					return;
+				}
+				wait(
+					seen,
+					Duration::from_secs(10).saturating_sub(start.elapsed()),
+				);
+				assert!(start.elapsed() < Duration::from_secs(9), "lost wake");
+			}
+		}
+
+		if let Ok(name) = std::env::var(CHILD) {
+			let child = Region::open(&name).unwrap();
+			let words = child.words();
+			assert_eq!(Layout::from_header(words).unwrap(), layout());
+			for seq in 1..=ROUNDS {
+				wait_for(&words[W_REQ_SEQ], seq, |seen, t| {
+					child.wait_request(seen, t)
+				});
+				assert_eq!(words[W_FLAGS].load(Ordering::Relaxed), seq);
+				words[W_FLAGS].store(!seq, Ordering::Relaxed);
+				words[W_ACK_SEQ].store(seq, Ordering::Release);
+				child.wake_ack();
+			}
+			return;
+		}
+
+		let host = Region::create(layout().bytes()).unwrap();
+		let words = host.words();
+		layout().write_header(words);
+		let mut process = Command::new(std::env::current_exe().unwrap())
+			.args([
+				"--exact",
+				"sandbox::shm::tests::region_wakes_across_processes",
+			])
+			.env(CHILD, host.name())
+			.stdout(Stdio::null())
+			.spawn()
+			.unwrap();
+		for seq in 1..=ROUNDS {
+			words[W_FLAGS].store(seq, Ordering::Relaxed);
+			words[W_REQ_SEQ].store(seq, Ordering::Release);
+			host.wake_request();
+			wait_for(&words[W_ACK_SEQ], seq, |seen, t| host.wait_ack(seen, t));
+			assert_eq!(words[W_FLAGS].load(Ordering::Relaxed), !seq);
+		}
+		assert!(process.wait().unwrap().success());
 	}
 
 	#[test]

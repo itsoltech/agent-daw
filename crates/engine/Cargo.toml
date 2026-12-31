@@ -11,6 +11,9 @@ default = []
 stretch = ["cadenza-audio-io/stretch"]
 # MP3 export (vendored LAME, LGPL; needs a C toolchain).
 mp3 = ["cadenza-audio-io/mp3"]
+# Additional CPAL hosts are opt-in. The native platform host stays the default.
+audio-asio = ["cpal/asio"]
+audio-jack = ["cpal/jack"]
 
 [dependencies]
 cadenza-core.workspace = true

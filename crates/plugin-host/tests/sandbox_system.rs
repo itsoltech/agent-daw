@@ -2,9 +2,10 @@
 //! (CLAP instrument) and LSP (VST3 effects) must sound the same sandboxed as
 //! in-process. Ignored by default: run with
 //! `cargo test -p cadenza-plugin-host --release --test sandbox_system -- --ignored --nocapture`.
+//! Set `CADENZA_TEST_SURGE_CLAP` and `CADENZA_TEST_LSP_VST3` for installations
+//! outside the default Linux system directories.
 
-// Plugin sandboxing is Unix-only (`SANDBOX_SUPPORTED`).
-#![cfg(unix)]
+#![cfg(any(unix, windows))]
 
 mod common;
 
@@ -151,13 +152,14 @@ fn compare(desc: &PluginDescriptor) {
 #[test]
 #[ignore = "needs Surge XT (CLAP) and LSP (VST3) installed system-wide"]
 fn real_plugins_sound_the_same_sandboxed() {
+	let surge = std::env::var("CADENZA_TEST_SURGE_CLAP")
+		.unwrap_or_else(|_| "/usr/lib/clap/Surge XT.clap".into());
+	let lsp = std::env::var("CADENZA_TEST_LSP_VST3")
+		.unwrap_or_else(|_| "/usr/lib/vst3/lsp-plugins.vst3".into());
 	let plugins = [
-		find("/usr/lib/clap/Surge XT.clap", "Surge XT"),
-		find("/usr/lib/vst3/lsp-plugins.vst3", "Compressor Stereo"),
-		find(
-			"/usr/lib/vst3/lsp-plugins.vst3",
-			"Parametric Equalizer x8 Stereo",
-		),
+		find(&surge, "Surge XT"),
+		find(&lsp, "Compressor Stereo"),
+		find(&lsp, "Parametric Equalizer x8 Stereo"),
 	];
 	if plugins.iter().any(Option::is_none) {
 		println!("Surge XT CLAP or LSP VST3 not installed; skipping");

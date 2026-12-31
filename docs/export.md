@@ -104,6 +104,11 @@ Stemy omijają końcowy tor mastera. Indywidualne stemy WAV float zachowują
 także poziomy powyżej 0 dBFS. `--include-mixdown` dodaje gotowy miks
 po obróbce mastera. Domyślna nazwa bazowa to nazwa projektu.
 
+Jeżeli system plików traktuje dwie nazwy ścieżek jako tę samą, program
+dodaje do kolejnych nazw plików ` (2)`, ` (3)` itd. Dotyczy to również
+różnic w wielkości liter lub zapisie znaków Unicode na części woluminów
+macOS i Windows. W raporcie pozostają oryginalne nazwy ścieżek.
+
 Opcje formatu, zakresu i normalizacji działają tak samo jak przy `render`.
 Przy włączonej normalizacji wszystkie kanały otrzymują wspólne wzmocnienie
 wyznaczone z miksu. Pułap true peak dotyczy wtedy miksu. Jeśli potrzebujesz
@@ -137,17 +142,28 @@ długości mogą pozostać niewykryte.
 Pliki tymczasowe powstają obok celu. Zarezerwuj miejsce na pośrednie WAV
 float dla każdego kanału stereo i na pliki wynikowe. Pojedynczy pośredni
 WAV musi zmieścić się w limicie RIFF 4 GiB. Przed publikacją program sprawdza
-komplet ścieżek, dekoduje wyniki i porównuje długości. Na Linuksie jedna
-operacja `renameat2(RENAME_NOREPLACE)` publikuje plik lub cały nowy katalog.
-Jeśli cel powstał w trakcie pracy, publikacja się nie powiedzie.
-Na innych systemach dostępna jest publikacja pojedynczego pliku przez
-dowiązanie twarde. Wymuszone zakończenie procesu może pozostawić ukryty
-katalog roboczy `.agent-daw-export-*`.
+komplet ścieżek, dekoduje wyniki, porównuje długości i synchronizuje pliki
+wynikowe z dyskiem.
+
+CLI i MCP publikują plik lub cały katalog jedną operacją zmiany nazwy
+na tym samym woluminie. Linux używa `renameat2(RENAME_NOREPLACE)`, macOS
+`renameatx_np(RENAME_EXCL)`, a Windows `MoveFileExW` z
+`MOVEFILE_WRITE_THROUGH`. Jeśli cel powstanie w trakcie pracy lub wolumin
+nie obsługuje takiej operacji, eksport kończy się błędem 30. Istniejący
+cel pozostaje bez zmian, nawet gdy jest pustym katalogiem.
+Wymuszone zakończenie procesu może pozostawić katalog roboczy
+`.agent-daw-export-*`.
+
+W Windows wybierz ścieżkę bez zastrzeżonych nazw urządzeń (np. `NUL.wav`
+lub `COM1`), końcowych kropek i spacji oraz nazw alternatywnych strumieni
+danych. Jeżeli nazwa bazowa stemów z projektu lub `--name` jest nazwą
+urządzenia, program poprzedzi ją znakiem `_`.
 
 ## Testy
 
 ```sh
-cargo test --locked --bin agent-daw export::
+cargo test --locked --lib export::
+cargo test --locked --test humanize cli_and_mcp_publish_complete_exports_and_refuse_reuse
 ```
 
 Dodatkowy test linuksowy uruchamia wtyczkę testową Cadenzy.
@@ -161,5 +177,5 @@ cargo build --locked \
   --target-dir "$PWD/target/export-fixture" -p cadenza-test-plugins --example clap_crash
 AGENT_DAW_BIN=target/debug/agent-daw \
 AGENT_DAW_CRASH_CLAP=target/export-fixture/debug/examples/libclap_crash.so \
-  cargo test --locked --bin agent-daw export::tests::real_clap_crash_mid_render -- --ignored
+  cargo test --locked --lib export::tests::real_clap_crash_mid_render -- --ignored
 ```

@@ -120,7 +120,7 @@ enum Request {
 	/// The device playing a listen mode (compressor key, EQ band solo; `None`: off).
 	Listen(Option<(DeviceId, Listen)>),
 	/// List audio devices and MIDI inputs (reported as `Devices`).
-	ListDevices,
+	ListDevices(Option<String>),
 	StartRecording(Box<RecordSetup>),
 	/// Stops capturing; `keep_playing` leaves the transport running (record toggled off
 	/// while playing).
@@ -133,6 +133,7 @@ enum Request {
 /// Where the audio runs, as the settings dialog shows it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DeviceStatus {
+	pub host: &'static str,
 	pub output: String,
 	pub sample_rate: u32,
 	pub input: Option<InputInfo>,
@@ -161,7 +162,8 @@ pub enum AudioEvent {
 	},
 	/// Audio devices and MIDI input ports.
 	Devices {
-		audio: AudioDevices,
+		host: Option<String>,
+		audio: Result<AudioDevices, String>,
 		midi: Vec<String>,
 	},
 	RecordingStarted(Arc<RecordingMonitor>),
@@ -309,8 +311,8 @@ impl AudioEngine {
 		self.send(Request::Listen(target));
 	}
 
-	pub fn list_devices(&self) {
-		self.send(Request::ListDevices);
+	pub fn list_devices(&self, host: Option<String>) {
+		self.send(Request::ListDevices(host));
 	}
 
 	pub fn start_recording(&self, setup: RecordSetup) {
@@ -490,6 +492,7 @@ fn apply_listen(
 
 fn status(player: &Player, kept: &Kept) -> DeviceStatus {
 	DeviceStatus {
+		host: player.audio_host(),
 		output: player.output_device().to_owned(),
 		sample_rate: player.sample_rate(),
 		input: player.input_info().cloned(),
@@ -539,35 +542,25 @@ fn open_midi(player: &mut Player, kept: &mut Kept) {
 	}
 }
 
-fn run(
-	rx: Receiver<Request>,
-	events: Sender<AudioEvent>,
-	waker: Option<Waker>,
-	config: AudioConfig,
-	midi: Option<String>,
-) {
-	let emit = |event: AudioEvent| {
-		let _ = events.send(event);
-		if let Some(w) = &waker {
-			w();
-		}
-	};
-	let mut kept = Kept {
-		midi,
-		..Kept::default()
-	};
-	let opened = open(&config, &mut kept).or_else(|e| {
-		// The chosen devices are gone: fall back to the defaults (output only).
-		if config == AudioConfig::default() {
-			Err(e)
-		} else {
-			open(&AudioConfig::default(), &mut kept).map_err(|_| e)
-		}
-	});
-	let mut opened = opened;
-	let mut player = loop {
+fn list_devices(host: Option<String>) -> AudioEvent {
+	let audio = cadenza_engine::audio_devices_for(host.as_deref()).map_err(|e| e.to_string());
+	let midi = cadenza_engine::midi_input_ports()
+		.map(|ports| ports.into_iter().map(|p| p.name).collect())
+		.unwrap_or_default();
+	AudioEvent::Devices { host, audio, midi }
+}
+
+// An unavailable backend must not leave the settings dialog without a worker.
+// Keep listening for a different configuration without silently switching hosts.
+fn wait_for_player(
+	mut opened: Result<Player, String>,
+	rx: &Receiver<Request>,
+	kept: &mut Kept,
+	emit: &impl Fn(AudioEvent),
+) -> Option<Player> {
+	loop {
 		match opened {
-			Ok(p) => break p,
+			Ok(p) => return Some(p),
 			Err(e) => {
 				emit(AudioEvent::Unavailable(e));
 				// Keep draining so senders never see a closed channel mid-session; new
@@ -575,17 +568,12 @@ fn run(
 				opened = Err(String::new());
 				for r in rx.iter() {
 					match r {
-						Request::Shutdown => return,
+						Request::Shutdown => return None,
 						Request::Configure(config) => {
-							opened = open(&config, &mut kept);
+							opened = open(&config, kept);
 							break;
 						}
-						Request::ListDevices => emit(AudioEvent::Devices {
-							audio: cadenza_engine::audio_devices(),
-							midi: cadenza_engine::midi_input_ports()
-								.map(|ports| ports.into_iter().map(|p| p.name).collect())
-								.unwrap_or_default(),
-						}),
+						Request::ListDevices(host) => emit(list_devices(host)),
 						Request::StartRecording(_) => emit(AudioEvent::RecordFailed(
 							tr("there is no audio device; choose one in the audio settings").into(),
 						)),
@@ -608,10 +596,40 @@ fn run(
 					}
 				}
 				if matches!(&opened, Err(e) if e.is_empty()) {
-					return;
+					return None;
 				}
 			}
 		}
+	}
+}
+
+fn run(
+	rx: Receiver<Request>,
+	events: Sender<AudioEvent>,
+	waker: Option<Waker>,
+	config: AudioConfig,
+	midi: Option<String>,
+) {
+	let emit = |event: AudioEvent| {
+		let _ = events.send(event);
+		if let Some(w) = &waker {
+			w();
+		}
+	};
+	let mut kept = Kept {
+		midi,
+		..Kept::default()
+	};
+	let opened = open(&config, &mut kept).or_else(|e| {
+		// The chosen devices are gone: fall back to the defaults (output only).
+		if config.host.is_some() || config == AudioConfig::default() {
+			Err(e)
+		} else {
+			open(&AudioConfig::default(), &mut kept).map_err(|_| e)
+		}
+	});
+	let Some(mut player) = wait_for_player(opened, &rx, &mut kept, &emit) else {
+		return;
 	};
 	emit(AudioEvent::Ready {
 		clock: player.clock(),
@@ -797,22 +815,11 @@ fn run(
 					// The old stream must close before the device can be reopened.
 					schedules = schedules::Schedules::default();
 					drop(player);
-					player = match open(&config, &mut kept) {
-						Ok(p) => p,
-						Err(e) => {
-							emit(AudioEvent::Error(trf(
-								"{e}; back to the default output",
-								&[("e", &e)],
-							)));
-							match open(&AudioConfig::default(), &mut kept) {
-								Ok(p) => p,
-								Err(e) => {
-									emit(AudioEvent::Unavailable(e));
-									return;
-								}
-							}
-						}
+					let opened = open(&config, &mut kept);
+					let Some(new_player) = wait_for_player(opened, &rx, &mut kept, &emit) else {
+						return;
 					};
+					player = new_player;
 					scheduling_sent = player.audio_scheduling().is_some();
 					emit(AudioEvent::Ready {
 						clock: player.clock(),
@@ -877,12 +884,8 @@ fn run(
 					emit(AudioEvent::Probe(player.probes()));
 					result
 				}
-				Request::ListDevices => {
-					let audio = cadenza_engine::audio_devices();
-					let midi = cadenza_engine::midi_input_ports()
-						.map(|ports| ports.into_iter().map(|p| p.name).collect())
-						.unwrap_or_default();
-					emit(AudioEvent::Devices { audio, midi });
+				Request::ListDevices(host) => {
+					emit(list_devices(host));
 					emit(AudioEvent::Ready {
 						clock: player.clock(),
 						input: player.input_stats(),

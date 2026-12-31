@@ -176,7 +176,8 @@ pub async fn execute(home: &Path, r: &Request, position: &mut (u64, u64)) -> Res
         ));
     }
     let fresh = cmd == "project" && matches!(sub, "new" | "open" | "restore");
-    let available_without_project = matches!(cmd, "devices" | "plugin" | "tools")
+    let available_without_project = matches!(cmd, "devices" | "tools")
+        || (cmd == "plugin" && matches!(sub, "scan" | "list"))
         || (cmd == "project" && sub == "list")
         || (cmd == "humanize" && sub == "profiles");
     if head.epoch == 0 && !fresh && !available_without_project {

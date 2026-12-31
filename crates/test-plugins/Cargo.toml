@@ -18,6 +18,14 @@ vst3.workspace = true
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 x11rb.workspace = true
 
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2.workspace = true
+objc2-foundation = { workspace = true, features = ["NSGeometry"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSResponder", "NSView", "NSWindow"] }
+
 # Minimal VST3 plugin for the VST3 host tests (wrapped into a `.vst3` bundle
 # by `cadenza-plugin-host`'s test helpers).
 [[example]]

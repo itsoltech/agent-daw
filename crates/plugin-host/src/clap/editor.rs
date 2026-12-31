@@ -22,8 +22,8 @@ const FALLBACK_SIZE: GuiSize = GuiSize {
 pub(crate) enum ClapWindow {
 	/// The plugin's own top-level window.
 	Floating,
-	/// Embedded into our top-level X11 window.
-	#[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
+	/// Embedded into our top-level window.
+	#[cfg_attr(not(any(unix, windows)), allow(dead_code))]
 	Embedded {
 		window: u32,
 		size: GuiSize,
@@ -36,13 +36,20 @@ pub(crate) struct ClapEditor {
 	pub window: ClapWindow,
 }
 
-const X11_FLOATING: GuiConfiguration<'static> = GuiConfiguration {
-	api_type: GuiApiType::X11,
+#[cfg(windows)]
+const NATIVE_API: GuiApiType<'static> = GuiApiType::WIN32;
+#[cfg(target_os = "macos")]
+const NATIVE_API: GuiApiType<'static> = GuiApiType::COCOA;
+#[cfg(not(any(windows, target_os = "macos")))]
+const NATIVE_API: GuiApiType<'static> = GuiApiType::X11;
+
+const NATIVE_FLOATING: GuiConfiguration<'static> = GuiConfiguration {
+	api_type: NATIVE_API,
 	is_floating: true,
 };
-#[cfg(all(unix, not(target_os = "macos")))]
-const X11_EMBEDDED: GuiConfiguration<'static> = GuiConfiguration {
-	api_type: GuiApiType::X11,
+#[cfg(any(unix, windows))]
+const NATIVE_EMBEDDED: GuiConfiguration<'static> = GuiConfiguration {
+	api_type: NATIVE_API,
 	is_floating: false,
 };
 
@@ -68,14 +75,14 @@ pub(crate) fn open(main: &mut MainState, key: u64, title: &str) -> Result<(), St
 				gui.suggest_title(&handle, &ctitle);
 				let _ = gui.show(&handle);
 			}
-			#[cfg(all(unix, not(target_os = "macos")))]
+			#[cfg(any(unix, windows))]
 			ClapWindow::Embedded { window, .. } => {
 				if let Some(d) = main.gui.connected() {
 					d.set_title(*window, title);
 					d.show(*window);
 				}
 			}
-			#[cfg(not(all(unix, not(target_os = "macos"))))]
+			#[cfg(not(any(unix, windows)))]
 			ClapWindow::Embedded { .. } => {}
 		}
 		return Ok(());
@@ -83,15 +90,15 @@ pub(crate) fn open(main: &mut MainState, key: u64, title: &str) -> Result<(), St
 	// Embedding is preferred over a plugin's own floating window so every
 	// editor gets the host-drawn title strip consistently; floating is only
 	// a fallback for plugins that cannot embed at all.
-	#[cfg(all(unix, not(target_os = "macos")))]
-	if gui.is_api_supported(&handle, X11_EMBEDDED) {
+	#[cfg(any(unix, windows))]
+	if gui.is_api_supported(&handle, NATIVE_EMBEDDED) {
 		let plugin_id = hosted
 			.shared
 			.as_ref()
 			.map(|s| s.plugin_id.clone())
 			.unwrap_or_else(|| format!("clap:{key}"));
 		let display = main.gui.display()?;
-		gui.create(&handle, X11_EMBEDDED)
+		gui.create(&handle, NATIVE_EMBEDDED)
 			.map_err(|_| "the plugin failed to create its editor".to_string())?;
 		let size = gui.get_size(&handle).unwrap_or(FALLBACK_SIZE);
 		let resizable = gui.can_resize(&handle);
@@ -110,15 +117,25 @@ pub(crate) fn open(main: &mut MainState, key: u64, title: &str) -> Result<(), St
 				"the editor window lost its content area before the plugin could embed".into(),
 			);
 		};
+		// SAFETY: the display owns the native content view through gui.destroy.
+		#[cfg(windows)]
+		let parent = unsafe { clack_extensions::gui::Window::from_win32_hwnd(content) };
+		#[cfg(target_os = "macos")]
+		let parent = unsafe { clack_extensions::gui::Window::from_cocoa_nsview(content) };
+		#[cfg(all(unix, not(target_os = "macos")))]
 		let parent = clack_extensions::gui::Window::from_x11_handle(content as std::ffi::c_ulong);
-		// SAFETY: `content` is a live X11 window that outlives the GUI (it is
+		// SAFETY: `content` is a live window that outlives the GUI (it is
 		// destroyed, with its parent, only after `gui.destroy`).
 		if unsafe { gui.set_parent(&handle, parent) }.is_err() {
 			gui.destroy(&handle);
 			display.destroy(window.top);
 			return Err("the plugin refused to embed its editor into the Agent DAW window".into());
 		}
-		let _ = gui.show(&handle);
+		if gui.show(&handle).is_err() {
+			gui.destroy(&handle);
+			display.destroy(window.top);
+			return Err("the plugin failed to show its embedded editor".into());
+		}
 		display.show(window.top);
 		main.gui
 			.windows
@@ -132,8 +149,8 @@ pub(crate) fn open(main: &mut MainState, key: u64, title: &str) -> Result<(), St
 		});
 		return Ok(());
 	}
-	if gui.is_api_supported(&handle, X11_FLOATING) {
-		gui.create(&handle, X11_FLOATING)
+	if gui.is_api_supported(&handle, NATIVE_FLOATING) {
+		gui.create(&handle, NATIVE_FLOATING)
 			.map_err(|_| "the plugin failed to create its editor window".to_string())?;
 		gui.suggest_title(&handle, &ctitle);
 		if gui.show(&handle).is_err() {
@@ -145,11 +162,7 @@ pub(crate) fn open(main: &mut MainState, key: u64, title: &str) -> Result<(), St
 		});
 		return Ok(());
 	}
-	Err(
-		"the plugin's editor supports neither X11 embedding nor floating X11 windows, which is \
-		 all Agent DAW offers on Linux"
-			.into(),
-	)
+	Err("the plugin has no compatible embedded or floating editor on this platform".into())
 }
 
 /// Destroys the editor of `key` (no-op without one). `destroyed`: the plugin
@@ -168,14 +181,14 @@ fn teardown(main: &mut MainState, key: u64, destroyed: bool) -> bool {
 			gui.destroy(&handle);
 		}
 	}
-	#[cfg(all(unix, not(target_os = "macos")))]
+	#[cfg(any(unix, windows))]
 	if let ClapWindow::Embedded { window, .. } = editor.window {
 		main.gui.windows.remove(&window);
 		if let Some(d) = main.gui.connected() {
 			d.destroy(window);
 		}
 	}
-	#[cfg(not(all(unix, not(target_os = "macos"))))]
+	#[cfg(not(any(unix, windows)))]
 	let _ = editor;
 	true
 }
@@ -198,9 +211,13 @@ fn closed_by_user(main: &mut MainState, key: u64, destroyed: bool) {
 	}
 }
 
-#[cfg(all(unix, not(target_os = "macos")))]
-pub(crate) fn window_event(main: &mut MainState, key: u64, event: crate::editor::x11::WindowEvent) {
-	use crate::editor::x11::WindowEvent;
+#[cfg(any(unix, windows))]
+pub(crate) fn window_event(
+	main: &mut MainState,
+	key: u64,
+	event: crate::editor::platform::WindowEvent,
+) {
+	use crate::editor::platform::WindowEvent;
 	match event {
 		WindowEvent::CloseRequested => closed_by_user(main, key, false),
 		WindowEvent::Destroyed => {
@@ -298,7 +315,7 @@ pub(crate) fn service(main: &mut MainState) {
 
 /// Plugin-initiated resize / show / hide / hint changes.
 fn apply_requests(main: &mut MainState, key: u64, flags: &HostFlags) {
-	#[cfg(all(unix, not(target_os = "macos")))]
+	#[cfg(any(unix, windows))]
 	let display = main.gui.connected();
 	let Some(hosted) = main.clap.instances.get_mut(&key) else {
 		return;
@@ -323,7 +340,7 @@ fn apply_requests(main: &mut MainState, key: u64, flags: &HostFlags) {
 			}
 			_ => {}
 		},
-		#[cfg(all(unix, not(target_os = "macos")))]
+		#[cfg(any(unix, windows))]
 		ClapWindow::Embedded {
 			window,
 			size,
@@ -352,7 +369,7 @@ fn apply_requests(main: &mut MainState, key: u64, flags: &HostFlags) {
 				_ => {}
 			}
 		}
-		#[cfg(not(all(unix, not(target_os = "macos"))))]
+		#[cfg(not(any(unix, windows)))]
 		ClapWindow::Embedded { .. } => {
 			let _ = (resize, hints);
 		}

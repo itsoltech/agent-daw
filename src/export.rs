@@ -2,9 +2,9 @@
 //! device. Only a complete, warning-free pass may leave the staging directory.
 
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::BTreeMap,
     fs::{self, File},
-    io::{Seek, SeekFrom, Write},
+    io::{self, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
 };
 
@@ -15,7 +15,7 @@ use cadenza_audio_io::{
 };
 use cadenza_core::{Tick, TrackId};
 use cadenza_engine::{self as engine, ExportSpec, MixReport, Normalize, RenderOptions, StemSet};
-use cadenza_model::{ClipContent, DeviceKind, Project, TrackKind};
+use cadenza_model::{ClipContent, DeviceKind, Project, TrackKind, files::sanitize_file_name};
 use cadenza_plugin_host::{self as plugins, FileStamp};
 use serde_json::{Value, json};
 use symphonia::core::{
@@ -34,6 +34,120 @@ const INCOMPLETE: u8 = 30;
 
 pub(crate) fn incomplete(err: impl std::fmt::Display) -> anyhow::Error {
     error(INCOMPLETE, format!("incomplete render: {err:#}"))
+}
+
+// Win32 treats these as device names even with an extension, e.g. NUL.wav.
+fn windows_device_name(name: &str) -> bool {
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches(' ')
+        .to_ascii_uppercase();
+    matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$" | "CLOCK$"
+    ) || stem
+        .strip_prefix("COM")
+        .or_else(|| stem.strip_prefix("LPT"))
+        .is_some_and(|n| {
+            matches!(
+                n,
+                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+            )
+        })
+}
+
+fn stem_base(name: &str) -> String {
+    if cfg!(windows) {
+        let cleaned = sanitize_file_name(name);
+        if windows_device_name(&cleaned) {
+            return format!("_{cleaned}");
+        }
+    }
+    name.to_owned()
+}
+
+pub(crate) fn validate_destination(dest: &Path) -> Result<()> {
+    ensure!(dest.file_name().is_some(), "specify a new output path");
+    #[cfg(windows)]
+    for part in dest.components() {
+        use std::path::{Component, Prefix};
+        match part {
+            Component::Prefix(prefix) => ensure!(
+                !matches!(prefix.kind(), Prefix::DeviceNS(_) | Prefix::Verbatim(_)),
+                "expected a file system path"
+            ),
+            Component::Normal(name) => {
+                let name = name.to_string_lossy();
+                // Reject alternate data streams and names Win32 silently trims.
+                ensure!(
+                    !windows_device_name(&name)
+                        && !name.ends_with(['.', ' '])
+                        && !name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+                        && !name.chars().any(|c| c < ' '),
+                    "invalid Windows output name '{name}'"
+                );
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn output_parent(dest: &Path) -> &Path {
+    dest.parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+}
+
+pub(crate) fn staging_dir(dest: &Path, prefix: &str) -> Result<tempfile::TempDir> {
+    // Early diagnostic only. The exclusive rename is what protects against races.
+    match fs::symlink_metadata(dest) {
+        Ok(_) => {
+            return Err(incomplete(format!(
+                "destination '{}' exists, choose a new path",
+                dest.display()
+            )));
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(incomplete(e)),
+    }
+    let parent = output_parent(dest);
+    fs::create_dir_all(parent).map_err(incomplete)?;
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o700));
+    }
+    // Ordinary files in a temporary directory keep normal attributes when
+    // moved on Windows. Do not mark the finished files FILE_ATTRIBUTE_TEMPORARY.
+    builder
+        .prefix(prefix)
+        .tempdir_in(parent)
+        .map_err(incomplete)
+}
+
+pub(crate) fn sync_output(path: &Path) -> io::Result<()> {
+    // FlushFileBuffers requires a writable handle. Close it before publication.
+    #[cfg(any(windows, target_os = "macos"))]
+    let file = File::options().write(true).open(path)?;
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let file = File::open(path)?;
+    file.sync_all()
+}
+
+pub(crate) fn sync_directory(path: &Path) -> io::Result<()> {
+    // Windows has no equivalent directory flush. Use a write-through move below.
+    #[cfg(windows)]
+    let _ = path;
+    // On macOS File::sync_all uses F_FULLFSYNC, which is for regular files.
+    #[cfg(target_os = "macos")]
+    rustix::fs::fsync(File::open(path)?)?;
+    #[cfg(not(any(windows, target_os = "macos")))]
+    File::open(path)?.sync_all()?;
+    Ok(())
 }
 
 /// Cadenza's playback decoder intentionally skips corrupt packets. Check each
@@ -582,13 +696,16 @@ impl Job {
         for key in allowed {
             ensure!(key == "--track" || a.all(key).len() <= 1, "duplicate {key}");
         }
-        let dest = PathBuf::from(a.pos(0)?);
-        ensure!(dest.file_name().is_some(), "specify a new output path");
+        let requested = a.pos(0)?;
+        let dest = PathBuf::from(requested);
+        validate_destination(&dest)?;
         let extension = if stems {
             "wav"
         } else {
             dest.extension()
                 .and_then(|s| s.to_str())
+                // Path::extension ignores a trailing separator or "/.".
+                .filter(|ext| requested.ends_with(*ext))
                 .context("render expects a .wav or .flac path")?
         };
         let format = a.get("--format").unwrap_or(extension).to_ascii_lowercase();
@@ -716,7 +833,7 @@ impl Job {
             sample_rate: Some(output_rate),
             normalize_stems_individually: individually,
             name: if stems {
-                a.get("--name").unwrap_or(&project.name).to_owned()
+                stem_base(a.get("--name").unwrap_or(&project.name))
             } else {
                 "Mix".into()
             },
@@ -736,60 +853,50 @@ impl Job {
         })
     }
 
-    fn stage(mut self, project: &Project, opts: &RenderOptions) -> Result<Staged> {
-        let inputs = inspect_inputs(project, opts)?;
-        let parent = self
-            .dest
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(Path::new("."));
-        match fs::symlink_metadata(&self.dest) {
-            Ok(_) => {
-                return Err(incomplete(format!(
-                    "destination '{}' exists, choose a new path",
-                    self.dest.display()
-                )));
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(incomplete(e)),
-        }
+    fn stage(mut self, mut project: Project, opts: &RenderOptions) -> Result<Staged> {
+        let inputs = inspect_inputs(&project, opts)?;
         let stems = self.spec.stems != StemSet::None;
-        let wanted = engine::stem_tracks(project, &self.spec.stems)
+        let mut wanted = engine::stem_tracks(&project, &self.spec.stems)
             .map_err(incomplete)?
             .into_iter()
-            .map(|(id, _)| id)
-            .filter(|&id| {
+            .filter(|(id, _)| {
                 project
-                    .track(id)
+                    .track(*id)
                     .is_some_and(|t| t.kind != TrackKind::Folder)
             })
-            .collect::<Vec<_>>();
+            .collect::<BTreeMap<_, _>>();
         if stems && wanted.is_empty() {
             return Err(incomplete("no audio channels to export"));
         }
-        fs::create_dir_all(parent).map_err(incomplete)?;
-        let temp = tempfile::Builder::new()
-            .prefix(".agent-daw-export-")
-            .tempdir_in(parent)
-            .map_err(incomplete)?;
+        let temp = staging_dir(&self.dest, ".agent-daw-export-")?;
         self.spec.folder = temp.path().join("float");
-        let report =
-            engine::export_project(project, opts, &self.spec, &mut |_| true).map_err(incomplete)?;
-        check_report(&report.mix)?;
-        let mut expected = wanted.into_iter().map(Some).collect::<HashSet<_>>();
-        if self.spec.mixdown {
-            expected.insert(None);
+        if stems {
+            self.reserve_stems(&mut project, &wanted)
+                .map_err(incomplete)?;
         }
-        if !report.files.iter().all(|f| expected.remove(&f.track_id)) || !expected.is_empty() {
-            return Err(incomplete("missing, duplicate or unexpected stem"));
+        let mut report = engine::export_project(&project, opts, &self.spec, &mut |_| true)
+            .map_err(incomplete)?;
+        check_report(&report.mix)?;
+        let mut mix_pending = self.spec.mixdown;
+        for file in &mut report.files {
+            if let Some(id) = file.track_id {
+                file.name = wanted
+                    .remove(&id)
+                    .ok_or_else(|| incomplete("duplicate or unexpected stem"))?;
+            } else if mix_pending {
+                mix_pending = false;
+            } else {
+                return Err(incomplete("duplicate or unexpected mixdown"));
+            }
+        }
+        if !wanted.is_empty() || mix_pending {
+            return Err(incomplete("missing stem or mixdown"));
         }
         let out = temp.path().join("finished");
         fs::create_dir(&out).map_err(incomplete)?;
         let data = self.finish(&report, &out, stems).map_err(incomplete)?;
         let source = if stems {
-            File::open(&out)
-                .and_then(|f| f.sync_all())
-                .map_err(incomplete)?;
+            sync_directory(&out).map_err(incomplete)?;
             out
         } else {
             out.join(self.dest.file_name().context("missing output name")?)
@@ -801,6 +908,42 @@ impl Job {
             dest: self.dest,
             data,
         })
+    }
+
+    // The engine detects byte-identical names. Ask the actual staging volume
+    // about case, Unicode normalization and short aliases before the engine
+    // opens any intermediate WAV for writing. Only the private project copy
+    // acquires suffixes. Reports and metadata retain the original track names.
+    fn reserve_stems(
+        &self,
+        project: &mut Project,
+        wanted: &BTreeMap<TrackId, String>,
+    ) -> Result<()> {
+        let folder = &self.spec.folder;
+        fs::create_dir(folder)?;
+        let base = sanitize_file_name(&self.spec.name);
+        if self.spec.mixdown {
+            File::create_new(folder.join(format!("{base}.wav")))?;
+        }
+        for track in &mut project.tracks {
+            if !wanted.contains_key(&track.id) {
+                continue;
+            }
+            let stem = sanitize_file_name(&track.name);
+            for n in 2.. {
+                let path = folder.join(format!("{base} - {}.wav", sanitize_file_name(&track.name)));
+                match File::create_new(&path) {
+                    Ok(_) => break,
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                        track.name = format!("{stem} ({n})");
+                    }
+                    Err(e) => {
+                        return Err(e).with_context(|| format!("reserving '{}'", path.display()));
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     fn finish(&self, report: &engine::ExportReport, out: &Path, stems: bool) -> Result<Value> {
@@ -971,11 +1114,60 @@ impl Job {
             }
             fs::remove_file(&file.path)?;
         }
-        File::open(path)?.sync_all()?;
+        sync_output(path)?;
         verify_audio(path, Some((hz, self.bits, frames)))?
             .1
             .context("no output measurement")
     }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn publish_new(source: &Path, dest: &Path) -> io::Result<()> {
+    // rustix maps NOREPLACE to renameatx_np(RENAME_EXCL) on macOS and
+    // renameat2(RENAME_NOREPLACE) on Linux. Unsupported volumes must fail closed.
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    renameat_with(CWD, source, CWD, dest, RenameFlags::NOREPLACE)?;
+    Ok(())
+}
+
+#[cfg(windows)]
+fn publish_new(source: &Path, dest: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW};
+
+    fn wide_path(path: &Path) -> io::Result<Vec<u16>> {
+        // Get a fully qualified extended-length path. Never resolve a symlink
+        // that appeared at the destination itself after the preflight.
+        let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+        let full = output_parent(path).canonicalize()?.join(name);
+        let mut wide: Vec<u16> = full.as_os_str().encode_wide().collect();
+        if wide.contains(&0) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        wide.push(0);
+        Ok(wide)
+    }
+
+    let from = wide_path(source)?;
+    let to = wide_path(dest)?;
+    // SAFETY: both UTF-16 buffers are NUL-terminated and live through the call.
+    // Neither REPLACE_EXISTING nor COPY_ALLOWED is set. Files and directories
+    // move in one same-volume rename or stay in staging for cleanup.
+    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+fn publish_new(source: &Path, dest: &Path) -> io::Result<()> {
+    if source.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "atomic directory publication is unavailable on this platform",
+        ));
+    }
+    fs::hard_link(source, dest)
 }
 
 // Keep publication out of spawn_blocking. If the calling task is cancelled,
@@ -991,35 +1183,17 @@ pub(crate) struct Staged {
 impl Staged {
     pub(crate) fn publish(self) -> Result<Value> {
         self.inputs.check()?;
-        #[cfg(target_os = "linux")]
-        {
-            use rustix::fs::{CWD, RenameFlags, renameat_with};
-            renameat_with(CWD, &self.source, CWD, &self.dest, RenameFlags::NOREPLACE)
-                .with_context(|| {
-                    format!(
-                        "cannot publish '{}' without overwriting",
-                        self.dest.display()
-                    )
-                })
-                .map_err(incomplete)?;
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            if self.source.is_dir() {
-                return Err(incomplete("atomic directory publication requires Linux"));
-            }
-            fs::hard_link(&self.source, &self.dest).map_err(incomplete)?;
-        }
+        publish_new(&self.source, &self.dest)
+            .with_context(|| {
+                format!(
+                    "cannot publish '{}' without overwriting",
+                    self.dest.display()
+                )
+            })
+            .map_err(incomplete)?;
         // The rename is the commit point. Failure to sync a directory after that
         // must never falsely report that no files were published.
-        let parent = self
-            .dest
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(Path::new("."));
-        if let Ok(dir) = File::open(parent) {
-            let _ = dir.sync_all();
-        }
+        let _ = sync_directory(output_parent(&self.dest));
         Ok(self.data)
     }
 }
@@ -1053,7 +1227,7 @@ pub async fn run(ctx: &mut crate::Context, args: &[String]) -> Result<Value> {
     let job = Job::parse(ctx.project(), rest, stems, |id| ctx.refs.track(id))?;
     let opts = options(ctx, job.render_rate);
     let project = ctx.project().clone();
-    let mut staged = tokio::task::spawn_blocking(move || job.stage(&project, &opts))
+    let mut staged = tokio::task::spawn_blocking(move || job.stage(project, &opts))
         .await
         .map_err(incomplete)??;
     if let Some(files) = staged.data["files"].as_array_mut() {
@@ -1101,7 +1275,7 @@ mod tests {
             sample_rate: job.render_rate,
             ..Default::default()
         };
-        job.stage(p, &opts)
+        job.stage(p.clone(), &opts)
     }
 
     #[test]
@@ -1150,7 +1324,7 @@ mod tests {
         let stems = tmp.path().join("stems");
         assert!(stage(&p, &stems, true, "--include-mixdown").is_err());
         assert!(!stems.exists());
-        #[cfg(target_os = "linux")]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         {
             let raw = stage(&p, &stems, true, "")?.publish()?;
             assert!(raw["files"][0]["peak_db"].as_f64().unwrap() > 0.0);
@@ -1361,11 +1535,99 @@ mod tests {
         ] {
             assert!(stage(&p, &dest, false, flags).is_err(), "{flags}");
         }
+        for path in ["test.wav/", "test.wav/."] {
+            assert!(stage(&p, &tmp.path().join(path), false, "").is_err());
+        }
         assert!(!dest.exists());
         Ok(())
     }
 
-    #[cfg(target_os = "linux")]
+    #[test]
+    fn windows_device_names_are_reserved_even_with_extensions() {
+        for name in [
+            "con",
+            "Nul.wav",
+            "AUX .foo.wav",
+            "pRn",
+            "CONOUT$",
+            "conin$.wav",
+            "COM1",
+            "lpt9",
+            "com¹.track",
+            "lpt².wav",
+            "com³",
+        ] {
+            assert!(windows_device_name(name), "{name}");
+        }
+        for name in ["Console", "_nul", "LPT", "COM10", "piano.aux", "Mix - CON"] {
+            assert!(!windows_device_name(name), "{name}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_rejects_aliases_and_keeps_staged_files_permanent() -> Result<()> {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_TEMPORARY;
+
+        for path in [
+            "Nul.wav",
+            "AUX.dir/out",
+            "notes:mix.wav",
+            "takes.",
+            "takes ",
+            r"\\.\pipe\out.wav",
+            "bad\0name.wav",
+        ] {
+            assert!(validate_destination(Path::new(path)).is_err(), "{path:?}");
+        }
+        for path in [
+            r"C:\Mix 1\out.wav",
+            r"\\server\share\mix",
+            r"\\?\C:\Music\mix",
+        ] {
+            validate_destination(Path::new(path))?;
+        }
+        let tmp = tempfile::tempdir()?;
+        let mut p = fixture(tmp.path());
+        p.name = " .NUL.take. ".into();
+        let dest = tmp.path().join("Ścieżki");
+        stage(&p, &dest, true, "--include-mixdown")?.publish()?;
+        for name in ["_NUL.take.wav", "_NUL.take - Audio.wav"] {
+            let path = dest.join(name);
+            assert_eq!(
+                path.metadata()?.file_attributes() & FILE_ATTRIBUTE_TEMPORARY,
+                0
+            );
+            assert!(audio::decode_file(&path)?.peak() > 0.0);
+        }
+        Ok(())
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn filesystem_aliases_never_mix_up_stem_audio_or_labels() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let mut p = fixture(tmp.path());
+        let names = ["Café", "CAfÉ", "Cafe\u{301}", "Café", "Café (2)"];
+        p.tracks[0].name = names[0].into();
+        for name in &names[1..] {
+            p.tracks.push(Track::new(*name, TrackKind::Audio));
+        }
+        let dest = tmp.path().join("Ścieżki i grupy");
+        let data = stage(&p, &dest, true, "--no-tail")?.publish()?;
+        assert_eq!(dest.read_dir()?.count(), names.len());
+        for (i, name) in names.iter().enumerate() {
+            let file = &data["files"][i];
+            assert_eq!(file["name"], *name);
+            assert_eq!(file["track_id"], json!(p.tracks[i].id));
+            let path = file["path"].as_str().unwrap();
+            assert_eq!(audio::decode_file(path)?.peak() > 0.0, i == 0);
+        }
+        Ok(())
+    }
+
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
     fn atomic_stems_and_shared_gain_even_for_duplicate_names() -> Result<()> {
         let tmp = tempfile::tempdir()?;
@@ -1424,6 +1686,22 @@ mod tests {
         fs::remove_file(tmp.path().join("source.wav"))?;
         assert!(staged.publish().is_err());
         assert!(!second.exists());
+        assert_eq!(tmp.path().read_dir()?.count(), 2);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dangling_symlink_created_after_staging_wins() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let p = fixture(tmp.path());
+        let dest = tmp.path().join("mix.wav");
+        let missing = tmp.path().join("not-created.wav");
+        let staged = stage(&p, &dest, false, "")?;
+        std::os::unix::fs::symlink(&missing, &dest)?;
+        assert!(staged.publish().is_err());
+        assert_eq!(fs::read_link(dest)?, missing);
+        assert!(!missing.exists());
         assert_eq!(tmp.path().read_dir()?.count(), 2);
         Ok(())
     }

@@ -12,11 +12,8 @@
 //! timers) between jobs, so editors stay responsive while audio runs on its
 //! own thread.
 //!
-//! Windows: CLAP plugins that can open a floating window of their own get
-//! one; otherwise (and for every VST3 plugin) the editor is embedded into a
-//! top-level X11 window Cadenza creates (`x11.rs`; XWayland on Wayland). Both
-//! sides of resizing are handled (plugin requests, user resizes when the
-//! plugin allows them) and the close button closes the editor.
+//! Editors embed an X11 child, Win32 HWND or Cocoa NSView. CLAP can also use
+//! a floating editor. The macOS sandbox owns the process main thread for AppKit.
 //!
 //! # Parameter feedback
 //!
@@ -39,6 +36,14 @@
 
 #[cfg(all(unix, not(target_os = "macos")))]
 pub(crate) mod x11;
+#[cfg(all(unix, not(target_os = "macos")))]
+pub(crate) use x11 as platform;
+#[cfg(windows)]
+#[path = "win32.rs"]
+pub(crate) mod platform;
+#[cfg(target_os = "macos")]
+#[path = "macos.rs"]
+pub(crate) mod platform;
 
 #[cfg(all(unix, not(target_os = "macos")))]
 pub(crate) mod font;
@@ -209,9 +214,15 @@ impl LocalEditor {
 
 	pub fn open(&self, title: &str) -> Result<(), PluginError> {
 		let (format, key, title) = (self.format, self.key, title.to_string());
-		let result = crate::main_thread::run_on_main(move |main| match format {
-			PluginFormat::Clap => crate::clap::editor::open(main, key, &title),
-			PluginFormat::Vst3 => crate::vst3::editor::open(main, key, &title),
+		let result = crate::main_thread::run_on_main(move |main| {
+			// Cocoa must be initialized on the process main thread before any
+			// plugin UI call, including createView and floating CLAP editors.
+			#[cfg(target_os = "macos")]
+			main.gui.display()?;
+			match format {
+				PluginFormat::Clap => crate::clap::editor::open(main, key, &title),
+				PluginFormat::Vst3 => crate::vst3::editor::open(main, key, &title),
+			}
 		})?;
 		result.map_err(|e| self.error(e))?;
 		self.shared.closed.store(false, Ordering::Release);
@@ -332,23 +343,26 @@ use crate::main_thread::{MainState, Owner};
 /// One main-thread service round: window events, then every instance's GUI
 /// requests, timers and edits.
 pub(crate) fn service(main: &mut MainState) {
-	#[cfg(all(unix, not(target_os = "macos")))]
+	#[cfg(any(unix, windows))]
 	service_windows(main);
 	crate::clap::editor::service(main);
 	crate::vst3::editor::service(main);
 }
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(any(unix, windows))]
 fn service_windows(main: &mut MainState) {
-	use x11::WindowEvent;
+	use platform::WindowEvent;
 	let Some(display) = main.gui.connected() else {
+		#[cfg(windows)]
+		platform::pump_events();
 		return;
 	};
 	let events = match display.events() {
 		Ok(events) => events,
 		Err(_) => {
-			// The X server went away: every embedded editor is gone.
-			let windows: Vec<(u32, Owner)> = main.gui.windows.drain().collect();
+			// The display connection failed: every embedded editor is gone.
+			let windows: Vec<(u32, Owner)> =
+				main.gui.windows.iter().map(|(&w, &o)| (w, o)).collect();
 			main.gui.forget_display();
 			windows
 				.into_iter()
@@ -421,11 +435,11 @@ pub(crate) fn dispatch_fds(main: &mut MainState, ready: &[(i32, i16, FdOwner)]) 
 
 /// Window positions remembered per plugin id for the life of this process
 /// (phase 11's title strip: "put it back where I left it" within a session).
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(any(unix, windows))]
 static LAST_POSITION: std::sync::LazyLock<Mutex<HashMap<String, (i32, i32)>>> =
 	std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(any(unix, windows))]
 pub(crate) fn remembered_position(plugin_id: &str) -> Option<(i32, i32)> {
 	LAST_POSITION
 		.lock()
@@ -434,7 +448,7 @@ pub(crate) fn remembered_position(plugin_id: &str) -> Option<(i32, i32)> {
 		.copied()
 }
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(any(unix, windows))]
 pub(crate) fn remember_position(plugin_id: &str, pos: (i32, i32)) {
 	LAST_POSITION
 		.lock()
@@ -452,22 +466,21 @@ pub const TITLE_STRIP_HEIGHT: u32 = geometry::STRIP_HEIGHT;
 pub const TITLE_STRIP_HEIGHT: u32 = 0;
 
 /// Whether plugin editors can be shown on this OS at all.
-pub const EDITORS_SUPPORTED: bool = cfg!(all(unix, not(target_os = "macos")));
+pub const EDITORS_SUPPORTED: bool = cfg!(any(unix, windows));
 
 /// Why editors cannot be shown here (other OSes).
-#[cfg(not(all(unix, not(target_os = "macos"))))]
-pub(crate) const UNSUPPORTED: &str = "plugin editor windows are only implemented on Linux (X11/XWayland) so far; \
+#[cfg(not(any(unix, windows)))]
+pub(crate) const UNSUPPORTED: &str = "this target has no native plugin editor windows. \
 	 use the generic parameter controls instead";
 
-/// The size of the top-level window titled exactly `title` on the X server
-/// (`$DISPLAY`), or `None` when there is none. For tests and diagnostics;
-/// `Err` without an X server.
+/// The size of the top-level window titled exactly `title` on the current display.
+/// Intended for tests and diagnostics.
 pub fn find_window(title: &str) -> Result<Option<(u32, u32)>, String> {
-	#[cfg(all(unix, not(target_os = "macos")))]
+	#[cfg(any(unix, windows))]
 	{
-		x11::find_window_titled(title)
+		platform::find_window_titled(title)
 	}
-	#[cfg(not(all(unix, not(target_os = "macos"))))]
+	#[cfg(not(any(unix, windows)))]
 	{
 		let _ = title;
 		Err(UNSUPPORTED.into())

@@ -2452,3 +2452,5 @@
 "Velocity RMS" = "力度变化 RMS"
 "Whole clip" = "整个片段"
 "{n} of {total} changed" = "已修改 {n}/{total} 个音符"
+"Audio driver" = "音频驱动程序"
+"Relink plugins" = "重新关联插件"

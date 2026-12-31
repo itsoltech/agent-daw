@@ -1,8 +1,8 @@
 # Odsłuch i nagrywanie z terminala
 
 `devices` wypisuje wejścia i wyjścia audio oraz porty wejściowe MIDI. Działa
-także przed utworzeniem projektu. `play` i `record` korzystają z odtwarzacza
-Cadenzy i wymagają aktywnego projektu oraz działającego wyjścia audio.
+także przed utworzeniem projektu. `play` i `record` wymagają aktywnego projektu
+oraz działającego wyjścia audio.
 
 ## Pierwsze nagranie
 
@@ -34,7 +34,8 @@ agent-daw play --output "USB Audio" --sample-rate 48000 --buffer 256
 |---|---|
 | `--at BEAT` | Początek w ćwierćnutach od zera. Dopuszczalne są ułamki. Domyślnie 0. |
 | `--seconds N` | Dodatni czas w sekundach. Wymagany dla `record`. Bez niego `play` gra do końca ostatniego klipu lub znacznika. |
-| `--output NAZWA`, `--input NAZWA` | Dokładne nazwy z `devices`. Domyślnie urządzenia systemowe. `--input` dotyczy nagrywania audio. |
+| `--host NAZWA` | System audio z listy `devices --hosts`. Wartość `default` wymusza wybór domyślny dla platformy. |
+| `--output NAZWA`, `--input NAZWA` | Dokładne nazwy z `devices` dla wybranego systemu audio. Domyślnie urządzenia wskazane przez ten system. `--input` dotyczy nagrywania audio. |
 | `--sample-rate HZ`, `--buffer RAMKI` | Żądana częstotliwość wyjścia 8000–384000 Hz i bufor 1–65536 ramek. Sterownik może użyć ustawień domyślnych. |
 | `--metronome` | Klik podczas odtwarzania lub nagrania. Plik WAV zawiera surowe wejście. |
 | `--name NAZWA` | Nazwa nowej ścieżki. Bez nazwy powstaje ścieżka `Recording` lub `MIDI`. |
@@ -47,6 +48,87 @@ siatki 960 impulsów na ćwierćnutę. `play` zatrzymuje się z dokładnością 
 bufora i czasu reakcji sterownika. Aby usłyszeć wybrzmienie po ostatnim
 klipie, podaj odpowiednio dłuższy czas. Silnik kompensuje zmierzone opóźnienie
 wejścia i może zapisać do sekundy dodatkowych próbek po końcu ujęcia.
+
+## Wybór systemu audio
+
+`agent-daw devices --hosts` pokazuje systemy audio (hosty) obsługiwane przez
+daną kompilację i platformę. Oznacza host domyślny jako `(default)`, a wybrany
+jako `(selected)`. Polecenie nie otwiera urządzeń. Aby sprawdzić, czy sterownik
+lub serwer udostępnia urządzenia, użyj `devices --host NAZWA`.
+
+| Platforma | Domyślny host | Opcjonalne hosty |
+|---|---|---|
+| Windows | WASAPI | ASIO, JACK |
+| macOS | CoreAudio | JACK |
+| Linux | ALSA | JACK |
+
+W `devices`, `play` i `record` opcja `--host` ma pierwszeństwo przed zmienną
+środowiskową `AGENT_DAW_AUDIO_HOST`. Bez obu ustawień Agent DAW używa hosta
+domyślnego. Nazwa hosta może być zapisana małymi literami. Odtwarzacz otwiera
+wejście i wyjście na tym samym hoście. Wybór hosta audio nie zmienia portów
+MIDI ani renderowania offline.
+
+```sh
+agent-daw devices --hosts
+agent-daw devices --host default --json
+agent-daw play --host default --seconds 3 --json
+```
+
+W PowerShellu ustawienie dla całej sesji wygląda tak.
+
+```powershell
+$env:AGENT_DAW_AUDIO_HOST = 'WASAPI'
+agent-daw devices --json
+agent-daw record --seconds 3 --json
+Remove-Item Env:AGENT_DAW_AUDIO_HOST
+```
+
+W powłoce Bash można ustawić host dla pojedynczego polecenia,
+np. `AGENT_DAW_AUDIO_HOST=CoreAudio agent-daw devices` na macOS.
+Jeśli nagranie jest nieme, sprawdź dostęp do mikrofonu dla terminala
+lub aplikacji w ustawieniach prywatności systemu.
+
+Wyniki `devices --json` i `devices --hosts --json` zawierają pola
+`data.audio_hosts`, `data.default_audio_host` i `data.audio_host`.
+Przy błędnej wartości zmiennej środowiskowej `devices --hosts` nadal zwróci
+listę, ostrzeżenie i `null` w polu `data.audio_host`. Próba użycia niedostępnego
+hosta w CLI zwraca kod 20. Można wtedy użyć `--host default`.
+
+### Opcjonalne kompilacje
+
+Domyślna kompilacja nie wymaga JACK ani ASIO SDK. Dodanie obsługi hosta
+nie zmienia domyślnego wyboru.
+
+- **JACK** wymaga kompilacji z `--features audio-jack`, biblioteki klienta
+  i działającego serwera JACK. Na Ubuntu zainstaluj pakiet `libjack-jackd2-dev`
+  przed kompilacją. Częstotliwość próbkowania i bufor ustaw na serwerze.
+  `JACK Input` i `JACK Output` to porty klienta. Liczba kanałów podana przez
+  `devices` określa limit portów, a liczba fizycznych gniazd zależy od karty.
+- **ASIO** wymaga kompilacji Windows z `--features audio-asio`, narzędzi C++,
+  LLVM z biblioteką libclang i ASIO SDK firmy Steinberg. Przy nagrywaniu
+  wybierz sterownik interfejsu przez `--output` i pomiń opcję `--input`
+  lub podaj ten sam sterownik. ASIO otwiera jeden sterownik na proces.
+  Jeśli lista jest pusta, sprawdź instalację sterownika producenta i zamknij
+  inne programy korzystające z interfejsu.
+
+Przy budowaniu ASIO ustaw `CPAL_ASIO_DIR` na katalog SDK zawierający
+`common` i `host`. Bez tej zmiennej `asio-sys` może automatycznie pobrać SDK.
+Przed dystrybucją sprawdź warunki licencji użytej wersji SDK. W SDK 2.3.5
+katalog główny trzeba też dodać do ścieżek nagłówków kompilatora i bindgen.
+Przykład dla Developer PowerShell z MSVC przy instalacji w `C:\SDK\ASIOSDK`
+
+```powershell
+$env:CPAL_ASIO_DIR = 'C:\SDK\ASIOSDK'
+$env:INCLUDE = "$env:CPAL_ASIO_DIR;$env:INCLUDE"
+$env:BINDGEN_EXTRA_CLANG_ARGS = "-I$env:CPAL_ASIO_DIR"
+cargo build --locked --features audio-asio
+```
+
+Obsługa ASIO wymaga weryfikacji na Windows z MSVC i sterownikiem sprzętowym.
+Przy kompilacji z Linuksa dla `x86_64-pc-windows-gnu` z CPAL 0.18.2,
+`asio-sys` 0.4.0 i SDK 2.3.4 lub 2.3.5 występuje błąd `E0080` przy sprawdzaniu
+położenia pola `AsioDrivers::connID` w strukturze C++. Na tym zestawie narzędzi
+użyj domyślnego WASAPI.
 
 ## Klawiatura MIDI
 
@@ -75,7 +157,7 @@ kończy się błędem bez dodawania ścieżki.
   wyznaczonym czasie. Odtwarzanie i nagrywanie zajmują sesję do zakończenia.
   CLI nie udostępnia osobnego polecenia zatrzymania, zapętlania ani odliczania.
 - Utworzenie ścieżki i zapis ujęcia stanowią jedną operację `undo`.
-  Przy nakładaniu audio Cadenza dzieli poprzednie klipy, zachowuje materiał
+  Przy nakładaniu audio Agent DAW dzieli poprzednie klipy, zachowuje materiał
   jako nieaktywne ujęcia i włącza nowe ujęcie. Wybór wejścia i odsłuchu
   w CLI obowiązuje tylko w bieżącym poleceniu.
 - Pliki WAV 32-bit float trafiają do katalogu `recordings` wewnątrz
@@ -83,7 +165,8 @@ kończy się błędem bez dodawania ścieżki.
   Ujęcie audio musi trwać co najmniej 1 ms i mieścić się w limicie RIFF WAV
   (poniżej 4 GiB). Błąd zapisu lub utrata ramek przerywa dodawanie ujęcia.
   W katalogu nagrań może pozostać plik częściowy.
-- `--json` zwraca m.in. pola `data.sample_rate`, `data.output`, `data.xruns`
+- `play --json` i `record --json` zwracają nazwę użytego hosta w polu
+  `data.audio_host` oraz `data.sample_rate`, `data.output`, `data.xruns`
   i `data.warnings`. Nagranie zwraca także `data.track`, `data.clip`,
   `data.latency_frames` i dla audio `data.file`. Sprawdź ostrzeżenia dotyczące
   ciszy, niedostępnych wtyczek lub przerw w odtwarzaniu.
@@ -94,7 +177,7 @@ kończy się błędem bez dodawania ścieżki.
   niedostępny, `devices` nadal wyświetla urządzenia audio. W kontenerze może
   pojawić się wyłącznie urządzenie ALSA odrzucające wyjście i generujące
   ciszę na wejściu. Do eksportu bez karty dźwiękowej użyj `render`.
-- `cargo test --bin agent-daw live::` testuje odtwarzanie i nagrywanie
-  przez wirtualne urządzenie Cadenzy i kolejkę MIDI. Testy obejmują pliki WAV,
+- `cargo test --lib live::` testuje odtwarzanie i nagrywanie
+  przez wirtualne urządzenie Agent DAW i kolejkę MIDI. Testy obejmują pliki WAV,
   zmianę tempa, kompensację opóźnienia, zachodzące na siebie ujęcia i cofanie.
   Rzeczywiste opóźnienie i działanie sterownika wymagają próby na sprzęcie.

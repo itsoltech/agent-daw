@@ -122,7 +122,9 @@ if saved.isError:
 
 W `stats` znajdziesz liczbę wybranych i zmienionych nut, liczbę zmian długości, maksymalne przesunięcie oraz wartości RMS. `rms_shift_ms` mierzy przesunięcie względem oryginału w milisekundach, `rms_velocity` zmianę siły w jednostkach MIDI. Oba uwzględniają również wybrane nuty, które nie uległy zmianie. `constrained` zlicza nuty, przy których zadziałały ograniczenia. `changes` podaje oryginalne i wynikowe wartości dla konkretnego ID. Velocity w `before` i `after` jest zaokrąglone do MIDI. Pole `velocity_delta` zachowuje ułamkową różnicę silnika.
 
-`--out` publikuje na Linuksie nowy katalog z `original.wav`, `a.wav` i `b.wav`. Są to pełne miksy stereo 48 kHz, float32. Domyślnie obejmują czas klipu. `--start` i `--end` liczą ćwierćnuty od początku **projektu**. Granice są twarde, więc zostaw miejsce na wybrzmienie, jeśli chcesz je uwzględnić. Każdy miks jest renderowany raz. Program dobiera stałe wzmocnienie na podstawie pomiarów, celując w −14 LUFS. Jeśli któryś wariant potrzebuje większego zapasu do −1 dBTP, obniża cel wszystkim. Nie dodaje limitera. Sprawdź `data.audio.files`. Cisza, odcinek poniżej bramki pomiarowej, niedostępna wtyczka lub istniejący katalog blokują publikację.
+Na Linuksie, w macOS i Windows opcja `--out` w CLI lub pole `out` w MCP tworzy nowy katalog z `original.wav`, `a.wav` i `b.wav`. Wszystkie trzy pliki pojawiają się w nim jednocześnie. Obowiązują [zasady bezpiecznego eksportu](export.md#raport-i-bezpieczeństwo-zapisu). Jeśli inny proces zajmie ścieżkę w trakcie renderowania, jego plik lub katalog pozostanie bez zmian.
+
+Są to pełne miksy stereo 48 kHz, float32. Domyślnie obejmują czas klipu. `--start` i `--end` liczą ćwierćnuty od początku **projektu**. Granice są twarde, więc zostaw miejsce na wybrzmienie, jeśli chcesz je uwzględnić. Każdy miks jest renderowany raz. Program dobiera stałe wzmocnienie na podstawie pomiarów, celując w −14 LUFS. Jeśli któryś wariant potrzebuje większego zapasu do −1 dBTP, obniża cel wszystkim. Nie dodaje limitera. Sprawdź `data.audio.files`. Cisza, odcinek poniżej bramki pomiarowej lub niedostępna wtyczka blokują publikację.
 
 ### Ograniczenia
 

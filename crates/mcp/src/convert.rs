@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use cadenza_core::{DeviceId, Tick};
 use cadenza_dsp::{DeviceInfo, DeviceRole};
@@ -150,21 +151,33 @@ impl DeviceRef<'_> {
 
 /// `clap:<plugin id>` / `vst3:<class id>`.
 pub fn plugin_device_id(desc: &PluginDescriptor) -> String {
-	let prefix = match desc.format {
+	qualified_plugin_id(desc.format, &desc.id)
+}
+
+pub(crate) fn qualified_plugin_id(format: PluginFormat, id: &str) -> String {
+	let prefix = match format {
 		PluginFormat::Clap => CLAP_PREFIX,
 		PluginFormat::Vst3 => VST3_PREFIX,
 	};
-	format!("{prefix}{}", desc.id)
+	format!("{prefix}{id}")
 }
 
 fn find_plugin<'a>(
 	catalog: Option<&'a PluginCatalog>,
-	format: PluginFormat,
+	format: Option<PluginFormat>,
 	id: &str,
-) -> Option<&'a PluginDescriptor> {
-	catalog?
-		.descriptors()
-		.find(|d| d.format == format && d.id == id)
+) -> Result<Option<&'a PluginDescriptor>, McpError> {
+	let mut matches = catalog
+		.into_iter()
+		.flat_map(PluginCatalog::descriptors)
+		.filter(|d| format.is_none_or(|f| f == d.format) && d.id == id);
+	let first = matches.next();
+	if matches.next().is_some() {
+		return Err(McpError::Invalid(format!(
+			"Multiple plugins match '{id}'. Use the format-prefixed ID and rescan with only the intended copy installed."
+		)));
+	}
+	Ok(first)
 }
 
 /// Resolves a device id: `clap:`/`vst3:` ids against the plugin catalog, otherwise the
@@ -178,19 +191,17 @@ pub fn resolve_device<'a>(
 	let id = id.trim();
 	let found = if let Some(plugin) = id.strip_prefix(CLAP_PREFIX) {
 		DeviceRef::Plugin(
-			find_plugin(catalog, PluginFormat::Clap, plugin)
+			find_plugin(catalog, Some(PluginFormat::Clap), plugin)?
 				.ok_or_else(|| McpError::UnknownPlugin { id: id.to_owned() })?,
 		)
 	} else if let Some(plugin) = id.strip_prefix(VST3_PREFIX) {
 		DeviceRef::Plugin(
-			find_plugin(catalog, PluginFormat::Vst3, plugin)
+			find_plugin(catalog, Some(PluginFormat::Vst3), plugin)?
 				.ok_or_else(|| McpError::UnknownPlugin { id: id.to_owned() })?,
 		)
 	} else if let Some(info) = cadenza_dsp::device_info(id) {
 		DeviceRef::Builtin(info)
-	} else if let Some(desc) = find_plugin(catalog, PluginFormat::Clap, id)
-		.or_else(|| find_plugin(catalog, PluginFormat::Vst3, id))
-	{
+	} else if let Some(desc) = find_plugin(catalog, None, id)? {
 		DeviceRef::Plugin(desc)
 	} else {
 		return Err(McpError::UnknownDevice {
@@ -326,6 +337,13 @@ pub fn module_path(p: &PluginParam) -> &str {
 	p.module.trim_matches('/')
 }
 
+/// Project values are f32, while plugin bounds are f64. Allow rounding at the ends.
+pub(crate) fn plugin_param_in_range(p: &PluginParam, value: f32) -> bool {
+	let v = f64::from(value);
+	let tolerance = 1e-6 * (p.max - p.min).abs().max(1.0);
+	v.is_finite() && v >= p.min - tolerance && v <= p.max + tolerance
+}
+
 /// Resolves `key` to the stored param id for `device` and validates `value` against the
 /// declared range. Unknown devices (not built-in, plugin not scanned) pass through as-is.
 pub fn resolve_param(
@@ -341,9 +359,7 @@ pub fn resolve_param(
 		}
 		Some(DeviceRef::Plugin(desc)) => {
 			let p = resolve_plugin_param(desc, key)?;
-			let v = f64::from(value);
-			let tolerance = 1e-6 * (p.max - p.min).abs().max(1.0);
-			if !value.is_finite() || v < p.min - tolerance || v > p.max + tolerance {
+			if !plugin_param_in_range(p, value) {
 				return Err(McpError::ParamOutOfRange {
 					device: plugin_device_id(desc),
 					param: format!("{} ({})", p.name, p.id),
@@ -494,31 +510,25 @@ pub fn device_ref_for<'a>(
 	let d = project.device(track, device)?;
 	match &d.kind {
 		DeviceKind::Builtin { id } => cadenza_dsp::device_info(id).map(DeviceRef::Builtin),
-		DeviceKind::Clap { plugin_id, path } => catalog?
-			.find_at(plugin_id, path)
-			.filter(|p| p.format == PluginFormat::Clap)
-			.map(DeviceRef::Plugin),
-		DeviceKind::Vst3 { class_id, path } => catalog?
-			.find_at(class_id, path)
-			.filter(|p| p.format == PluginFormat::Vst3)
-			.map(DeviceRef::Plugin),
+		_ => plugin_ref_of(d, catalog?).map(DeviceRef::Plugin),
 	}
 }
 
-/// The catalog descriptor of a plugin device (exact file first, then the same id).
+pub(crate) fn plugin_identity(device: &Device) -> Option<(PluginFormat, &str, &Path)> {
+	match &device.kind {
+		DeviceKind::Builtin { .. } => None,
+		DeviceKind::Clap { plugin_id, path } => Some((PluginFormat::Clap, plugin_id, path)),
+		DeviceKind::Vst3 { class_id, path } => Some((PluginFormat::Vst3, class_id, path)),
+	}
+}
+
+/// The saved installation or the only verified replacement of the same format and ID.
 pub fn plugin_ref_of<'a>(
 	device: &Device,
 	catalog: &'a PluginCatalog,
 ) -> Option<&'a PluginDescriptor> {
-	let (format, id, path) = match &device.kind {
-		DeviceKind::Builtin { .. } => return None,
-		DeviceKind::Clap { plugin_id, path } => (PluginFormat::Clap, plugin_id, path),
-		DeviceKind::Vst3 { class_id, path } => (PluginFormat::Vst3, class_id, path),
-	};
-	catalog
-		.find_at(id, path)
-		.filter(|d| d.format == format)
-		.or_else(|| find_plugin(Some(catalog), format, id))
+	let (format, id, path) = plugin_identity(device)?;
+	catalog.resolve_project_plugin(format, id, path).ok()
 }
 
 /// Validates `value` for `param` against `info`'s declared range, if known.

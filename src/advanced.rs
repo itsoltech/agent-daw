@@ -77,6 +77,7 @@ fn available(name: &str) -> bool {
             | "add_marker"
             | "remove_marker"
             | "list_missing_files"
+            | "relink_plugins"
             | "unfreeze_track"
             | "compare_to_reference"
             | "match_eq"

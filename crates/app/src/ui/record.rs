@@ -675,6 +675,7 @@ pub fn audio_settings(ctx: &egui::Context, state: &mut AppState) {
 	};
 	let mut close = false;
 	let mut apply = false;
+	let old_host = dialog.draft.config.host.clone();
 	let (outputs, inputs, midi) = match &state.record.devices {
 		Some((audio, midi)) => (
 			audio
@@ -699,7 +700,9 @@ pub fn audio_settings(ctx: &egui::Context, state: &mut AppState) {
 			ui.set_width(520.0);
 			theme::dialog_header(ui, tr("Audio settings"), "", |_| {});
 			let d: &mut AudioPrefs = &mut dialog.draft;
-			if state.record.devices.is_none() {
+			if let Some(message) = &dialog.error {
+				ui.label(message);
+			} else if state.record.devices.is_none() {
 				ui.label(
 					RichText::new(tr("Looking for devices…"))
 						.font(theme::small())
@@ -711,6 +714,20 @@ pub fn audio_settings(ctx: &egui::Context, state: &mut AppState) {
 				.num_columns(2)
 				.spacing([12.0, 6.0])
 				.show(ui, |ui| {
+					ui.label(tr("Audio driver"));
+					egui::ComboBox::from_id_salt("audio-host")
+						.selected_text(d.config.host.as_deref().unwrap_or(tr("Auto")))
+						.show_ui(ui, |ui| {
+							ui.selectable_value(&mut d.config.host, None, tr("Auto"));
+							for &name in &dialog.hosts {
+								ui.selectable_value(
+									&mut d.config.host,
+									Some(name.to_string()),
+									name,
+								);
+							}
+						});
+					ui.end_row();
 					ui.label(tr("Device"));
 					device_combo(
 						ui,
@@ -825,7 +842,7 @@ pub fn audio_settings(ctx: &egui::Context, state: &mut AppState) {
 					ui.label(trf(
 						"Output: {output} at {sample_rate} Hz (latency {latency} ms)",
 						&[
-							("output", &s.output),
+							("output", &format!("{} · {}", s.host, s.output)),
 							("sample_rate", &s.sample_rate),
 							(
 								"latency",
@@ -908,6 +925,12 @@ pub fn audio_settings(ctx: &egui::Context, state: &mut AppState) {
 				});
 			});
 		});
+	if old_host != dialog.draft.config.host {
+		dialog.draft.config.output = None;
+		dialog.draft.config.input = None;
+		dialog.error = None;
+		state.refresh_audio_devices(dialog.draft.config.host.clone());
+	}
 	if test_tone != state.record.test_tone {
 		state.set_test_tone(test_tone);
 	}

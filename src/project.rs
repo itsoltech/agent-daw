@@ -75,7 +75,7 @@ pub fn run(ctx: &mut Context, argv: &[String]) -> Result<Value> {
         }
         "open" | "replace" => {
             a.check(1, &[])?;
-            let path = std::fs::canonicalize(a.pos(0)?).context("cannot open project")?;
+            let path = cadenza_core::paths::real_path(a.pos(0)?).context("cannot open project")?;
             let (document, missing) = portable::open_document(&path)?;
             if sub == "replace" {
                 if document.project() != ctx.project() {
@@ -178,7 +178,9 @@ pub fn run(ctx: &mut Context, argv: &[String]) -> Result<Value> {
             return Ok(json!(portable::relink_files(
                 &mut ctx.session,
                 portable::RelinkFilesArgs {
-                    search_folder: std::fs::canonicalize(a.pos(0)?)?.display().to_string(),
+                    search_folder: cadenza_core::paths::real_path(a.pos(0)?)?
+                        .display()
+                        .to_string(),
                     dry_run: Some(a.has("--dry-run"))
                 }
             )?));

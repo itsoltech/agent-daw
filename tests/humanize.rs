@@ -329,7 +329,57 @@ fn mcp_compare_then_apply_returned_settings_with_preconditions() {
     assert_eq!(song.cli("history")["rev"], 2);
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+#[test]
+fn cli_and_mcp_publish_complete_exports_and_refuse_reuse() {
+    let song = Song::new();
+    let mut mcp = Mcp::start(&song);
+    let folder = song.0.path().join("Sesja łódzka");
+    let take = "Sesja łódzka/A B";
+    let args = json!({"action":"compare","clip":"@c1","out":take,"start":0,"end":2});
+    let result = mcp.call("daw_humanize", &args, 0);
+    assert_eq!(
+        result["data"]["audio"]["files"].as_array().unwrap().len(),
+        3
+    );
+    let stems = song.cli("export stems 'Sesja łódzka/Stems' --include-mixdown --end 2");
+    assert_eq!(stems["data"]["files"].as_array().unwrap().len(), 2);
+    let flac = mcp.call(
+        "daw_command",
+        &json!({"argv":[
+            "export","stems","Sesja łódzka/Flac","--format","flac","--name","NUL","--end","2"
+        ]}),
+        0,
+    );
+    let file = song
+        .0
+        .path()
+        .join(flac["data"]["files"][0]["path"].as_str().unwrap());
+    assert_eq!(file.extension().unwrap(), "flac");
+    assert!(file.is_file());
+    song.cli("humanize compare @c1 --start 0 --end 2 --out 'Sesja łódzka/CLI'");
+    song.cli("render 'Sesja łódzka/Mix.wav' --end 2");
+    let mix = folder.join("Mix.wav");
+    let original = std::fs::read(&mix).unwrap();
+    mcp.call(
+        "daw_command",
+        &json!({"argv":["render","Sesja łódzka/Mix.wav","--end","1"]}),
+        30,
+    );
+    assert_eq!(std::fs::read(mix).unwrap(), original);
+    mcp.call(
+        "daw_command",
+        &json!({"argv":["export","stems","Sesja łódzka/Stems"]}),
+        30,
+    );
+    mcp.call("daw_humanize", &args, 30);
+    assert_eq!(folder.join("Stems").read_dir().unwrap().count(), 2);
+    assert_eq!(folder.join("A B").read_dir().unwrap().count(), 3);
+    assert_eq!(folder.join("CLI").read_dir().unwrap().count(), 3);
+    assert_eq!(folder.read_dir().unwrap().count(), 5);
+}
+
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 #[test]
 fn compare_publishes_three_distinct_level_matched_takes_without_editing() {
     let song = Song::new();

@@ -10,8 +10,8 @@
 //! - **Older macOS and other Unix (BSD)**: waiting spins with `yield` and then
 //!   sleeps in 50 µs steps until the word changes or the timeout expires;
 //!   waking is a no-op. Correct but costs latency and some CPU.
-//! - **Windows**: not used (the sandbox is Unix-only; `WaitOnAddress` is
-//!   process-local, named events would be needed).
+//! - **Windows**: the region owns one named auto-reset event per direction.
+//!   `WaitOnAddress` only works within a single process.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
@@ -148,7 +148,125 @@ pub(crate) fn wake(word: &AtomicU32) {
 	}
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+pub(super) use win::Event;
+
+#[cfg(windows)]
+mod win {
+	use std::io;
+	use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+	use std::ptr::null;
+	use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+	use windows_sys::Win32::System::Threading::{
+		CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateEventW, CreateWaitableTimerExW,
+		EVENT_MODIFY_STATE, INFINITE, OpenEventW, SYNCHRONIZATION_SYNCHRONIZE, SetEvent,
+		SetWaitableTimer, TIMER_MODIFY_STATE, WaitForMultipleObjects, WaitForSingleObject,
+	};
+
+	use super::{AtomicU32, Duration, Ordering};
+
+	pub struct Event {
+		handle: OwnedHandle,
+		// Only the host's ack waiter has sub-millisecond deadlines.
+		timer: Option<OwnedHandle>,
+	}
+
+	impl Event {
+		pub fn pair(name: &str, create: bool) -> Result<(Self, Self), String> {
+			let request = Self::named(&format!("{name}.req"), create)?;
+			let mut ack = Self::named(&format!("{name}.ack"), create)?;
+			if create {
+				// Windows 10 1803+. A private, one-shot synchronization timer avoids
+				// changing the system clock resolution for the 500 µs realtime wait.
+				// SAFETY: default security, no name, non-inheritable handle.
+				let timer = unsafe {
+					CreateWaitableTimerExW(
+						null(),
+						null(),
+						CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+						SYNCHRONIZATION_SYNCHRONIZE | TIMER_MODIFY_STATE,
+					)
+				};
+				if !timer.is_null() {
+					// SAFETY: fresh handle from the successful creation above.
+					ack.timer = Some(unsafe { OwnedHandle::from_raw_handle(timer) });
+				}
+			}
+			Ok((request, ack))
+		}
+
+		fn named(name: &str, create: bool) -> Result<Self, String> {
+			let wide: Vec<_> = name.encode_utf16().chain([0]).collect();
+			// SAFETY: valid NUL-terminated name and default security. The event
+			// starts unsignaled and atomically resets when a waiter consumes it.
+			let handle = unsafe {
+				if create {
+					CreateEventW(null(), 0, 0, wide.as_ptr())
+				} else {
+					OpenEventW(
+						SYNCHRONIZATION_SYNCHRONIZE | EVENT_MODIFY_STATE,
+						0,
+						wide.as_ptr(),
+					)
+				}
+			};
+			if handle.is_null() {
+				return Err(format!(
+					"cannot {} sandbox event: {}",
+					if create { "create" } else { "open" },
+					io::Error::last_os_error()
+				));
+			}
+			// SAFETY: check immediately after CreateEventW, before any other OS call.
+			let exists = create && unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+			// SAFETY: we own the returned handle, including on a name collision.
+			let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
+			if exists {
+				return Err("sandbox event name already in use".into());
+			}
+			Ok(Self {
+				handle,
+				timer: None,
+			})
+		}
+
+		pub fn wake(&self) {
+			// SAFETY: our event handle stays live for this call. SetEvent latches
+			// a wake even if it races the sequence check before the kernel wait.
+			unsafe { SetEvent(self.handle.as_raw_handle()) };
+		}
+
+		pub fn wait(&self, word: &AtomicU32, current: u32, timeout: Duration) {
+			if word.load(Ordering::Acquire) != current || timeout.is_zero() {
+				return;
+			}
+			let event = self.handle.as_raw_handle();
+			let nanos = timeout.as_nanos();
+			let ms = nanos.div_ceil(1_000_000).min(u128::from(INFINITE - 1)) as u32;
+			// A stale signal (e.g. the caller observed the sequence while spinning)
+			// is a harmless spurious wake. Never reset manually or restart a timeout.
+			if let Some(timer) = &self.timer {
+				let handles = [event, timer.as_raw_handle()];
+				// Negative due time = relative interval in 100 ns units. Rearming
+				// replaces any previous deadline and clears the timer's signal.
+				let due = -(nanos.div_ceil(100).min(i64::MAX as u128) as i64);
+				// SAFETY: live handles and stack values, no completion callback.
+				// Keep a finite timeout even if the timer never fires.
+				unsafe {
+					if SetWaitableTimer(handles[1], &due, 0, None, null(), 0) != 0 {
+						WaitForMultipleObjects(2, handles.as_ptr(), 0, ms);
+						return;
+					}
+				}
+			}
+			// SAFETY: the event stays open. Older Windows has millisecond timeout
+			// granularity, but the event can still wake us immediately.
+			unsafe { WaitForSingleObject(event, ms) };
+		}
+	}
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
 fn poll_wait(word: &AtomicU32, current: u32, timeout: Duration) {
 	let start = std::time::Instant::now();
 	let mut round = 0u32;
@@ -162,15 +280,52 @@ fn poll_wait(word: &AtomicU32, current: u32, timeout: Duration) {
 	}
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 pub(crate) fn wait(word: &AtomicU32, current: u32, timeout: Duration) {
 	poll_wait(word, current, timeout);
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 pub(crate) fn wake(_word: &AtomicU32) {}
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
+mod tests {
+	use super::*;
+	use crate::sandbox::shm::Region;
+	use std::time::Instant;
+
+	#[test]
+	fn events_latch_one_wake_and_time_out() {
+		let host = Region::create(4096).unwrap();
+		let child = Region::open(host.name()).unwrap();
+		let long = Duration::from_secs(5);
+		let start = Instant::now();
+		// Different sequence and zero duration both short-circuit the wait.
+		host.wait_ack(1, long);
+		child.wait_request(1, long);
+		host.wait_ack(0, Duration::ZERO);
+		// A wake before the wait is retained. Multiple wakes coalesce.
+		host.wake_request();
+		host.wake_request();
+		child.wait_request(0, long);
+		child.wake_ack();
+		child.wake_ack();
+		host.wait_ack(0, long);
+		assert!(start.elapsed() < Duration::from_secs(2));
+
+		// Both signals were consumed. Allow for the system timer's tick.
+		let start = Instant::now();
+		child.wait_request(0, Duration::from_millis(40));
+		assert!(start.elapsed() >= Duration::from_millis(15));
+		let start = Instant::now();
+		host.wait_ack(0, Duration::from_millis(40));
+		assert!(start.elapsed() >= Duration::from_millis(15));
+		host.wait_ack(0, Duration::from_micros(500));
+		assert!(start.elapsed() < Duration::from_secs(2));
+	}
+}
+
+#[cfg(all(test, not(windows)))]
 mod tests {
 	use super::*;
 	use std::sync::Arc;

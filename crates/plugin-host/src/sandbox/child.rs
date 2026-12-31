@@ -1,9 +1,10 @@
 //! The sandbox child: hosts one plugin in-process (with the regular
 //! [`crate::instantiate_with_mode`] path) and serves the host through shared
-//! memory (audio) and the stdin/stdout control channel.
+//! memory (audio) and control pipes.
 //!
-//! Threads: the process main thread runs the control loop; a dedicated
-//! `cadenza-sandbox-audio` thread waits on the request futex and processes
+//! The process main thread runs the control loop (a worker on macOS, where
+//! AppKit needs the process main thread). A dedicated
+//! `cadenza-sandbox-audio` thread waits for audio requests and processes
 //! blocks; the plugin's own main thread (`cadenza-plugin-main`, as in any
 //! host process) owns the instance and runs its editor and event loop. The
 //! host never overlaps a processor control request with an audio request
@@ -15,8 +16,8 @@
 //! reach the host through a wait-free ring, and parameter flushes happen on
 //! the audio thread in `process`/`idle`). The audio thread is promoted to
 //! realtime scheduling before it serves anything (see `rt.rs`). Losing the
-//! host (stdin EOF, or `PR_SET_PDEATHSIG` on Linux) ends the process
-//! immediately.
+//! host (stdin EOF, `PR_SET_PDEATHSIG` on Linux or a signalled process
+//! handle on Windows) ends the process immediately.
 
 use std::ffi::OsString;
 use std::io::Write;
@@ -41,7 +42,7 @@ struct Args {
 	shm: String,
 	parent: u32,
 	core_dumps: bool,
-	/// `SCHED_FIFO` priority for the audio thread in realtime mode (0: none).
+	/// Audio thread priority in realtime mode (0 disables promotion).
 	rt_priority: u32,
 }
 
@@ -67,6 +68,12 @@ fn parse_args(mut args: impl Iterator<Item = OsString>) -> Option<Args> {
 fn exit_now(code: i32) -> ! {
 	// Skip destructors and atexit handlers: unloading plugins is a common
 	// source of crashes and hangs, and the host only needs the process gone.
+	#[cfg(windows)]
+	{
+		use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+		// SAFETY: terminate this process without calling plugin DLL detach handlers.
+		unsafe { TerminateProcess(GetCurrentProcess(), code as u32) };
+	}
 	// SAFETY: `_exit` never returns and is always safe to call.
 	unsafe { libc::_exit(code) }
 }
@@ -108,8 +115,81 @@ fn harden(args: &Args) -> Result<std::fs::File, String> {
 	}
 }
 
+#[cfg(windows)]
+fn harden(args: &Args) -> Result<std::fs::File, String> {
+	use std::io::Read;
+	use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+	use windows_sys::Win32::Foundation::{
+		DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE_FLAG_INHERIT, SetHandleInformation,
+	};
+	use windows_sys::Win32::System::Diagnostics::Debug::{
+		GetErrorMode, SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SetErrorMode,
+	};
+	use windows_sys::Win32::System::Threading::{
+		GetCurrentProcess, INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+	};
+
+	let error = || std::io::Error::last_os_error().to_string();
+	// SAFETY: process-local settings. Keep inherited flags and avoid modal
+	// fault dialogs during unattended renders and crash tests.
+	unsafe {
+		let mut mode = GetErrorMode() | SEM_FAILCRITICALERRORS;
+		if !args.core_dumps {
+			mode |= SEM_NOGPFAULTERRORBOX;
+		}
+		SetErrorMode(mode);
+	}
+
+	// EOF alone cannot help if the plugin hangs during loading or a control
+	// call. Watch a handle to the actual parent, never a periodically polled pid.
+	// SAFETY: ask only for wait access, without inheritance.
+	let parent = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, args.parent) };
+	if parent.is_null() {
+		return Err(format!("cannot watch the sandbox host: {}", error()));
+	}
+	// SAFETY: OpenProcess returned a new, non-null handle owned by this process.
+	let parent = unsafe { OwnedHandle::from_raw_handle(parent) };
+	std::thread::Builder::new()
+		.name("cadenza-sandbox-parent".into())
+		.spawn(move || {
+			// SAFETY: this thread owns the handle throughout the wait.
+			unsafe { WaitForSingleObject(parent.as_raw_handle(), INFINITE) };
+			exit_now(0)
+		})
+		.map_err(|e| format!("cannot watch the sandbox host: {e}"))?;
+
+	let mut stdin = std::io::stdin();
+	// SAFETY: stdin is the request pipe. Do not pass it on to subprocesses.
+	if unsafe { SetHandleInformation(stdin.as_raw_handle(), HANDLE_FLAG_INHERIT, 0) } == 0 {
+		return Err(format!("cannot protect the request pipe: {}", error()));
+	}
+	let mut bytes = [0; 8];
+	stdin.read_exact(&mut bytes).map_err(|e| e.to_string())?;
+	let source = usize::try_from(u64::from_le_bytes(bytes)).map_err(|e| e.to_string())?;
+	let mut reply = std::ptr::null_mut();
+	// SAFETY: never assume ownership of an integer read from stdin. Ask the
+	// kernel for a fresh, non-inheritable handle. The original, also private,
+	// is process-scoped and closes on exit with the mapping and events.
+	let ok = unsafe {
+		let this = GetCurrentProcess();
+		DuplicateHandle(
+			this,
+			source as _,
+			this,
+			&mut reply,
+			0,
+			0,
+			DUPLICATE_SAME_ACCESS,
+		)
+	};
+	if ok == 0 {
+		return Err(format!("invalid sandbox reply pipe: {}", error()));
+	}
+	// SAFETY: the successful duplication transferred ownership to us.
+	Ok(unsafe { std::fs::File::from_raw_handle(reply) })
+}
+
 /// Entry point of the `cadenza-plugin-sandbox` executable.
-#[cfg(unix)]
 pub fn run(args: impl Iterator<Item = OsString>) -> ExitCode {
 	let Some(args) = parse_args(args) else {
 		eprintln!(
@@ -287,12 +367,6 @@ fn handle_editor(editor: &PluginEditor, request: Request) -> Reply {
 	}
 }
 
-#[cfg(not(unix))]
-pub fn run(_args: impl Iterator<Item = OsString>) -> ExitCode {
-	eprintln!("Agent DAW plugin sandbox: sandboxed hosting is not implemented on this OS yet");
-	ExitCode::from(2)
-}
-
 fn lock(p: &Mutex<Box<dyn Processor>>) -> MutexGuard<'_, Box<dyn Processor>> {
 	p.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -395,7 +469,7 @@ fn audio_loop(region: &Region, layout: Layout, processor: &Mutex<Box<dyn Process
 	let mut last = ack.load(Ordering::Acquire);
 	loop {
 		if !sync::spin_until_changed(req, last, 2_000) {
-			sync::wait(req, last, Duration::from_secs(1));
+			region.wait_request(last, Duration::from_secs(1));
 			continue;
 		}
 		let seq = req.load(Ordering::Acquire);
@@ -459,6 +533,77 @@ fn audio_loop(region: &Region, layout: Layout, processor: &Mutex<Box<dyn Process
 			}
 		}
 		ack.store(seq, Ordering::Release);
-		sync::wake(ack);
+		region.wake_ack();
+	}
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+	use super::*;
+	use std::io::Read;
+	use std::os::windows::io::AsRawHandle;
+	use std::process::{Command, Stdio};
+	use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+	use windows_sys::Win32::System::Threading::WaitForSingleObject;
+
+	#[test]
+	fn private_replies_and_parent_exit() {
+		const ROLE: &str = "CADENZA_TEST_SANDBOX_PARENT";
+		if let Ok(role) = std::env::var(ROLE) {
+			if role == "host" {
+				// Stand-in for a host that will exit while the plugin is busy.
+				let _ = std::io::stdin().read(&mut [0]);
+				return;
+			}
+			let mut out = harden(&Args {
+				parent: role.parse().unwrap(),
+				shm: String::new(),
+				core_dumps: false,
+				rt_priority: 0,
+			})
+			.unwrap();
+			let req: Envelope<Request> = read_frame(&mut std::io::stdin()).unwrap();
+			std::io::stdout().write_all(b"plugin log\n").unwrap();
+			write_frame(
+				&mut out,
+				&Envelope {
+					id: req.id,
+					body: Reply::default(),
+				},
+			)
+			.unwrap();
+			// No more pipe reads. Only the parent watcher can wake us.
+			std::thread::sleep(Duration::from_secs(15));
+			panic!("sandbox outlived its parent");
+		}
+
+		let spawn = |role: &str| {
+			Command::new(std::env::current_exe().unwrap())
+				.args([
+					"--exact",
+					"sandbox::child::tests::private_replies_and_parent_exit",
+				])
+				.env(ROLE, role)
+				.stdin(Stdio::piped())
+				.stdout(Stdio::piped())
+				.spawn()
+				.unwrap()
+		};
+		let mut host = spawn("host");
+		let mut child = spawn(&host.id().to_string());
+		let pipes = super::super::Pipes::open(&mut child).unwrap();
+		pipes
+			.request(Request::EditorPoll, Duration::from_secs(5))
+			.unwrap();
+		// Waiting closes the fake host's stdin. The request pipe remains open.
+		assert!(host.wait().unwrap().success());
+		// SAFETY: the test owns the process handle throughout the bounded wait.
+		let exited = unsafe { WaitForSingleObject(child.as_raw_handle(), 5000) } == WAIT_OBJECT_0;
+		if !exited {
+			let _ = child.kill();
+		}
+		let output = child.wait_with_output().unwrap();
+		assert!(exited && output.status.success());
+		assert!(String::from_utf8_lossy(&output.stdout).contains("plugin log"));
 	}
 }

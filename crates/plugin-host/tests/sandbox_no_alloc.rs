@@ -3,8 +3,7 @@
 //! heap, including when the child crashes or hangs mid-stream. The child's
 //! allocations happen in another process and are not counted.
 
-// Plugin sandboxing is Unix-only (`SANDBOX_SUPPORTED`).
-#![cfg(unix)]
+#![cfg(any(unix, windows))]
 
 mod common;
 

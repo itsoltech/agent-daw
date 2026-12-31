@@ -488,7 +488,7 @@ pub struct AudioDeviceInfo {
 	pub sample_rates: Vec<u32>,
 }
 
-/// Output and input devices of the default host.
+/// Output and input devices of one audio host.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AudioDevices {
 	pub outputs: Vec<AudioDeviceInfo>,
@@ -504,37 +504,94 @@ pub(crate) fn device_name(device: &cpal::Device) -> String {
 		.unwrap_or_else(|_| "unknown device".into())
 }
 
-/// Lists the audio devices (empty lists when the audio system is unavailable).
+/// Lists devices on the host selected by [`crate::AUDIO_HOST_ENV`], or the native
+/// host. For diagnostics use [`audio_devices_for`] instead of accepting empty lists.
 pub fn audio_devices() -> AudioDevices {
-	let host = cpal::default_host();
-	let default_out = host.default_output_device().map(|d| device_name(&d));
-	let default_in = host.default_input_device().map(|d| device_name(&d));
+	audio_devices_for(None).unwrap_or_default()
+}
+
+fn devices(host: &cpal::Host) -> Result<cpal::Devices, EngineError> {
+	host.devices()
+		.map_err(|e| EngineError::Audio(format!("cannot list {} devices: {e}", host.id().name())))
+}
+
+fn supports(host: &cpal::Host, device: &cpal::Device, input: bool) -> bool {
+	// CPAL 0.18's JACK devices advertise configs in both directions but only
+	// accept a stream in their declared direction.
+	if host.id().name() == "JACK" {
+		return device.description().is_ok_and(|d| {
+			if input {
+				d.supports_input()
+			} else {
+				d.supports_output()
+			}
+		});
+	}
+	if input {
+		device.supports_input()
+	} else {
+		device.supports_output()
+	}
+}
+
+fn no_device(host: &cpal::Host, input: bool) -> EngineError {
+	let kind = if input { "input" } else { "output" };
+	let backend = host.id().name();
+	let hint = match backend {
+		"JACK" => ". Check the JACK client library and start the JACK server",
+		"ASIO" => ". Check the ASIO driver and close other applications using it",
+		_ if !input => return EngineError::NoOutputDevice,
+		_ => "",
+	};
+	EngineError::Audio(format!("no {backend} {kind} device available{hint}"))
+}
+
+/// Lists devices on the [selected host](crate::selected_audio_host). Call on a
+/// control thread, since probing devices can block or load third-party drivers.
+pub fn audio_devices_for(request: Option<&str>) -> Result<AudioDevices, EngineError> {
+	let host = crate::audio_host::open_host(request)?;
+	// ASIO has no system default. CPAL picks the first device of each direction.
+	// Do this during the single enumeration so drivers load only once.
+	let asio = host.id().name() == "ASIO";
+	// A WASAPI default-device handle differs from a specific endpoint even
+	// when they refer to the same hardware. Compare resolved endpoint IDs.
+	let (default_out, default_in) = if asio {
+		(None, None)
+	} else {
+		(
+			host.default_output_device().and_then(|d| d.id().ok()),
+			host.default_input_device().and_then(|d| d.id().ok()),
+		)
+	};
 	let mut out = AudioDevices::default();
-	if let Ok(devices) = host.output_devices() {
-		for d in devices {
-			let Ok(configs) = d.supported_output_configs() else {
-				continue;
-			};
-			out.outputs
-				.push(describe(&d, configs, default_out.as_deref()));
+	for d in devices(&host)? {
+		let id = d.id().ok();
+		if supports(&host, &d, false)
+			&& let Ok(configs) = d.supported_output_configs()
+		{
+			let default = (id.is_some() && default_out == id) || (asio && out.outputs.is_empty());
+			out.outputs.push(describe(&d, configs, default));
+		}
+		if supports(&host, &d, true)
+			&& let Ok(configs) = d.supported_input_configs()
+		{
+			let default = (id.is_some() && default_in == id) || (asio && out.inputs.is_empty());
+			out.inputs.push(describe(&d, configs, default));
 		}
 	}
-	if let Ok(devices) = host.input_devices() {
-		for d in devices {
-			let Ok(configs) = d.supported_input_configs() else {
-				continue;
-			};
-			out.inputs
-				.push(describe(&d, configs, default_in.as_deref()));
-		}
+	if out.outputs.is_empty()
+		&& out.inputs.is_empty()
+		&& matches!(host.id().name(), "JACK" | "ASIO")
+	{
+		return Err(no_device(&host, false));
 	}
-	out
+	Ok(out)
 }
 
 fn describe(
 	device: &cpal::Device,
 	configs: impl Iterator<Item = cpal::SupportedStreamConfigRange>,
-	default: Option<&str>,
+	is_default: bool,
 ) -> AudioDeviceInfo {
 	let name = device_name(device);
 	let mut channels = 0;
@@ -549,7 +606,7 @@ fn describe(
 	}
 	rates.sort_unstable();
 	AudioDeviceInfo {
-		is_default: default == Some(name.as_str()),
+		is_default,
 		name,
 		channels,
 		sample_rates: rates,
@@ -557,32 +614,25 @@ fn describe(
 }
 
 /// Finds an output (`input` false) or input device by exact name (`None`: the default).
-pub(crate) fn find_device(name: Option<&str>, input: bool) -> Result<cpal::Device, EngineError> {
-	let host = cpal::default_host();
+pub(crate) fn find_device(
+	host: &cpal::Host,
+	name: Option<&str>,
+	input: bool,
+) -> Result<cpal::Device, EngineError> {
 	let Some(name) = name else {
 		let d = if input {
 			host.default_input_device()
 		} else {
 			host.default_output_device()
 		};
-		return d.ok_or(if input {
-			EngineError::Audio("no audio input device available".into())
-		} else {
-			EngineError::NoOutputDevice
-		});
+		return d.ok_or_else(|| no_device(host, input));
 	};
-	let devices = if input {
-		host.input_devices().map(|d| d.collect::<Vec<_>>())
-	} else {
-		host.output_devices().map(|d| d.collect::<Vec<_>>())
-	}
-	.map_err(|e| EngineError::Audio(e.to_string()))?;
-	devices
-		.into_iter()
-		.find(|d| device_name(d) == name)
+	devices(host)?
+		.find(|d| device_name(d) == name && supports(host, d, input))
 		.ok_or_else(|| {
 			EngineError::Audio(format!(
-				"audio {} device '{name}' not found; pick another one in the audio settings",
+				"{} {} device '{name}' not found. Pick another one in the audio settings",
+				host.id().name(),
 				if input { "input" } else { "output" }
 			))
 		})
@@ -611,18 +661,34 @@ pub(crate) fn input_rings(channels: usize, sample_rate: u32) -> InputRingEnds {
 	((tx, stx), (rx, srx))
 }
 
-/// Opens input device `name` (`None`: the default), preferring `output_rate` and the
-/// output device's clock (`same_device`).
+/// Opens input on the output's host, preferring the same clock and rate.
 pub(crate) fn open_input(
+	host: &cpal::Host,
 	name: Option<&str>,
-	output_rate: u32,
-	output_device: &str,
+	output_device: &cpal::Device,
+	output_config: &cpal::StreamConfig,
 	stats: Arc<InputStats>,
 ) -> Result<OpenInput, EngineError> {
-	let device = find_device(name, true)?;
+	let backend = host.id().name();
+	let output_rate = output_config.sample_rate;
+	// ASIO allows one active driver. Enumerating inputs after opening an output
+	// can stop at the very first *other* driver, hiding the active interface.
+	let device = if backend == "ASIO" {
+		let driver = device_name(output_device);
+		if let Some(input) = name
+			&& input != driver
+		{
+			return Err(EngineError::Audio(format!(
+				"ASIO input '{input}' must use the same driver as output '{driver}'"
+			)));
+		}
+		output_device.clone()
+	} else {
+		find_device(host, name, true)?
+	};
 	let device_name = device_name(&device);
 	let audio = |e: &dyn std::fmt::Display| {
-		EngineError::Audio(format!("cannot open audio input '{device_name}': {e}"))
+		EngineError::Audio(format!("cannot open {backend} input '{device_name}': {e}"))
 	};
 	let supported = device
 		.supported_input_configs()
@@ -635,27 +701,34 @@ pub(crate) fn open_input(
 		None => device.default_input_config().map_err(|e| audio(&e))?,
 	};
 	let format = supported.sample_format();
-	let config: cpal::StreamConfig = supported.config();
+	let mut config = supported.config();
+	if backend == "ASIO" {
+		config.buffer_size = output_config.buffer_size;
+	}
+	if config.sample_rate == 0 || config.channels == 0 {
+		return Err(audio(&"driver reported zero sample rate or channels"));
+	}
 	let channels = config.channels as usize;
 	let ((tx, stx), (ring, stamps)) = input_rings(channels, config.sample_rate);
 	let stream = match format {
 		SampleFormat::F32 => build_input::<f32>(&device, &config, tx, stx, stats),
 		SampleFormat::I16 => build_input::<i16>(&device, &config, tx, stx, stats),
+		SampleFormat::I24 => build_input::<cpal::I24>(&device, &config, tx, stx, stats),
 		SampleFormat::I32 => build_input::<i32>(&device, &config, tx, stx, stats),
 		SampleFormat::U16 => build_input::<u16>(&device, &config, tx, stx, stats),
 		SampleFormat::F64 => build_input::<f64>(&device, &config, tx, stx, stats),
-		other => Err(EngineError::Audio(format!(
-			"unsupported input sample format {other}"
-		))),
-	}?;
+		other => return Err(audio(&format!("unsupported input sample format {other}"))),
+	}
+	.map_err(|e| audio(&e))?;
 	stream.play().map_err(|e| audio(&e))?;
-	let mode = if config.sample_rate == output_rate && device_name == output_device {
-		InputMode::Exact
-	} else {
-		InputMode::Adaptive {
-			ratio: f64::from(config.sample_rate) / f64::from(output_rate),
-		}
-	};
+	let mode =
+		if config.sample_rate == output_rate && (device == *output_device || backend == "JACK") {
+			InputMode::Exact
+		} else {
+			InputMode::Adaptive {
+				ratio: f64::from(config.sample_rate) / f64::from(output_rate),
+			}
+		};
 	Ok(OpenInput {
 		stream,
 		info: InputInfo {
@@ -675,42 +748,38 @@ fn build_input<T: SizedSample>(
 	mut ring: Producer<f32>,
 	mut stamps: Producer<InputStamp>,
 	stats: Arc<InputStats>,
-) -> Result<cpal::Stream, EngineError>
+) -> Result<cpal::Stream, cpal::Error>
 where
 	f32: FromSample<T>,
 {
 	let channels = config.channels as usize;
-	device
-		.build_input_stream(
-			*config,
-			move |data: &[T], info: &cpal::InputCallbackInfo| {
-				let frames = data.len() / channels.max(1);
-				let room = ring.slots() / channels.max(1);
-				let take = frames.min(room);
-				if take < frames {
-					stats
-						.overflow
-						.fetch_add((frames - take) as u64, Ordering::Relaxed);
-				}
-				if take == 0 {
-					return;
-				}
-				let capture = info.timestamp().capture;
-				let capture_ns = u64::try_from(capture.as_nanos()).unwrap_or(0);
-				let _ = stamps.push(InputStamp {
-					capture_ns,
-					frames: take as u32,
-				});
-				if let Ok(chunk) = ring.write_chunk_uninit(take * channels) {
-					chunk.fill_from_iter(
-						data[..take * channels].iter().map(|s| s.to_sample::<f32>()),
-					);
-				}
-			},
-			|_err| {},
-			None,
-		)
-		.map_err(|e| EngineError::Audio(e.to_string()))
+	device.build_input_stream(
+		*config,
+		move |data: &[T], info: &cpal::InputCallbackInfo| {
+			let frames = data.len() / channels.max(1);
+			let room = ring.slots() / channels.max(1);
+			let take = frames.min(room);
+			if take < frames {
+				stats
+					.overflow
+					.fetch_add((frames - take) as u64, Ordering::Relaxed);
+			}
+			if take == 0 {
+				return;
+			}
+			let capture = info.timestamp().capture;
+			let capture_ns = u64::try_from(capture.as_nanos()).unwrap_or(0);
+			let _ = stamps.push(InputStamp {
+				capture_ns,
+				frames: take as u32,
+			});
+			if let Ok(chunk) = ring.write_chunk_uninit(take * channels) {
+				chunk.fill_from_iter(data[..take * channels].iter().map(|s| s.to_sample::<f32>()));
+			}
+		},
+		|_err| {},
+		None,
+	)
 }
 
 #[cfg(test)]

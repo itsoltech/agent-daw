@@ -53,10 +53,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: linux
-          save-if: ${{ github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.event_name == 'push' }}
       - run: cargo fmt --all --check
       - name: Build Agent DAW with the desktop editor
-        run: cargo build --locked -p agent-daw --bins --features desktop,stretch,mp3
+        run: cargo build --locked -p agent-daw --bins --features desktop,stretch,mp3,audio-jack
+      - run: python3 tests/platform/smoke.py --bin target/debug/agent-daw
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --release --locked
 
@@ -92,6 +93,7 @@ jobs:
           shared-key: windows
       - name: Build Agent DAW with the desktop editor
         run: cargo build --locked -p agent-daw --bins --features desktop,stretch,mp3
+      - run: python tests/platform/smoke.py --bin target/debug/agent-daw.exe
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --release --locked --no-fail-fast
 
@@ -115,6 +117,7 @@ jobs:
           shared-key: macos
       - name: Build Agent DAW with the desktop editor
         run: cargo build --locked -p agent-daw --bins --features desktop,stretch,mp3
+      - run: python3 tests/platform/smoke.py --bin target/debug/agent-daw
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Check the Intel build
         run: cargo check --workspace --locked --target x86_64-apple-darwin

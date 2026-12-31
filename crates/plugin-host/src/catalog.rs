@@ -7,8 +7,8 @@ use std::time::{Duration, UNIX_EPOCH};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::descriptor::PluginDescriptor;
-use crate::discovery::find_plugin_files;
+use crate::descriptor::{PluginDescriptor, PluginFormat};
+use crate::discovery::{find_plugin_files, plugin_format};
 use crate::error::PluginError;
 use crate::scanner::{DEFAULT_SCAN_TIMEOUT, ScanFailure, scan_in_subprocess};
 
@@ -116,6 +116,36 @@ pub struct PluginCatalog {
 	timeout: Duration,
 }
 
+/// Why an existing project device cannot safely use a local plugin.
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum PluginResolutionError {
+	#[error("No installed copy with this format and ID. Install it and run scan_plugins.")]
+	Missing,
+	#[error("Multiple installed copies match. Keep only the intended copy and run scan_plugins.")]
+	Ambiguous(Vec<PathBuf>),
+	#[error(
+		"The saved file exists but has no matching scanned plugin. Check it and run scan_plugins."
+	)]
+	Unscanned,
+	#[error("Cannot verify '{}' against its scan. Check access and run scan_plugins.", .0.display())]
+	Unverified(PathBuf),
+}
+
+impl PluginDescriptor {
+	/// Check the project's storage format without loading any plugin code. Only
+	/// the plugin can verify the vendor-specific bytes inside this envelope.
+	pub fn validate_project_state(&self, encoded: &str) -> Result<(), String> {
+		let bytes = crate::decode_state(&self.id, encoded).map_err(|error| match error {
+			PluginError::State { reason, .. } => reason,
+			other => other.to_string(),
+		})?;
+		if self.format == PluginFormat::Vst3 {
+			crate::vst3::state::decode(&bytes)?;
+		}
+		Ok(())
+	}
+}
+
 /// Default cache location: `$XDG_CACHE_HOME/cadenza/plugins.json` (or
 /// `~/.cache/...`) on Linux, `~/Library/Caches/cadenza/plugins.json` on macOS,
 /// `%LOCALAPPDATA%\cadenza\plugins.json` on Windows.
@@ -181,7 +211,17 @@ impl PluginCatalog {
 		if !scanner_exe.is_file() {
 			return Err(PluginError::ScannerMissing(scanner_exe.to_path_buf()));
 		}
-		let files = find_plugin_files(roots);
+		// A catalog entry can outlive the scanning process's working directory.
+		let roots = roots
+			.iter()
+			.map(|root| {
+				std::path::absolute(root).map_err(|e| PluginError::Scan {
+					path: root.clone(),
+					reason: e.to_string(),
+				})
+			})
+			.collect::<Result<Vec<_>, _>>()?;
+		let files = find_plugin_files(&roots);
 		let mut report = ScanReport {
 			files_found: files.len(),
 			..Default::default()
@@ -253,7 +293,7 @@ impl PluginCatalog {
 			.data
 			.files
 			.keys()
-			.filter(|p| !p.exists() || (under_roots(p) && !files.contains(p)))
+			.filter(|p| !p.is_absolute() || !p.exists() || (under_roots(p) && !files.contains(p)))
 			.cloned()
 			.collect();
 		for p in gone {
@@ -272,19 +312,71 @@ impl PluginCatalog {
 		self.data.files.values().flat_map(|f| f.plugins.iter())
 	}
 
-	/// The plugin with the given id (first match if several files provide it).
+	/// Catalog metadata only. An id shared by multiple descriptors needs a format or path.
 	pub fn find(&self, id: &str) -> Option<&PluginDescriptor> {
-		self.descriptors().find(|d| d.id == id)
+		let mut matches = self.descriptors().filter(|d| d.id == id);
+		let first = matches.next()?;
+		matches.next().is_none().then_some(first)
 	}
 
-	/// The plugin with the given id, preferring the copy at `path` (as stored
-	/// in a project) and falling back to any file that provides the id.
+	/// Metadata lookup for editors. Infer the format from the saved file extension.
+	/// For loading code or rewriting a path use [`Self::resolve_project_plugin`].
 	pub fn find_at(&self, id: &str, path: &Path) -> Option<&PluginDescriptor> {
-		self.data
-			.files
-			.get(path)
-			.and_then(|f| f.plugins.iter().find(|d| d.id == id))
-			.or_else(|| self.find(id))
+		let format = plugin_format(path)?;
+		if let Some(file) = self.data.files.get(path) {
+			return file
+				.plugins
+				.iter()
+				.find(|d| d.id == id && d.format == format && d.path == path);
+		}
+		self.resolve_project_plugin(format, id, path).ok()
+	}
+
+	/// Prefer the scanned file saved in the project. Only a *missing* file permits
+	/// relocation, and then only to a single installed copy with the exact format
+	/// and ID. Never load a plugin to identify it. A changed binary needs a rescan.
+	pub fn resolve_project_plugin(
+		&self,
+		format: PluginFormat,
+		id: &str,
+		path: &Path,
+	) -> Result<&PluginDescriptor, PluginResolutionError> {
+		use PluginResolutionError::*;
+		if id.trim().is_empty() {
+			return Err(Missing);
+		}
+		let exists = |p: &Path| p.try_exists().map_err(|_| Unverified(p.to_owned()));
+		let exact = exists(path)?;
+		let mut matches = Vec::new();
+		for (file, scan) in &self.data.files {
+			if exact && file != path {
+				continue;
+			}
+			for desc in scan
+				.plugins
+				.iter()
+				.filter(|p| p.format == format && p.id == id)
+			{
+				if !exact && !exists(file)? {
+					continue;
+				}
+				if !file.is_absolute()
+					|| desc.path != *file
+					|| plugin_format(file) != Some(format)
+					|| self.data.blocked.contains_key(file)
+					|| FileStamp::of(file) != Some(scan.stamp)
+				{
+					return Err(Unverified(file.clone()));
+				}
+				matches.push(desc);
+			}
+		}
+		match matches.as_slice() {
+			[] if exact => Err(Unscanned),
+			[] => Err(Missing),
+			[only] => Ok(*only),
+			_ => Err(Ambiguous(matches.iter().map(|d| d.path.clone()).collect())),
+		}
 	}
 
 	/// Like [`PluginCatalog::find`], with an LLM-actionable error.

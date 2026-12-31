@@ -2456,3 +2456,5 @@
 "Velocity RMS" = "ベロシティRMS"
 "Whole clip" = "クリップ全体"
 "{n} of {total} changed" = "{total} 個中 {n} 個を変更"
+"Audio driver" = "オーディオドライバー"
+"Relink plugins" = "プラグインを再リンク"

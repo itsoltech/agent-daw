@@ -22,7 +22,7 @@ use crate::clap::ClapState;
 use crate::error::PluginError;
 use crate::vst3::Vst3State;
 
-/// The instance whose editor an X11 window holds.
+/// The instance whose editor a platform window holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Owner {
 	Clap(u64),
@@ -32,31 +32,31 @@ pub(crate) enum Owner {
 /// Windowing state of the main thread.
 #[derive(Default)]
 pub(crate) struct GuiState {
-	#[cfg(all(unix, not(target_os = "macos")))]
-	display: Option<std::rc::Rc<crate::editor::x11::Display>>,
+	#[cfg(any(unix, windows))]
+	display: Option<std::rc::Rc<crate::editor::platform::Display>>,
 	/// Our top-level editor windows.
 	pub windows: HashMap<u32, Owner>,
 }
 
 impl GuiState {
-	/// The X server connection, opened on first use.
-	#[cfg(all(unix, not(target_os = "macos")))]
-	pub fn display(&mut self) -> Result<std::rc::Rc<crate::editor::x11::Display>, String> {
+	/// The native window backend, opened on first use.
+	#[cfg(any(unix, windows))]
+	pub fn display(&mut self) -> Result<std::rc::Rc<crate::editor::platform::Display>, String> {
 		if let Some(d) = &self.display {
 			return Ok(d.clone());
 		}
-		let d = std::rc::Rc::new(crate::editor::x11::Display::connect()?);
+		let d = std::rc::Rc::new(crate::editor::platform::Display::connect()?);
 		self.display = Some(d.clone());
 		Ok(d)
 	}
 
-	#[cfg(all(unix, not(target_os = "macos")))]
-	pub fn connected(&self) -> Option<std::rc::Rc<crate::editor::x11::Display>> {
+	#[cfg(any(unix, windows))]
+	pub fn connected(&self) -> Option<std::rc::Rc<crate::editor::platform::Display>> {
 		self.display.clone()
 	}
 
 	/// Drops a broken connection (the next editor reconnects).
-	#[cfg(all(unix, not(target_os = "macos")))]
+	#[cfg(any(unix, windows))]
 	pub fn forget_display(&mut self) {
 		self.display = None;
 	}
@@ -94,8 +94,33 @@ impl MainThread {
 	}
 }
 
+static THREAD: OnceLock<MainThread> = OnceLock::new();
+
+/// AppKit must own the first thread of each macOS plugin process. Run the
+/// synchronous control pipe reader on a worker and dispatch plugin jobs here.
+/// No change to the audio worker or to the host application's eframe loop.
+#[cfg(target_os = "macos")]
+pub(crate) fn sandbox_main(
+	control: impl FnOnce() -> std::process::ExitCode + Send + 'static,
+) -> std::process::ExitCode {
+	let (tx, rx) = mpsc::channel();
+	let (read, write) = wake_pipe().expect("create plugin event pipe");
+	if THREAD
+		.set(MainThread {
+			jobs: tx,
+			wake: write,
+		})
+		.is_err()
+	{
+		eprintln!("plugin thread already active before entering sandbox");
+		return std::process::ExitCode::FAILURE;
+	}
+	let worker = std::thread::spawn(control);
+	run(rx, read, || worker.is_finished());
+	worker.join().unwrap_or(std::process::ExitCode::FAILURE)
+}
+
 fn main_thread() -> &'static MainThread {
-	static THREAD: OnceLock<MainThread> = OnceLock::new();
 	THREAD.get_or_init(|| {
 		let (tx, rx) = mpsc::channel::<Job>();
 		#[cfg(unix)]
@@ -103,7 +128,7 @@ fn main_thread() -> &'static MainThread {
 			let (read, write) = wake_pipe().expect("create the plugin main thread wake-up pipe");
 			std::thread::Builder::new()
 				.name("cadenza-plugin-main".into())
-				.spawn(move || run(rx, read))
+				.spawn(move || run(rx, read, || false))
 				.expect("spawn plugin main thread");
 			MainThread {
 				jobs: tx,
@@ -170,16 +195,30 @@ fn service(state: &mut MainState) {
 }
 
 #[cfg(unix)]
-fn run(rx: Receiver<Job>, wake: std::os::fd::OwnedFd) {
+fn run(rx: Receiver<Job>, wake: std::os::fd::OwnedFd, finished: impl Fn() -> bool) {
 	use std::os::fd::AsRawFd;
 	let mut state = MainState::default();
 	let mut fds: Vec<libc::pollfd> = Vec::new();
 	let mut owners = Vec::new();
-	loop {
-		if !run_jobs(&rx, &mut state) {
+	while !finished() {
+		let mut tick = || {
+			#[cfg(target_os = "macos")]
+			if state.gui.connected().is_some() {
+				crate::editor::platform::pump_events();
+			}
+			if !run_jobs(&rx, &mut state) {
+				return false;
+			}
+			service(&mut state);
+			true
+		};
+		#[cfg(target_os = "macos")]
+		let running = objc2::rc::autoreleasepool(|_| tick());
+		#[cfg(not(target_os = "macos"))]
+		let running = tick();
+		if !running {
 			break;
 		}
-		service(&mut state);
 		let now = Instant::now();
 		let timeout = crate::editor::next_deadline(&state)
 			.map_or(CALLBACK_POLL, |t| t.saturating_duration_since(now))

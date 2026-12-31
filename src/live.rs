@@ -9,8 +9,9 @@ use anyhow::{Context, Result, bail, ensure};
 use cadenza_core::{ClipId, Tick, TrackId};
 use cadenza_engine::{
     AudioConfig, AudioDeviceInfo, AudioDevices, EngineError, MetronomeSettings, MidiItem, MidiPort,
-    Player, RecordOptions, RecordSetup, RecordTrack, Recording, audio_devices, find_midi_input,
-    midi_input_ports, record_commands,
+    Player, RecordOptions, RecordSetup, RecordTrack, Recording, audio_devices_for,
+    available_audio_hosts, default_audio_host, find_midi_input, midi_input_ports, record_commands,
+    selected_audio_host,
 };
 use cadenza_model::{
     ClipContent, Command, Device, MonitorMode, Project, Track, TrackInput, TrackKind,
@@ -24,10 +25,7 @@ pub async fn run(ctx: &mut crate::Context, args: &[String]) -> Result<Value> {
         .split_first()
         .context("expected devices, play or record")?;
     if verb == "devices" {
-        Args::parse(rest, &[])?.check(0, &[])?;
-        return Ok(
-            tokio::task::spawn_blocking(|| devices(audio_devices(), midi_input_ports())).await?,
-        );
+        return list_devices(rest).await;
     }
 
     let job = Job::parse(verb, rest, ctx.project(), &ctx.refs, &ctx.home)?;
@@ -46,8 +44,12 @@ pub async fn run(ctx: &mut crate::Context, args: &[String]) -> Result<Value> {
             }
         }
         let port = job.midi.as_deref().map(find_midi_input).transpose()?;
-        let mut player = Player::open(&job.config)
-            .map_err(|e| error(20, format!("{e}. Use 'devices' to list available outputs.")))?;
+        let mut player = Player::open(&job.config).map_err(|e| {
+            error(
+                20,
+                format!("{e}. Use 'devices --hosts' to check hosts and 'devices' to list outputs."),
+            )
+        })?;
         player.set_plugins(plugins);
         player.set_hosting(hosting);
         if let Some(port) = port {
@@ -77,7 +79,57 @@ pub async fn run(ctx: &mut crate::Context, args: &[String]) -> Result<Value> {
     Ok(result.data)
 }
 
-fn devices(audio: AudioDevices, ports: Result<Vec<MidiPort>, EngineError>) -> Value {
+async fn list_devices(rest: &[String]) -> Result<Value> {
+    let args = Args::parse(rest, &["--hosts"])?;
+    args.check(0, &["--host", "--hosts"])?;
+    ensure!(args.all("--host").len() <= 1, "duplicate --host");
+    ensure!(args.all("--hosts").len() <= 1, "duplicate --hosts");
+    if args.has("--hosts") {
+        ensure!(!args.has("--host"), "choose --hosts or --host NAME");
+        // Discovery should work even if an old environment setting is invalid,
+        // no audio device is attached, or the MIDI subsystem is unavailable.
+        let hosts = available_audio_hosts();
+        let default = default_audio_host();
+        let mut warnings = Vec::new();
+        let selected = match selected_audio_host(None) {
+            Ok(host) => Some(host),
+            Err(error) => {
+                warnings.push(error.to_string());
+                None
+            }
+        };
+        let mut lines: Vec<_> = hosts
+            .iter()
+            .map(|&name| {
+                let native = if name == default { " (default)" } else { "" };
+                let active = if selected == Some(name) {
+                    " (selected)"
+                } else {
+                    ""
+                };
+                format!("{name}{native}{active}")
+            })
+            .collect();
+        lines.extend(warnings.iter().cloned());
+        return Ok(json!({
+            "audio_hosts": hosts, "default_audio_host": default, "audio_host": selected,
+            "warnings": warnings, "text": lines.join("\n")
+        }));
+    }
+    let requested = args.get("--host");
+    ensure!(
+        requested.is_none_or(|s| !s.trim().is_empty()),
+        "empty --host"
+    );
+    let host = selected_audio_host(requested).map_err(|e| error(20, e.to_string()))?;
+    tokio::task::spawn_blocking(move || {
+        let audio = audio_devices_for(Some(host)).map_err(|e| error(20, e.to_string()))?;
+        Ok(devices(host, audio, midi_input_ports()))
+    })
+    .await?
+}
+
+fn devices(host: &str, audio: AudioDevices, ports: Result<Vec<MidiPort>, EngineError>) -> Value {
     let mut text = Vec::new();
     let mut warnings = Vec::new();
     let mut list = |kind: &str, devices: &[AudioDeviceInfo]| {
@@ -114,7 +166,9 @@ fn devices(audio: AudioDevices, ports: Result<Vec<MidiPort>, EngineError>) -> Va
         text.push("MIDI: none".into());
     }
     text.extend(warnings.iter().cloned());
-    json!({"outputs": outputs, "inputs": inputs, "midi_inputs": midi,
+    json!({"audio_host": host, "audio_hosts": available_audio_hosts(),
+           "default_audio_host": default_audio_host(),
+           "outputs": outputs, "inputs": inputs, "midi_inputs": midi,
            "warnings": warnings, "text": text.join("\n")})
 }
 
@@ -193,6 +247,7 @@ fn audio_config(args: &Args<'_>, input_enabled: bool) -> Result<AudioConfig> {
         "--buffer must be 1..65536 frames"
     );
     Ok(AudioConfig {
+        host: args.get("--host").map(String::from),
         input_enabled,
         input: args.get("--input").map(String::from),
         output: args.get("--output").map(String::from),
@@ -272,6 +327,7 @@ impl Job {
         let mut flags = vec![
             "--at",
             "--seconds",
+            "--host",
             "--output",
             "--midi",
             "--track",
@@ -448,7 +504,8 @@ impl Job {
         warnings.extend(player.plugin_crashes().into_iter().map(|c| c.message));
         let mut data = json!({
             "at": self.start.beats(), "end": self.end.beats(), "seconds": self.seconds,
-            "output": player.output_device(), "sample_rate": rate, "xruns": xruns,
+            "audio_host": player.audio_host(), "output": player.output_device(),
+            "sample_rate": rate, "xruns": xruns,
             "midi_input": player.midi_input(), "dropped_midi_events": lost,
             "input": player.input_info().map(|info| &info.device),
         });
@@ -613,12 +670,16 @@ mod tests {
             sample_rates: vec![48000],
         };
         let result = devices(
+            default_audio_host(),
             AudioDevices {
                 inputs: vec![],
                 outputs: vec![output],
             },
             Err(EngineError::Midi("unavailable".into())),
         );
+        assert_eq!(result["audio_host"], default_audio_host());
+        assert_eq!(result["audio_hosts"], json!(available_audio_hosts()));
+        assert_eq!(result["default_audio_host"], default_audio_host());
         assert_eq!(result["outputs"][0]["default"], true);
         assert_eq!(result["outputs"][0]["sample_rates"], json!([48000]));
         assert_eq!(result["midi_inputs"], json!([]));
@@ -629,6 +690,7 @@ mod tests {
                 .contains("unavailable")
         );
         let result = devices(
+            default_audio_host(),
             AudioDevices::default(),
             Ok(vec![MidiPort {
                 index: 3,
@@ -639,6 +701,32 @@ mod tests {
             result["midi_inputs"][0],
             json!({"index": 3, "name": "Keys"})
         );
+        assert_eq!(result["text"], "output: none\ninput: none\nMIDI 3  Keys");
+    }
+
+    #[tokio::test]
+    async fn host_discovery_and_invalid_options_need_no_devices() -> Result<()> {
+        let result = list_devices(&["--hosts".into()]).await?;
+        assert_eq!(result["audio_hosts"][0], default_audio_host());
+        assert!(result["text"].as_str().unwrap().contains("(default)"));
+        let err = list_devices(&["--host=unknown-backend".into()])
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("unknown-backend"));
+        assert!(err.to_string().contains(default_audio_host()));
+        for args in [
+            "--host=",
+            "--host",
+            "--hosts --host default",
+            "--host default --host default",
+            "--hosts --hosts",
+            "--hosts=x",
+            "extra",
+        ] {
+            let words: Vec<_> = args.split_whitespace().map(String::from).collect();
+            assert!(list_devices(&words).await.is_err(), "{args}");
+        }
+        Ok(())
     }
 
     #[test]
@@ -647,10 +735,11 @@ mod tests {
         let mut project = Project::new("Live");
         project.tempo.set_point(Tick::from_beats(2.0), 60.0);
         let job = parse(
-            "record --at 1.5 --seconds 0.75 --name Pair --input Interface --output Monitors --channel 2 --stereo",
+            "record --host default --at 1.5 --seconds 0.75 --name Pair --input Interface --output Monitors --channel 2 --stereo",
             &project,
             dir.path(),
         )?;
+        assert_eq!(job.config.host.as_deref(), Some("default"));
         assert_eq!(job.config.output.as_deref(), Some("Monitors"));
         assert_eq!(job.config.input.as_deref(), Some("Interface"));
         let (mut player, mut dev) = Player::virtual_device(48000, 3);
@@ -660,6 +749,7 @@ mod tests {
         let result = job.drive(&mut player, || dev.process(&mut out, &input))?;
         assert_eq!(result.warnings, Vec::<String>::new());
         assert_eq!(result.data["end"], 2.5);
+        assert_eq!(result.data["audio_host"], "virtual");
         assert_eq!(result.data["latency_frames"], 120);
         let (cmd, track_id, clip_id) = result.edit.unwrap();
         let mut doc = Document::new(project);
@@ -686,7 +776,8 @@ mod tests {
             .collect::<hound::Result<Vec<_>>>()?;
         assert_eq!(samples, [0.25, -0.5]);
 
-        let play = parse("play --at 1.5", doc.project(), dir.path())?;
+        let play = parse("play --at 1.5 --host=default", doc.project(), dir.path())?;
+        assert_eq!(play.config.host.as_deref(), Some("default"));
         let (mut player, mut dev) = Player::virtual_device(48000, 0);
         let mut heard = false;
         let played = play.drive(&mut player, || {
@@ -694,6 +785,7 @@ mod tests {
             heard |= out.iter().any(|sample| sample.abs() > 0.01);
         })?;
         assert!(heard);
+        assert_eq!(played.data["audio_host"], "virtual");
         assert!(!player.is_playing());
         assert!(played.edit.is_none());
         doc.undo()?;
@@ -819,6 +911,8 @@ mod tests {
             "record @t1 --seconds 1 --track @t1",
             "record --seconds 1 --seconds 2",
             "play --seconds 1 --buffer 0",
+            "play --seconds 1 --host=",
+            "record --seconds 1 --host one --host two",
         ] {
             assert!(
                 parse(command, &project, Path::new(".")).is_err(),

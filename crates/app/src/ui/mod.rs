@@ -1332,6 +1332,10 @@ fn menu_bar(ui: &mut Ui, state: &mut AppState) {
 			if shortcut_button(ui, tr("Locate Missing Files…"), "") {
 				state.open_relink();
 			}
+			if shortcut_button(ui, tr("Relink plugins"), "") {
+				use cadenza_mcp::tools::portable::relink_plugins;
+				state.plugin_relink = state.edit_session(|s| relink_plugins(s, Default::default()));
+			}
 			let saved = state.path().is_some();
 			if ui
 				.add_enabled(saved, egui::Button::new(tr("Export Project Archive…")))

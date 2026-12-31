@@ -2458,3 +2458,5 @@
 "Velocity RMS" = "RMS de vélocité"
 "Whole clip" = "Clip entier"
 "{n} of {total} changed" = "Modifications sur {n}/{total}"
+"Audio driver" = "Pilote audio"
+"Relink plugins" = "Relier les plug-ins"

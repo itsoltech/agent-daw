@@ -295,19 +295,11 @@ mod imp {
 #[cfg(windows)]
 mod imp {
 	use super::Scheduling;
-	use std::ffi::c_void;
-
-	const THREAD_SET_INFORMATION: u32 = 0x0020;
-	const THREAD_QUERY_INFORMATION: u32 = 0x0040;
-	const THREAD_PRIORITY_TIME_CRITICAL: i32 = 15;
-
-	#[link(name = "kernel32")]
-	unsafe extern "system" {
-		fn GetCurrentThreadId() -> u32;
-		fn OpenThread(access: u32, inherit: i32, thread_id: u32) -> *mut c_void;
-		fn SetThreadPriority(thread: *mut c_void, priority: i32) -> i32;
-		fn CloseHandle(handle: *mut c_void) -> i32;
-	}
+	use windows_sys::Win32::Foundation::CloseHandle;
+	use windows_sys::Win32::System::Threading::{
+		GetCurrentThreadId, OpenThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
+		THREAD_QUERY_INFORMATION, THREAD_SET_INFORMATION,
+	};
 
 	pub(super) fn current_tid() -> i32 {
 		// SAFETY: no preconditions.
@@ -361,7 +353,7 @@ mod imp {
 
 /// Raises the calling thread to `SCHED_FIFO` `priority` (or the best the
 /// system allows). `priority == 0` leaves it alone.
-#[cfg_attr(not(unix), allow(dead_code))]
+#[cfg_attr(not(any(unix, windows)), allow(dead_code))]
 pub(crate) fn promote_current_thread(priority: u32) -> Scheduling {
 	promote_thread(current_thread_id(), priority)
 }
@@ -394,7 +386,7 @@ pub fn promote_thread(tid: i32, priority: u32) -> Scheduling {
 
 /// Faults in `buf`'s pages now instead of on the first audio request (a fresh
 /// zeroed allocation may still be unmapped copy-on-write zero pages).
-#[cfg_attr(not(unix), allow(dead_code))]
+#[cfg_attr(not(any(unix, windows)), allow(dead_code))]
 pub(crate) fn prefault(buf: &mut [f32]) {
 	for chunk in buf.chunks_mut(1024) {
 		chunk[0] = std::hint::black_box(0.0);

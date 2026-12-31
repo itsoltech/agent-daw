@@ -26,6 +26,7 @@ fn hint(ui: &mut Ui, text: &str) {
 pub fn show(ctx: &egui::Context, state: &mut AppState) {
 	export_dialog(ctx, state);
 	relink_dialog(ctx, state);
+	plugin_relink_dialog(ctx, state);
 	collect_prompt(ctx, state);
 	recovery_prompt(ctx, state);
 }
@@ -707,6 +708,69 @@ fn recovery_prompt(ctx: &egui::Context, state: &mut AppState) {
 }
 
 // --- Missing files --------------------------------------------------------------------
+
+fn plugin_relink_dialog(ctx: &egui::Context, state: &mut AppState) {
+	use cadenza_mcp::tools::portable::{RelinkPluginsArgs, relink_plugins};
+	let Some(report) = state.plugin_relink.take() else {
+		return;
+	};
+	let mut apply = false;
+	let mut close = false;
+	let modal = egui::Modal::new(Id::new("relink-plugins"))
+		.frame(theme::dialog_frame())
+		.show(ctx, |ui| {
+			ui.set_width(560.0);
+			dialog_header(ui, tr("Relink plugins"), "", |ui| {
+				close = close_glyph(ui);
+			});
+			ui.label(report.summary());
+			egui::ScrollArea::vertical()
+				.max_height(280.0)
+				.show(ui, |ui| {
+					for item in &report.relinked {
+						ui.separator();
+						ui.strong(format!("{} · {}", item.name, item.installed_version));
+						hint(ui, &item.from);
+						ui.label(format!("→ {}", item.to));
+					}
+					for item in &report.unresolved {
+						ui.separator();
+						ui.strong(format!("{} · {}", item.name, item.plugin_id));
+						hint(ui, &item.reason);
+						for path in &item.candidates {
+							ui.label(path);
+						}
+					}
+				});
+			ui.horizontal(|ui| {
+				apply = ui
+					.add_enabled(!report.relinked.is_empty(), egui::Button::new(tr("Apply")))
+					.clicked();
+				close |= ui.button(tr("Close")).clicked();
+			});
+		});
+	if apply {
+		// The catalog or project could have changed since this dialog opened.
+		// Review the new plan before allowing new matches to be applied.
+		state.plugin_relink = state
+			.edit_session(|session| {
+				let current = relink_plugins(session, Default::default())?;
+				if current != report {
+					return Ok(Some(current));
+				}
+				relink_plugins(
+					session,
+					RelinkPluginsArgs {
+						dry_run: Some(false),
+					},
+				)?;
+				Ok(None)
+			})
+			.flatten();
+	} else if !close && !modal.should_close() {
+		state.plugin_relink = Some(report);
+	}
+}
 
 fn relink_dialog(ctx: &egui::Context, state: &mut AppState) {
 	let Some(dialog) = state.relink.clone() else {

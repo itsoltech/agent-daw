@@ -43,7 +43,10 @@ fn desktop_identity_and_manual_release_channel() {
 	assert!(h.query_by_label("Agent DAW").is_some());
 	h.get_by_label("Help").click();
 	h.run_steps(2);
-	assert!(h.query_by_label_contains("Release notes on GitHub").is_some());
+	assert!(
+		h.query_by_label_contains("Release notes on GitHub")
+			.is_some()
+	);
 	assert!(h.query_by_label_contains("Check for updates").is_none());
 	h.get_by_label_contains("Report a problem…").click();
 	h.run_steps(2);

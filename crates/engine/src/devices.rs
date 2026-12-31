@@ -20,21 +20,14 @@ use crate::hosting::{PluginHosting, sandbox_unavailable};
 /// Sample rate standalone instances are activated at (state does not depend on it).
 const STANDALONE_SAMPLE_RATE: f32 = 48_000.0;
 
-/// The descriptor of a plugin device: the exact file first, else the same id anywhere.
+/// A verified local installation. Never guess between copies of a missing device.
 pub(crate) fn find_plugin<'c>(
 	catalog: &'c PluginCatalog,
 	format: PluginFormat,
 	id: &str,
 	path: &std::path::Path,
 ) -> Option<&'c PluginDescriptor> {
-	catalog
-		.find_at(id, path)
-		.filter(|d| d.format == format)
-		.or_else(|| {
-			catalog
-				.descriptors()
-				.find(|d| d.id == id && d.format == format)
-		})
+	catalog.resolve_project_plugin(format, id, path).ok()
 }
 
 /// A plugin instance with its editor handle and, when sandboxed, the monitor to watch it.
@@ -104,18 +97,31 @@ fn open_plugin(
 	let Some((format, id, path)) = plugin_ref(device) else {
 		return Err(device_error(device, "is a built-in device, not a plugin"));
 	};
-	let desc = plugins
-		.and_then(|c| find_plugin(c, format, id, path))
-		.ok_or_else(|| {
+	let catalog =
+		plugins.ok_or_else(|| device_error(device, "no plugin catalog. Run scan_plugins."))?;
+	let desc = catalog
+		.resolve_project_plugin(format, id, path)
+		.map_err(|error| {
 			device_error(
 				device,
 				format!(
-					"{} plugin '{id}' is not installed or not scanned (expected at '{}'); run scan_plugins",
+					"{} plugin '{id}' at '{}'. {error}",
 					format.as_str(),
 					path.display()
 				),
 			)
 		})?;
+	// Capturing on save writes back to the project. A unique playback fallback
+	// must not replace the original state before the user approves relocation.
+	if with_settings && desc.path != path {
+		return Err(device_error(
+			device,
+			format!(
+				"Plugin moved to '{}'. Run relink_plugins before capturing state.",
+				desc.path.display()
+			),
+		));
+	}
 	let state = match device.state.as_deref() {
 		Some(encoded) if with_settings => Some(
 			cadenza_plugin_host::decode_state(id, encoded).map_err(|e| device_error(device, e))?,

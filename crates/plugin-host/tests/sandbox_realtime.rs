@@ -6,8 +6,9 @@
 //! its audio thread for longer than the old 2 ms deadline, which bypassed the
 //! instrument for good.
 //!
-//! Ignored by default (needs `DISPLAY` and `/usr/lib/clap/Surge XT.clap`; a
-//! window appears for a few seconds, no sound is played):
+//! Ignored by default. Set `CADENZA_TEST_SURGE_CLAP` to the installed plugin
+//! path if it isn't at `/usr/lib/clap/Surge XT.clap`. A window appears for a
+//! few seconds, no sound is played.
 //! `cargo test -p cadenza-plugin-host --release --test sandbox_realtime -- --ignored --nocapture`
 //!
 //! For comparisons, `CADENZA_TEST_CHUNK` (frames per round trip, 0 = none)
@@ -15,12 +16,11 @@
 //! defaults; `CADENZA_TEST_SECONDS` sets the run length (default 8) and
 //! `CADENZA_TEST_STRESS=<threads>` adds spinning threads (a busy desktop).
 
-// Plugin sandboxing is Unix-only (`SANDBOX_SUPPORTED`).
-#![cfg(unix)]
+#![cfg(any(unix, windows))]
 
 mod common;
 
-use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -40,14 +40,18 @@ fn env_usize(name: &str) -> Option<usize> {
 }
 
 #[test]
-#[ignore = "needs DISPLAY and Surge XT; opens a window for a few seconds"]
+#[ignore = "needs a display and Surge XT; opens a window for a few seconds"]
 fn surge_xt_survives_its_editor_while_playing_in_real_time() {
-	let file = "/usr/lib/clap/Surge XT.clap";
-	if std::env::var_os("DISPLAY").is_none() || !Path::new(file).exists() {
-		println!("needs DISPLAY and {file}; skipping");
+	let file = std::env::var_os("CADENZA_TEST_SURGE_CLAP").map_or_else(
+		|| PathBuf::from("/usr/lib/clap/Surge XT.clap"),
+		PathBuf::from,
+	);
+	let needs_x11 = cfg!(all(unix, not(target_os = "macos")));
+	if !file.exists() || (needs_x11 && std::env::var_os("DISPLAY").is_none()) {
+		println!("needs a display and {}, skipping", file.display());
 		return;
 	}
-	let desc = scan_in_subprocess(&scanner(), Path::new(file), Duration::from_secs(120))
+	let desc = scan_in_subprocess(&scanner(), &file, Duration::from_secs(120))
 		.expect("scan Surge XT")
 		.into_iter()
 		.find(|d| d.name == "Surge XT")

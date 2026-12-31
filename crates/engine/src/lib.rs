@@ -8,6 +8,7 @@
 
 pub mod analysis;
 mod audio_clip;
+mod audio_host;
 mod automation;
 pub mod bounce;
 mod compile;
@@ -33,6 +34,9 @@ mod schedule;
 pub mod snippet;
 
 pub use analysis::{BandEnergy, LevelStats, MixReport, TrackLevel};
+pub use audio_host::{
+	AUDIO_HOST_ENV, available_audio_hosts, default_audio_host, selected_audio_host,
+};
 pub use automation::AutomationBindings;
 pub use bounce::{BounceScope, bounce_project, render_track};
 pub use cadenza_analysis::detail::Detail;
@@ -52,7 +56,10 @@ pub use export::{
 };
 pub use graph::{Graph, ScheduleSwap, Segment};
 pub use hosting::{HOSTING_ENV, PluginCrash, PluginHosting, PluginXruns};
-pub use input::{AudioDeviceInfo, AudioDevices, InputInfo, InputMode, InputStats, audio_devices};
+pub use input::{
+	AudioDeviceInfo, AudioDevices, InputInfo, InputMode, InputStats, audio_devices,
+	audio_devices_for,
+};
 pub use meter::{MeterBank, MeterReading};
 pub use metronome::MetronomeSettings;
 pub use midi_map::{ControllerInput, MidiMapMonitor};

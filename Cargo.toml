@@ -103,7 +103,17 @@ repository = "https://github.com/itsoltech/agent-daw"
 default-run = "agent-daw"
 publish = false
 
+[[bin]]
+name = "agent-daw-gui"
+path = "src/bin/gui.rs"
+required-features = ["desktop"]
+
+[build-dependencies]
+winresource.workspace = true
+
 [features]
+audio-asio = ["cadenza-engine/audio-asio"]
+audio-jack = ["cadenza-engine/audio-jack"]
 default = []
 desktop = ["dep:cadenza-app"]
 stretch = ["cadenza-engine/stretch", "cadenza-app?/stretch"]
@@ -136,6 +146,9 @@ cadenza-midi-io = { workspace = true }
 cadenza-dsp = { workspace = true }
 cadenza-theory = { workspace = true }
 cadenza-app = { workspace = true, optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_UI_WindowsAndMessaging"] }
 
 [profile.dev]
 debug = 0

@@ -176,6 +176,8 @@ pub(crate) fn record_button_action(mode: bool, recording: bool) -> RecordButtonA
 /// The audio settings dialog: a draft of the preferences until "Apply".
 #[derive(Debug, Clone, PartialEq)]
 pub struct AudioDialog {
+	pub hosts: Vec<&'static str>,
+	pub error: Option<String>,
 	pub draft: AudioPrefs,
 }
 
@@ -685,10 +687,17 @@ impl AppState {
 	/// Opens the audio settings dialog (and asks for the device lists).
 	pub fn open_audio_settings(&mut self) {
 		self.record.dialog = Some(AudioDialog {
+			hosts: cadenza_engine::available_audio_hosts(),
+			error: None,
 			draft: self.record.audio.clone(),
 		});
+		self.refresh_audio_devices(self.record.audio.config.host.clone());
+	}
+
+	pub fn refresh_audio_devices(&mut self, host: Option<String>) {
+		self.record.devices = None;
 		if let Some(a) = &self.audio {
-			a.list_devices();
+			a.list_devices(host);
 		}
 	}
 
@@ -701,7 +710,7 @@ impl AppState {
 		}
 		let old = std::mem::replace(&mut self.record.audio, prefs);
 		if let Some(a) = &self.audio {
-			if old.config != self.record.audio.config {
+			if old.config != self.record.audio.config || self.record.status.is_none() {
 				a.configure(self.record.audio.config.clone());
 			}
 			if old.midi_input != self.record.audio.midi_input {

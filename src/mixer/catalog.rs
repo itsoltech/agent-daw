@@ -103,6 +103,20 @@ fn resolve<'a>(id: &str, catalog: Option<&'a PluginCatalog>) -> Result<DeviceRef
 }
 
 pub(super) async fn plugin(ctx: &mut Context, action: &str, args: &[String]) -> Result<Value> {
+    if action == "relink" {
+        use cadenza_mcp::tools::portable::{RelinkPluginsArgs, relink_plugins};
+        let a = Args::parse(args, &["--apply"])?;
+        a.check(0, &["--apply"])?;
+        let result = relink_plugins(
+            &mut ctx.session,
+            RelinkPluginsArgs {
+                dry_run: Some(!a.has("--apply")),
+            },
+        )?;
+        let mut data = serde_json::to_value(&result)?;
+        data["text"] = json!(result.summary());
+        return Ok(data);
+    }
     let a = Args::parse(args, &[])?;
     let format = a.get("--format").unwrap_or("all").to_ascii_lowercase();
     match action {

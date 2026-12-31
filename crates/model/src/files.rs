@@ -10,7 +10,8 @@
 //! <Name>/.cadenza/   caches and autosaves (safe to delete)
 //! ```
 //!
-//! In memory every path is absolute. On disk, paths inside the folder that holds the
+//! In memory native paths are absolute. Keep foreign absolute paths intact for relinking.
+//! On disk, paths inside the folder that holds the
 //! project file are stored relative to it (with `/` separators) and resolved again on load,
 //! so the folder can be moved or shared; other paths stay absolute.
 
@@ -95,7 +96,8 @@ impl ProjectLayout {
 
 	/// Whether `path` is inside the project folder.
 	pub fn contains(&self, path: &Path) -> bool {
-		path.starts_with(&self.root)
+		path.strip_prefix(&self.root)
+			.is_ok_and(|rel| rel.components().all(|c| matches!(c, Component::Normal(_))))
 	}
 }
 
@@ -171,11 +173,20 @@ impl FileRef {
 	}
 }
 
+/// The last component of an audio or sample path saved on any supported OS.
+pub fn reference_name(path: &Path) -> String {
+	path.to_string_lossy()
+		.rsplit(['/', '\\'])
+		.next()
+		.unwrap_or_default()
+		.into()
+}
+
 fn device_zone_refs(track: Option<TrackId>, device: &Device, out: &mut Vec<FileRef>) {
 	for (i, z) in device.zones.iter().enumerate() {
 		out.push(FileRef {
 			path: z.sample.path.clone(),
-			name: z.sample.display_name(),
+			name: reference_name(Path::new(&z.sample.display_name())),
 			used_by: FileUse::SampleZone {
 				track,
 				device: device.id,
@@ -194,10 +205,7 @@ impl Project {
 				if let ClipContent::Audio { file, .. } = &clip.content {
 					out.push(FileRef {
 						path: file.clone(),
-						name: file
-							.file_name()
-							.map(|n| n.to_string_lossy().into_owned())
-							.unwrap_or_default(),
+						name: reference_name(file),
 						used_by: FileUse::AudioClip { clip: clip.id },
 					});
 				}
@@ -243,7 +251,7 @@ impl Project {
 					let mut z = z.clone();
 					if let Some(new) = relink(&z.sample.path).filter(|n| *n != z.sample.path) {
 						if z.sample.name.is_empty() {
-							z.sample.name = z.sample.display_name();
+							z.sample.name = reference_name(&z.sample.path);
 						}
 						z.sample.path = new;
 						changed = true;
@@ -340,6 +348,16 @@ pub fn absolutize(path: &Path, base: &Path) -> Option<PathBuf> {
 		return None;
 	}
 	let text = path.to_string_lossy();
+	// Path::is_absolute is native to this OS. A drive or UNC path on Unix and
+	// a Unix root on Windows must not silently become project-relative. Also
+	// prevent a drive component from replacing the base during PathBuf::push.
+	if text.starts_with(['/', '\\'])
+		|| text.split(['/', '\\']).any(|part| {
+			let bytes = part.as_bytes();
+			bytes.get(1) == Some(&b':') && bytes[0].is_ascii_alphabetic()
+		}) {
+		return None;
+	}
 	let mut out = base.to_path_buf();
 	for part in text
 		.split(['/', '\\'])
@@ -410,6 +428,35 @@ mod tests {
 				moved.join("Samples").join("piano C4.wav"),
 			]
 		);
+	}
+
+	#[test]
+	fn foreign_paths_survive_open_and_resave_while_relative_separators_are_normalized() {
+		let tmp = tempfile::tempdir().unwrap();
+		let root = tmp.path();
+		let file = root.join("Song.cdz");
+		let drive = Path::new(r"C:\Sessions\Takes\Voice.wav");
+		let unc = Path::new(r"\\studio\library\Keys\C4.wav");
+		let portable = project(drive, Path::new(r"Audio\Guitar.wav"), unc);
+		let json = portable.to_json_string().unwrap();
+		let opened = Project::from_json_str_at(&json, &file).unwrap();
+		let refs = opened.file_refs();
+		assert_eq!(refs[0].path, drive);
+		assert_eq!(refs[0].name, "Voice.wav");
+		assert_eq!(refs[1].path, root.join("Audio/Guitar.wav"));
+		assert_eq!(refs[2].path, unc);
+		assert_eq!(refs[2].name, "C4.wav");
+		let saved = opened.to_json_string_at(&file).unwrap();
+		assert!(saved.contains("\"Audio/Guitar.wav\""));
+		assert_eq!(Project::from_json_str_at(&saved, &file).unwrap(), opened);
+		for p in [
+			"/home/user/Drums.wav",
+			"D:/Drums.wav",
+			"Samples/D:/Drums.wav",
+		] {
+			assert!(absolutize(Path::new(p), root).is_none());
+		}
+		assert!(!ProjectLayout::new(file).contains(&root.join("../outside.wav")));
 	}
 
 	#[test]

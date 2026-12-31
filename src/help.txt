@@ -37,6 +37,7 @@ Humanize MIDI
   per-note changes (--offset N --limit N) and revision-guarded apply requests.
 
 Mix
+  plugin relink [--apply]                           preview or fix moved CLAP/VST3 paths
   plugin scan [--path DIR]                          plugin list --format clap
   fx add @t1 builtin:reverb                         inspect @f1 --params
   fx set @f1 @param1 VALUE                          mix send @t1 @b1 -16dB
@@ -50,7 +51,8 @@ Mix
 
 Deliver
   render Song.wav --sample-rate 48000 --strict      export stems Stems --format wav
-  devices | play | record                           gui [FILE.cdz] (desktop build)
+  devices [--hosts] [--host NAME] | play [--host NAME] | record [--host NAME]
+  agent-daw-gui [FILE.cdz]                           gui [FILE.cdz] (desktop build)
   mcp                                               tools [NAME] | tool NAME JSON
 
 See docs/ for more commands, including recording, MIDI controllers and mastering.

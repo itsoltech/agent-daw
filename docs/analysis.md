@@ -150,4 +150,4 @@ Kod 20 obejmuje brak materiału, w tym ciszę przy dopasowywaniu głośności.
 Kody 21 i 22 dotyczą wtyczek, a 30 oznacza m.in. niekompletny render,
 niepowtarzalną próbę lub nieosiągnięty cel masteringu.
 
-Testy modułu uruchamia `cargo test --bin agent-daw analysis::`.
+Testy modułu uruchamia `cargo test --lib analysis::`.

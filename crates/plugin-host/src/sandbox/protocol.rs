@@ -1,8 +1,10 @@
 //! Non-realtime control channel between the host and a sandbox child: one
 //! JSON message per frame, prefixed by its length as a little-endian `u32`.
-//! The host writes requests to the child's stdin and reads replies from its
-//! stdout (the child moves its own stdout to stderr first, so plugin logging
-//! cannot corrupt the stream). Binary payloads (plugin state) are base64.
+//! The host writes requests to the child's stdin. On Unix the child saves
+//! stdout for replies before redirecting it to stderr. On Windows the host
+//! sends a private reply pipe handle as a little-endian u64 before the first
+//! frame. The plugin never sees the reply pipe as stdout. Binary payloads
+//! (plugin state) are base64.
 //!
 //! Every frame is an [`Envelope`]: the reply carries its request's id, so a
 //! reply that arrives after its request timed out is recognised and skipped
@@ -94,13 +96,14 @@ pub(crate) struct WirePreset {
 }
 
 pub(crate) fn write_frame(out: &mut impl Write, msg: &impl Serialize) -> std::io::Result<()> {
-	let body = serde_json::to_vec(msg).map_err(std::io::Error::other)?;
-	if body.len() > MAX_FRAME {
+	// Reserve the prefix so a large plugin state only needs one frame buffer.
+	let mut frame = vec![0u8; 4];
+	serde_json::to_writer(&mut frame, msg).map_err(std::io::Error::other)?;
+	let len = frame.len() - 4;
+	if len > MAX_FRAME {
 		return Err(std::io::Error::other("control message too large"));
 	}
-	let mut frame = Vec::with_capacity(body.len() + 4);
-	frame.extend_from_slice(&(body.len() as u32).to_le_bytes());
-	frame.extend_from_slice(&body);
+	frame[..4].copy_from_slice(&(len as u32).to_le_bytes());
 	out.write_all(&frame)?;
 	out.flush()
 }
@@ -218,9 +221,264 @@ fn read_exact_until(
 /// Default deadline for control operations (plugin load, state, activation).
 pub(crate) const CONTROL_TIMEOUT: Duration = Duration::from_secs(30);
 
+// Windows stdio pipes use synchronous I/O. Put both directions on the same
+// worker so the caller's deadline covers a full pipe as well as an empty one.
+// Only this worker touches framing, including after an editor poll timed out
+// halfway through a reply. The reaper can kill a stuck peer independently.
+#[cfg(any(windows, test))]
+pub(super) mod worker {
+	use super::*;
+	use std::io::{self, ErrorKind};
+	use std::sync::mpsc::{self, RecvTimeoutError, SyncSender, TrySendError};
+
+	struct Job {
+		request: Request,
+		deadline: Instant,
+		reply: SyncSender<io::Result<Reply>>,
+	}
+
+	#[derive(Clone)]
+	pub(crate) struct Pipes(SyncSender<Job>);
+
+	fn timed_out() -> io::Error {
+		io::Error::new(
+			ErrorKind::TimedOut,
+			"the sandboxed plugin did not answer in time",
+		)
+	}
+
+	fn disconnected() -> io::Error {
+		io::Error::new(
+			ErrorKind::BrokenPipe,
+			"the sandbox process closed its control channel",
+		)
+	}
+
+	impl Pipes {
+		#[cfg(windows)]
+		pub(crate) fn open(child: &mut std::process::Child) -> io::Result<Self> {
+			use std::os::windows::io::AsRawHandle;
+			use windows_sys::Win32::Foundation::{DUPLICATE_SAME_ACCESS, DuplicateHandle};
+			use windows_sys::Win32::System::Threading::GetCurrentProcess;
+
+			let stdin = child.stdin.take().ok_or_else(disconnected)?;
+			let (reader, writer) = io::pipe()?;
+			let mut remote = std::ptr::null_mut();
+			// SAFETY: all handles are live during duplication. The non-inheritable
+			// result belongs to the child, never to this process.
+			let ok = unsafe {
+				DuplicateHandle(
+					GetCurrentProcess(),
+					writer.as_raw_handle(),
+					child.as_raw_handle(),
+					&mut remote,
+					0,
+					0,
+					DUPLICATE_SAME_ACCESS,
+				)
+			};
+			if ok == 0 {
+				return Err(io::Error::last_os_error());
+			}
+			drop(writer);
+			Self::start(stdin, reader, remote as usize as u64)
+		}
+
+		pub(super) fn start(
+			mut out: impl Write + Send + 'static,
+			mut input: impl Read + Send + 'static,
+			reply_handle: u64,
+		) -> io::Result<Self> {
+			let (tx, rx) = mpsc::sync_channel::<Job>(1);
+			std::thread::Builder::new()
+				.name("cadenza-sandbox-control".into())
+				.spawn(move || {
+					if out.write_all(&reply_handle.to_le_bytes()).is_err() {
+						return;
+					}
+					let mut id = 0u64;
+					for job in rx {
+						if Instant::now() >= job.deadline {
+							let _ = job.reply.send(Err(timed_out()));
+							continue;
+						}
+						id = id.wrapping_add(1);
+						let frame = Envelope {
+							id,
+							body: job.request,
+						};
+						let result = write_frame(&mut out, &frame).and_then(|()| {
+							let reply: Envelope<Reply> = read_frame(&mut input)?;
+							if reply.id != id {
+								return Err(io::Error::new(
+									ErrorKind::InvalidData,
+									"wrong sandbox reply id",
+								));
+							}
+							Ok(reply.body)
+						});
+						let failed = result.is_err();
+						// A timed-out caller dropped only its own reply receiver.
+						let _ = job.reply.send(result);
+						if failed {
+							return;
+						}
+					}
+					// The last sender was dropped. Never wait for a shutdown reply.
+					let _ = write_frame(
+						&mut out,
+						&Envelope {
+							id: id.wrapping_add(1),
+							body: Request::Shutdown,
+						},
+					);
+				})?;
+			Ok(Self(tx))
+		}
+
+		pub(crate) fn request(&self, req: Request, timeout: Duration) -> io::Result<Reply> {
+			let deadline = Instant::now() + timeout;
+			let (tx, rx) = mpsc::sync_channel(1);
+			let mut job = Job {
+				request: req,
+				deadline,
+				reply: tx,
+			};
+			// A processor control request can coincide with an editor poll.
+			// Count queue contention against the same deadline as the I/O.
+			loop {
+				match self.0.try_send(job) {
+					Ok(()) => break,
+					Err(TrySendError::Disconnected(_)) => return Err(disconnected()),
+					Err(TrySendError::Full(pending)) => {
+						let left = deadline.saturating_duration_since(Instant::now());
+						if left.is_zero() {
+							return Err(timed_out());
+						}
+						job = pending;
+						std::thread::sleep(left.min(Duration::from_millis(1)));
+					}
+				}
+			}
+			rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+				.map_err(|e| match e {
+					RecvTimeoutError::Timeout => timed_out(),
+					RecvTimeoutError::Disconnected => disconnected(),
+				})?
+		}
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn an_unexpected_reply_id_breaks_the_control_channel() {
+		let mut replies = Vec::new();
+		write_frame(
+			&mut replies,
+			&Envelope {
+				id: 2,
+				body: Reply::default(),
+			},
+		)
+		.unwrap();
+		let pipes =
+			worker::Pipes::start(std::io::sink(), std::io::Cursor::new(replies), 1).unwrap();
+		let error = pipes
+			.request(Request::SaveState, Duration::from_secs(2))
+			.unwrap_err();
+		assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+		let error = pipes
+			.request(Request::EditorPoll, Duration::from_secs(2))
+			.unwrap_err();
+		assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
+	}
+
+	#[test]
+	fn late_partial_reply_is_drained_before_the_next_request() {
+		let (mut requests, out) = std::io::pipe().unwrap();
+		let (input, mut replies) = std::io::pipe().unwrap();
+		let pipes = worker::Pipes::start(out, input, 0x1234).unwrap();
+		let (resume, paused) = std::sync::mpsc::channel();
+		let peer = std::thread::spawn(move || {
+			let mut bootstrap = [0; 8];
+			requests.read_exact(&mut bootstrap).unwrap();
+			assert_eq!(u64::from_le_bytes(bootstrap), 0x1234);
+			let first: Envelope<Request> = read_frame(&mut requests).unwrap();
+			assert!(matches!(first.body, Request::EditorPoll));
+			let mut buf = vec![];
+			write_frame(
+				&mut buf,
+				&Envelope {
+					id: first.id,
+					body: Reply::default(),
+				},
+			)
+			.unwrap();
+			replies.write_all(&buf[..7]).unwrap();
+			paused.recv_timeout(Duration::from_secs(3)).unwrap();
+			replies.write_all(&buf[7..]).unwrap();
+			let second: Envelope<Request> = read_frame(&mut requests).unwrap();
+			assert!(matches!(second.body, Request::SaveState));
+			assert_ne!(first.id, second.id);
+			let body = Reply {
+				state: Some("fresh".into()),
+				..Reply::default()
+			};
+			write_frame(
+				&mut replies,
+				&Envelope {
+					id: second.id,
+					body,
+				},
+			)
+			.unwrap();
+			let last: Envelope<Request> = read_frame(&mut requests).unwrap();
+			assert!(matches!(last.body, Request::Shutdown));
+		});
+		let error = pipes
+			.request(Request::EditorPoll, Duration::from_millis(250))
+			.unwrap_err();
+		assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+		resume.send(()).unwrap();
+		let fresh = pipes
+			.request(Request::SaveState, Duration::from_secs(3))
+			.unwrap();
+		assert_eq!(fresh.state.as_deref(), Some("fresh"));
+		drop(pipes);
+		peer.join().unwrap();
+	}
+
+	#[test]
+	fn a_child_not_reading_large_requests_cannot_block_the_caller() {
+		let (requests, out) = std::io::pipe().unwrap();
+		let (input, replies) = std::io::pipe().unwrap();
+		let pipes = worker::Pipes::start(out, input, 1).unwrap();
+		let (done, release) = std::sync::mpsc::channel();
+		let peer = std::thread::spawn(move || {
+			// A safety deadline also makes a blocking-write regression fail
+			// the test instead of wedging the entire test suite.
+			let _ = release.recv_timeout(Duration::from_secs(3));
+			drop((requests, replies));
+		});
+		let state = Request::LoadState {
+			data: "x".repeat(2 << 20),
+		};
+		let timeout = Duration::from_millis(150);
+		let start = Instant::now();
+		for req in [state, Request::EditorPoll, Request::EditorPoll] {
+			assert_eq!(
+				pipes.request(req, timeout).unwrap_err().kind(),
+				std::io::ErrorKind::TimedOut
+			);
+		}
+		drop(pipes);
+		assert!(start.elapsed() < Duration::from_secs(2));
+		done.send(()).unwrap();
+		peer.join().unwrap();
+	}
 
 	#[test]
 	fn frames_round_trip_and_reject_oversized_lengths() {

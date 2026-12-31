@@ -2457,3 +2457,5 @@
 "Velocity RMS" = "벨로시티 RMS"
 "Whole clip" = "클립 전체"
 "{n} of {total} changed" = "{total}개 중 {n}개 변경"
+"Audio driver" = "오디오 드라이버"
+"Relink plugins" = "플러그인 다시 연결"
