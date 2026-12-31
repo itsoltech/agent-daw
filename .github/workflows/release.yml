@@ -1,251 +1,159 @@
-# Release artifacts per platform: Linux tar.gz + AppImage, Windows setup.exe (Inno
-# Setup, packaging/windows/cadenza.iss) + zip, macOS universal
-# .app in a dmg (unsigned), plus SHA256SUMS and the install scripts (install.sh,
-# install.ps1), which download from `releases/latest`. Tags `v*` publish a GitHub
-# Release (a prerelease when the version has a suffix such as `-beta.1`); manual runs
-# only upload workflow artifacts unless `draft_release` names a tag (draft, no tag).
-#
-# TODO(signing): macOS Developer ID signing + notarization and Windows Authenticode
-# signing need certificates stored as repository secrets; until then the macOS app is
-# ad-hoc signed (right-click > Open on first launch) and the Windows binaries unsigned.
 name: Release
 
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
-    inputs:
-      draft_release:
-        description: "Tag name for a draft GitHub Release (empty = artifacts only). A draft creates no tag."
-        type: string
-        default: ""
+
+permissions:
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
-permissions:
-  contents: read
-
 env:
   RUST_TOOLCHAIN: "1.98.1"
-  CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
-  CARGO_PROFILE_RELEASE_DEBUG: "0"
-  # Every binary a release ships: the CLI, the app and the plugin helpers that must sit
-  # next to them (scanner everywhere, sandbox on Unix).
-  PACKAGES: -p cadenza-cli -p cadenza-app -p cadenza-plugin-host
+  CARGO_TERM_COLOR: always
+  PYTHONUTF8: "1"
 
 jobs:
   version:
     runs-on: ubuntu-24.04
     outputs:
-      version: ${{ steps.v.outputs.version }}
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
-      - id: v
-        shell: bash
+      - id: version
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            version="${GITHUB_REF_NAME#v}"
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            [[ "$GITHUB_REF_NAME" == "v$version" ]] || { echo "Tag does not match Cargo.toml"; exit 1; }
           else
-            base=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-            version="${base}-dev.${GITHUB_SHA::7}"
+            version="$version-dev.${GITHUB_SHA:0:8}"
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-  linux:
+  packages:
     needs: version
-    # The oldest supported runner, so the binaries run on older glibc versions too.
-    runs-on: ubuntu-22.04
-    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: linux
+          - os: windows-2022
+            platform: windows
+          - os: macos-15
+            platform: macos
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 100
     env:
-      NAME: cadenza-${{ needs.version.outputs.version }}-linux-x86_64
-    steps:
-      - uses: actions/checkout@v4
-      - name: System libraries
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -yq --no-install-recommends pkg-config libasound2-dev libfuse2
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: release-linux
-      - run: cargo build --release --locked --bins $PACKAGES
-      - name: tar.gz
-        run: |
-          mkdir -p "dist/$NAME"
-          cp target/release/{cadenza,cadenza-app,cadenza-plugin-sandbox,cadenza-plugin-scanner} "dist/$NAME/"
-          cp LICENSE README.md crates/notes/models/LICENSE-basic-pitch packaging/linux/cadenza.desktop packaging/linux/cadenza.svg "dist/$NAME/"
-          cp -R assets/samples "dist/$NAME/samples"
-          tar -C dist -czf "dist/$NAME.tar.gz" "$NAME"
-      - name: AppImage
-        run: |
-          app=dist/Cadenza.AppDir
-          mkdir -p "$app/usr/bin"
-          cp target/release/{cadenza,cadenza-app,cadenza-plugin-sandbox,cadenza-plugin-scanner} "$app/usr/bin/"
-          cp packaging/linux/cadenza.desktop packaging/linux/cadenza.svg "$app/"
-          mkdir -p "$app/usr/share/doc/cadenza"
-          cp LICENSE README.md crates/notes/models/LICENSE-basic-pitch "$app/usr/share/doc/cadenza/"
-          mkdir -p "$app/usr/share/cadenza"
-          cp -R assets/samples "$app/usr/share/cadenza/samples"
-          printf '#!/bin/sh\nexec "$(dirname "$(readlink -f "$0")")/usr/bin/cadenza-app" "$@"\n' > "$app/AppRun"
-          chmod +x "$app/AppRun"
-          curl -fsSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
-          chmod +x appimagetool
-          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool --no-appstream "$app" "dist/$NAME.AppImage"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: linux
-          path: |
-            dist/*.tar.gz
-            dist/*.AppImage
-          if-no-files-found: error
-
-  windows:
-    needs: version
-    runs-on: windows-2022
-    timeout-minutes: 75
-    env:
-      NAME: cadenza-${{ needs.version.outputs.version }}-windows-x86_64
-      # Static CRT: the binaries run on a fresh Windows without the VC++ redistributable.
-      RUSTFLAGS: -C target-feature=+crt-static
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: release-windows
-      - shell: bash
-        run: cargo build --release --locked --bins $PACKAGES
-      - name: zip
-        shell: pwsh
-        run: |
-          # No sandbox on Windows yet: plugins run in-process, so the sandbox binary stays out.
-          New-Item -ItemType Directory -Force "dist/$env:NAME" | Out-Null
-          foreach ($b in "cadenza", "cadenza-app", "cadenza-plugin-scanner") {
-            Copy-Item "target/release/$b.exe" "dist/$env:NAME/"
-          }
-          Copy-Item LICENSE, README.md, crates/notes/models/LICENSE-basic-pitch "dist/$env:NAME/"
-          Copy-Item assets/samples "dist/$env:NAME/samples" -Recurse
-          Compress-Archive -Path "dist/$env:NAME" -DestinationPath "dist/$env:NAME.zip"
-      - name: installer
-        shell: pwsh
-        env:
-          VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
-          if (-not (Test-Path $iscc)) {
-            choco install innosetup -y --no-progress
-          }
-          # Simplified Chinese is bundled only with newer Inno Setup releases; else fetch it
-          # (without it the installer just lacks that language).
-          $zh = Join-Path (Split-Path $iscc) 'Languages\ChineseSimplified.isl'
-          try {
-            if (-not (Test-Path $zh)) {
-              Invoke-WebRequest -UseBasicParsing -OutFile packaging/windows/ChineseSimplified.isl `
-                https://raw.githubusercontent.com/jrsoftware/issrc/is-6_4_3/Files/Languages/Unofficial/ChineseSimplified.isl
-            }
-          } catch {
-            Write-Warning "ChineseSimplified.isl not downloaded: $_"
-          }
-          $numeric = ($env:VERSION -split '-')[0]
-          & $iscc "/DAppVersion=$env:VERSION" "/DNumericVersion=$numeric" `
-            "/DDist=$PWD\dist\$env:NAME" "/DOutputDir=$PWD\dist" packaging\windows\cadenza.iss
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows
-          path: |
-            dist/*.zip
-            dist/*-setup.exe
-          if-no-files-found: error
-
-  macos:
-    needs: version
-    runs-on: macos-15
-    timeout-minutes: 90
-    env:
-      NAME: cadenza-${{ needs.version.outputs.version }}-macos-universal
       VERSION: ${{ needs.version.outputs.version }}
       MACOSX_DEPLOYMENT_TARGET: "11.0"
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
-          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - if: runner.os == 'macOS'
+        run: rustup target add x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: release-macos
-      - run: |
-          cargo build --release --locked --bins $PACKAGES --target aarch64-apple-darwin
-          cargo build --release --locked --bins $PACKAGES --target x86_64-apple-darwin
-      - name: Universal .app and dmg
+          shared-key: packages-${{ matrix.os }}
+      - name: Build Linux archive and AppImage
+        if: runner.os == 'Linux'
         run: |
-          app="dist/$NAME/Agent DAW.app"
-          mkdir -p "$app/Contents/MacOS"
-          for b in cadenza cadenza-app cadenza-plugin-sandbox cadenza-plugin-scanner; do
-            lipo -create -output "$app/Contents/MacOS/$b" \
-              "target/aarch64-apple-darwin/release/$b" "target/x86_64-apple-darwin/release/$b"
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends libasound2-dev libjack-jackd2-dev libclang-dev file
+          cargo build --release --locked --bins -p agent-daw --features desktop,stretch,mp3,audio-jack
+          curl --retry 3 -fsSL https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage -o appimagetool
+          curl --retry 3 -fsSL https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64 -o runtime-x86_64
+          echo 'e8c1169c4af66c3184d7ee110713d4be04befe671fa358e2c1591ee840553b03  appimagetool' | sha256sum -c
+          echo '617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46  runtime-x86_64' | sha256sum -c
+          chmod +x appimagetool
+          APPIMAGETOOL="$PWD/appimagetool" APPIMAGE_RUNTIME="$PWD/runtime-x86_64" bash packaging/linux/package.sh "$VERSION" dist
+          tar -xzf dist/*.tar.gz -C "$RUNNER_TEMP"
+          python tests/platform/smoke.py --bin "$RUNNER_TEMP/agent-daw-$VERSION-linux-x86_64/agent-daw"
+          APPIMAGE_EXTRACT_AND_RUN=1 dist/*.AppImage --cli --version
+      - name: Build Windows installer and verify the portable ZIP
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cargo build --release --locked --bins -p agent-daw --features desktop,stretch,mp3
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (!(Test-Path "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe") -and !(Test-Path "$env:ProgramFiles/Inno Setup 7/ISCC.exe")) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          ./packaging/windows/package.ps1 -Version $env:VERSION -BinDir target/release -OutDir dist
+          $name = "agent-daw-$env:VERSION-windows-x86_64"
+          Expand-Archive -LiteralPath "dist/$name.zip" -DestinationPath $env:RUNNER_TEMP
+          python tests/platform/smoke.py --bin "$env:RUNNER_TEMP/$name/agent-daw.exe"
+      - name: Build universal macOS DMG and test the mounted application
+        if: runner.os == 'macOS'
+        run: |
+          for arch in aarch64 x86_64; do
+            cargo build --release --locked --bins -p agent-daw --features desktop,stretch,mp3 --target "$arch-apple-darwin"
           done
-          sed "s/@VERSION@/$VERSION/g" packaging/macos/Info.plist > "$app/Contents/Info.plist"
-          plutil -lint "$app/Contents/Info.plist"
-          mkdir -p "$app/Contents/Resources"
-          cp LICENSE README.md crates/notes/models/LICENSE-basic-pitch "$app/Contents/Resources/"
-          cp packaging/icons/cadenza.icns "$app/Contents/Resources/"
-          cp -R assets/samples "$app/Contents/Resources/samples"
-          cp LICENSE "dist/$NAME/"
-          codesign --force --deep --sign - "$app"
-          ln -s /Applications "dist/$NAME/Applications"
-          hdiutil create -volname "Agent DAW" -srcfolder "dist/$NAME" -ov -format UDZO "dist/$NAME.dmg"
+          bash packaging/macos/package.sh "$VERSION" dist
+          mount="$RUNNER_TEMP/agent-daw-dmg"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" dist/*.dmg
+          trap 'hdiutil detach "$mount"' EXIT
+          codesign --verify --deep --strict "$mount/Agent DAW.app"
+          python tests/platform/smoke.py --bin "$mount/Agent DAW.app/Contents/MacOS/agent-daw"
       - uses: actions/upload-artifact@v4
         with:
-          name: macos
-          path: dist/*.dmg
+          name: agent-daw-${{ matrix.platform }}
+          path: dist/agent-daw-*
           if-no-files-found: error
 
-  release:
-    needs: [version, linux, windows, macos]
-    if: startsWith(github.ref, 'refs/tags/v') || inputs.draft_release != ''
+  checksums:
+    needs: [version, packages]
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
-      - name: Install scripts and checksums
+      - name: Collect source, installers and SHA-256 checksums
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
+          git archive --prefix="agent-daw-$VERSION/" -o "dist/agent-daw-$VERSION-source.tar.gz" HEAD
           cp install.sh install.ps1 dist/
-          (cd dist && sha256sum -- * > SHA256SUMS)
-          cat dist/SHA256SUMS
-      - name: GitHub Release
+          (cd dist && sha256sum -- * > SHA256SUMS && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-daw-source-and-checksums
+          path: |
+            dist/*-source.tar.gz
+            dist/SHA256SUMS
+            dist/install.sh
+            dist/install.ps1
+          if-no-files-found: error
+
+  publish:
+    needs: checksums
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish the verified tag
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.draft_release }}
         run: |
+          (cd dist && sha256sum -c SHA256SUMS)
           flags=()
-          if [[ "$GITHUB_REF" != refs/tags/v* ]]; then
-            flags+=(--draft)
-          elif [[ "$TAG" == *-* ]]; then
-            flags+=(--prerelease)
-          fi
-          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" "${flags[@]}" \
-            --target "$GITHUB_SHA" --title "Agent DAW standalone editor $TAG" --generate-notes
-      # cadenzadaw.com reads the latest release at build time for its download buttons.
-      # Prereleases and drafts are not `releases/latest`, so only a final release rebuilds it.
-      - name: Rebuild the website
-        if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
-        continue-on-error: true
-        env:
-          HOOK: ${{ secrets.SITE_DEPLOY_HOOK }}
-        run: |
-          if [[ -z "$HOOK" ]]; then echo "SITE_DEPLOY_HOOK not set; skipping"; exit 0; fi
-          curl -fsS -X POST "$HOOK" > /dev/null
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag "${flags[@]}" --title "Agent DAW $GITHUB_REF_NAME" --generate-notes

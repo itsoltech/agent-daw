@@ -9,9 +9,9 @@
 	<key>CFBundleIdentifier</key>
 	<string>com.itsoltech.agent-daw</string>
 	<key>CFBundleExecutable</key>
-	<string>cadenza-app</string>
+	<string>agent-daw-gui</string>
 	<key>CFBundleIconFile</key>
-	<string>cadenza</string>
+	<string>agent-daw.icns</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleVersion</key>

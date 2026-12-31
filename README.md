@@ -1,19 +1,27 @@
 # Agent DAW
 
-Agent DAW to wielościeżkowa stacja do tworzenia muzyki, miksu i masteringu na Linuksie. Tę samą sesję możesz edytować w oknie programu, z terminala i przez klienta AI obsługującego MCP. Historia zmian, transakcje, analiza miksu i kontrola eksportu działają lokalnie. Sprawdź [wyniki pomiarów](docs/verification.md) dla wersji 0.1.0.
+Agent DAW to wielościeżkowa stacja do tworzenia muzyki, miksu i masteringu na Linuksie, Windows i macOS. Tę samą sesję możesz edytować w oknie programu, z terminala i przez klienta AI obsługującego MCP. Historia zmian, transakcje, analiza miksu i kontrola eksportu działają lokalnie. Sprawdź [wyniki pomiarów](docs/verification.md) dla wersji 0.1.0.
 
 ![Night Ferry w Agent DAW podczas odtwarzania. Widać aranżację, MIDI, ścieżkę audio, wysyłki i mikser.](docs/studio.png)
 
 ## Uruchomienie
+
+[Instalacja i przenoszenie projektów](docs/platforms.md) zawiera instrukcje dla wszystkich systemów oraz opis testów. W paczce uruchom `agent-daw-gui`, aby otworzyć edytor. Terminal i klienci MCP używają `agent-daw`.
+
+| System | Sterownik domyślny | Dodatkowe opcje | Pakiety |
+| --- | --- | --- | --- |
+| Linux x86-64 | ALSA | JACK, również przez PipeWire z obsługą JACK | tar.gz, AppImage |
+| Windows x64 | WASAPI | ASIO w osobnej kompilacji MSVC | ZIP, instalator EXE |
+| macOS 11+ na Apple Silicon i Intel | CoreAudio | MIDI przez CoreMIDI | uniwersalny DMG |
 
 ### Z repozytorium
 
 Na Linuksie potrzebujesz aktualnego stabilnego Rust, Git, pkg-config, ALSA i kompilatora C. Wariant z rozciąganiem audio wymaga C++ i libclang. Na Ubuntu 24.04 pakiety systemowe to `build-essential pkg-config libasound2-dev libclang-dev`.
 
 ```sh
-git clone https://github.com/itsoltech/agent-daw.git
+git clone -b feature/cross-platform https://github.com/itsoltech/agent-daw.git
 cd agent-daw
-./scripts/cargo-linux build --locked --release --all-features
+./scripts/cargo-linux build --locked --release --bins --features desktop,stretch,mp3
 ./agent-daw gui
 ```
 
@@ -28,9 +36,9 @@ Skrypt `scripts/cargo-linux` pozwala też budować bez pakietu deweloperskiego A
 
 Edytor zachowuje zgodność z projektami `.cdz` i archiwami `.cdzpack`. Przy pierwszym uruchomieniu kopiuje ustawienia okna i edytora z poprzedniej wersji, jeśli nie ma jeszcze własnych. Oryginał pozostaje na dysku.
 
-Menu **Help → Release notes on GitHub** otwiera [wydania Agent DAW](https://github.com/itsoltech/agent-daw/releases). Aktualizacje są ręczne. W **Help → Report a problem… → Copy report** możesz skopiować opis problemu i informacje o systemie. Aplikacja nie wysyła raportu. Skrypty `install.sh` i `install.ps1` dotyczą pierwotnego projektu Cadenza.
+Menu **Help → Release notes on GitHub** otwiera [wydania Agent DAW](https://github.com/itsoltech/agent-daw/releases). Aktualizacje są ręczne. W **Help → Report a problem… → Copy report** możesz skopiować opis problemu i informacje o systemie. Aplikacja nie wysyła raportu. Skrypty `install.sh` oraz `install.ps1` wymagają opublikowanego wydania Agent DAW z sumami SHA-256. Paczki testowe z GitHub Actions rozpakuj ręcznie.
 
-### Z paczki linuksowej
+### Z lokalnej paczki linuksowej z utworem demonstracyjnym
 
 W rozpakowanej paczce linuksowej otwórz katalog `Agent-DAW` i uruchom `./agent-daw gui` lub `./agent-daw help`. Do obsługi okna potrzebujesz środowiska graficznego i sterownika zgodnego z wgpu. Kompozycja, analiza i eksport z CLI działają również na serwerze bez monitora i karty audio.
 
@@ -96,6 +104,7 @@ python3 examples/humanize.py --out .local/kalka
 | LUFS, szczyty, maskowanie, wzorzec, korekta i limiter | [Analiza i mastering](docs/analysis.md) |
 | WAV, FLAC, dithering, normalizacja i osobne ścieżki | [Eksport](docs/export.md) |
 | Krótkie ID, stronicowanie, inspekcja i różnice | [Odczyt projektu](docs/references.md) |
+| Linux, Windows, macOS, sterowniki, instalacja i migracja | [Platformy](docs/platforms.md) |
 | Klient AI, sesje, historia, błędy i bezpieczeństwo zmian | [CLI i MCP](docs/session.md) |
 | Cztery utwory przez MCP, testy 28 konfiguracji CLAP i VST3 | [Utwory i testy wtyczek](docs/lab.md) |
 | Testy odbiorcze, pomiary i ograniczenia | [Weryfikacja](docs/verification.md) |

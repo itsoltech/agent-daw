@@ -2,7 +2,7 @@
 
 ## Projekty i historia
 
-Domyślny katalog to `$XDG_STATE_HOME/agent-daw`, a przy braku tej zmiennej `~/.local/state/agent-daw`. Własną sesję wybierzesz przez `AGENT_DAW_HOME` lub `--home KATALOG`. Użyj osobnych katalogów do niezależnych prac. W ramach jednego katalogu wszystkie procesy widzą ostatni aktywny projekt.
+Domyślny katalog zależy od [systemu operacyjnego](platforms.md#katalogi-i-ustawienia). Zmienna `XDG_STATE_HOME` przenosi go do `$XDG_STATE_HOME/agent-daw`. Własną sesję wybierzesz przez `AGENT_DAW_HOME` lub `--home KATALOG`. Użyj osobnych katalogów do niezależnych prac. W ramach jednego katalogu wszystkie procesy widzą ostatni aktywny projekt.
 
 ```sh
 agent-daw project new Midnight --tempo 124 --meter 4/4
@@ -19,7 +19,7 @@ agent-daw redo
 
 `project new`, `project open PLIK.cdz` i `project restore EPOKA [--at-rev N]` rozpoczynają nową epokę z rewizją 0. Poprzedni projekt zostaje w bazie. Przywracanie tworzy niezapisaną kopię wybranego stanu. Plik `.cdz` jest wymienny z Cadenzą. Historia lokalna i identyfikatory agenta są częścią sesji, a nie tego pliku. Zwykła edycja aktualizuje bazę. Aby przenieść zmiany do pliku, wykonaj `project save`.
 
-Dla ścieżek wewnątrz folderu projektu zapis używa ścieżek względnych. Aby przygotować kopię dla innego komputera, najpierw zapisz projekt we własnym katalogu, wykonaj `project collect --dry-run`, następnie `project collect --factory` i ponownie `project save`. Sprawdź `project missing`. Do powiązania przeniesionych plików służy `project relink KATALOG [--dry-run]`. Binaria CLAP i VST3 wymagają niezależnej instalacji oraz skanu.
+Dla ścieżek wewnątrz folderu projektu zapis używa ścieżek względnych. Aby przygotować kopię dla innego komputera, najpierw zapisz projekt we własnym katalogu, wykonaj `project collect --dry-run`, następnie `project collect --factory` i ponownie `project save`. Sprawdź `project missing`. Do powiązania przeniesionych plików służy `project relink KATALOG [--dry-run]`. Binaria CLAP i VST3 wymagają niezależnej instalacji oraz skanu. Użyj `plugin relink`, aby wyświetlić propozycje, i `plugin relink --apply`, aby zaakceptować jednoznaczne dopasowania w jednym kroku. Polecenie `project save --preserve-plugin-state` zapisuje istniejące stany bez uruchamiania wtyczek.
 
 ## Transakcje
 

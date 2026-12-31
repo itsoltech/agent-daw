@@ -65,7 +65,7 @@ def dependencies(app, source):
     # Metadata also needs workspace test dependencies absent from a release build.
     metadata = json.loads(subprocess.check_output([
         "cargo", "metadata", "--locked", "--format-version", "1",
-        "--all-features", "--filter-platform", TARGET]))
+        "--features", "desktop,stretch,mp3", "--filter-platform", TARGET]))
     lock = tomllib.loads((source / "Cargo.lock").read_text())
     workspace = tomllib.loads((source / "Cargo.toml").read_text())["workspace"]["package"]
     hashes = {(p["name"], p["version"]): p["checksum"] for p in lock["package"] if "checksum" in p}
@@ -123,8 +123,8 @@ def main():
     os.chdir(ROOT)
     if (platform.system(), platform.machine()) != ("Linux", "x86_64"):
         parser.error("Linux x86_64 required")
-    subprocess.run(["./scripts/cargo-linux", "build", "-p", "agent-daw", "--bin", "agent-daw",
-                    "--release", "--all-features",
+    subprocess.run(["./scripts/cargo-linux", "build", "-p", "agent-daw", "--bins",
+                    "--release", "--features", "desktop,stretch,mp3",
                     "--locked", "--target-dir", "target"], check=True)
     DIST.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=DIST) as tmp:
@@ -133,6 +133,7 @@ def main():
         application_files(app, source)
         binary = app / "agent-daw"
         shutil.copy2("target/release/agent-daw", binary)
+        shutil.copy2("target/release/agent-daw-gui", app / "agent-daw-gui")
         (app / "Demo").mkdir()
         for filename in ["Night Ferry.cdz", "Drums.wav"]:
             path = demo / filename

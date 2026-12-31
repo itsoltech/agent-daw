@@ -1,0 +1,86 @@
+# Agent DAW na trzech systemach
+
+Paczki powstają w [GitHub Actions](https://github.com/itsoltech/agent-daw/actions/workflows/release.yml). Ręczne uruchomienie tworzy załączniki do przebiegu testowego. Publikacja wydania wymaga wypchnięcia tagu zgodnego z wersją pakietu `agent-daw` w głównym pliku Cargo.toml. Do czasu pierwszego wydania pobierz artefakt z Actions lub zbuduj program ze źródeł.
+
+## Wybór paczki
+
+| System | Pakiet | Jak otworzyć |
+| --- | --- | --- |
+| Linux x86-64 | `linux-x86_64.tar.gz` lub `.AppImage` | Uruchom `./agent-daw-gui` z rozpakowanego folderu. Dla AppImage nadaj prawo wykonania przez `chmod +x` i otwórz plik. Parametr `--cli` przełącza go na polecenia terminala. |
+| Windows 10/11 x64 | `windows-x86_64-setup.exe` lub `.zip` | Uruchom instalator albo rozpakuj cały ZIP i otwórz `agent-daw-gui.exe`. |
+| macOS 11 lub nowszy | `macos-universal.dmg` | Przeciągnij Agent DAW do Applications. Pakiet zawiera kod dla Apple Silicon i procesorów Intel. |
+
+Na Linuksie środowiskiem budowania jest Ubuntu 24.04. Edytor wymaga sterownika GPU obsługiwanego przez wgpu. Okna wtyczek wymagają X11 lub XWayland. AppImage może wymagać FUSE. W razie problemu użyj archiwum tar.gz. Na Windowsie pakiety nie mają podpisu Authenticode. macOS otrzymuje lokalny podpis ad hoc bez poświadczenia Apple. System może wyświetlić ostrzeżenie lub zablokować plik. Sprawdź pochodzenie i sumę SHA-256 przed instalacją. Paczki testowe są przeznaczone do weryfikacji przed wydaniem.
+
+Skrypty `sh install.sh` oraz `.\install.ps1` pobierają paczki z wydań itsoltech/agent-daw i sprawdzają je względem `SHA256SUMS`. Do odinstalowania użyj odpowiednio `sh install.sh --uninstall` lub `.\install.ps1 -Uninstall`. Dla instalacji wykonanej przez instalator EXE użyj ustawień aplikacji w Windows. Skrypty odmawiają usuwania instalacji ze zmodyfikowanymi plikami. Przechowuj projekty we własnym katalogu.
+
+## Uruchamianie i audio
+
+`agent-daw-gui` otwiera okno. Można wskazać pojedynczy plik `.cdz`. Bez ścieżki edytor otwiera kopię aktywnej sesji lub ekran startowy, jeśli sesja jest pusta. Zapisz kopię i zamknij okno, aby przekazać zmiany do sesji. Konflikt rewizji zachowuje plik roboczy. Otwórz go pod ścieżką podaną w komunikacie i zapisz pod własną nazwą.
+
+`agent-daw` uruchamia polecenia terminala. Dla klienta [MCP](session.md#mcp-stdio) wybierz ten plik i argument `mcp`. W systemie Windows oba pliki mają końcówkę `.exe`. W instalacji macOS program terminalowy znajduje się w `/Applications/Agent DAW.app/Contents/MacOS/agent-daw`. Render offline i edycja MIDI przez MCP działają bez fizycznego interfejsu audio.
+
+W **File → Audio Settings → Audio driver** wybierz sterownik, następnie urządzenie, częstotliwość i bufor. **Apply** ponownie otwiera urządzenie. Opcja **Auto** uwzględnia zmienną `AGENT_DAW_AUDIO_HOST`, a w razie jej braku wybiera ALSA, WASAPI albo CoreAudio. Ustawienie z listy ma pierwszeństwo. Włącz wejście do nagrywania i zezwól aplikacji na korzystanie z mikrofonu w ustawieniach prywatności systemu. Na macOS uprawnienia terminala i aplikacji mogą się różnić.
+
+```sh
+agent-daw devices --hosts
+agent-daw devices --host default
+agent-daw project new Szkic
+agent-daw record --seconds 8 --name Wokal
+agent-daw play
+```
+
+Dodatkowe sterowniki są funkcjami kompilacji. Linuksowy proces pakowania włącza JACK. Można korzystać z niego przez serwer JACK albo implementację zgodną z JACK w PipeWire. Standardowa paczka Windows używa WASAPI. [Osobna kompilacja ASIO](live.md) wymaga MSVC, SDK Steinberga i zainstalowanego sterownika producenta. Test wyliczenia hostów nie otwiera interfejsu. Sprawdź odsłuch, nagrywanie i opóźnienie na własnym sprzęcie.
+
+## Przenoszenie utworu
+
+1. Na komputerze źródłowym zapisz projekt we własnym katalogu. Zbierz pliki audio, próbki i nagrania. Pliki w katalogu projektu są zapisywane ze ścieżkami względnymi.
+2. Skopiuj cały katalog. Możesz użyć także **File → Export Project Archive…**. Na docelowym komputerze zainstaluj odpowiedniki wtyczek dla jego systemu i architektury. Wtyczki oraz ich zewnętrzne biblioteki i licencje trzeba przenieść osobno.
+3. Uruchom skan, otwórz projekt i przejrzyj propozycje zmiany ścieżek do wtyczek. W GUI służy do tego **File → Relink plugins**. Polecenia CLI działają również przez `daw_command` w MCP.
+
+```sh
+# Komputer źródłowy
+agent-daw project save "Wersja/Wersja.cdz"
+agent-daw project collect --dry-run
+agent-daw project collect --factory
+agent-daw project save
+agent-daw project missing
+
+# Komputer docelowy
+agent-daw plugin scan
+agent-daw project open "Wersja/Wersja.cdz"
+agent-daw --json plugin relink
+agent-daw plugin relink --apply
+agent-daw project save "Wersja/Wersja-lokalna.cdz" --preserve-plugin-state
+agent-daw project validate --strict
+agent-daw render "Kontrola.wav" --bit-depth 32 --strict
+```
+
+Przegląd wskazuje format, identyfikator, ścieżki, zainstalowaną wersję i problemy. Zapis stanu wtyczki może zależeć od jej wersji i producenta. `--preserve-plugin-state` zachowuje zapisane dane bez ponownego uruchamiania wtyczek podczas zapisu. Sprawdź brzmienie po migracji. Dopasowanie wymaga tego samego formatu i identyfikatora oraz zgodnych parametrów i wyjść. Wiele dopasowań pozostawia dotychczasową ścieżkę. Jedno `undo` cofa zastosowane zmiany. Jeżeli brakuje sampli, użyj `project relink KATALOG --dry-run` i zaakceptuj poprawne dopasowania, powtarzając polecenie bez tej flagi.
+
+Obsługiwane formaty to CLAP i VST3. Za okna odpowiadają X11, Win32 i AppKit. Skaner i proces hostujący używają tego samego pliku wykonywalnego co uruchomiona aplikacja. Awaria procesu wtyczki jest izolowana od głównego procesu. Wtyczka nadal działa z uprawnieniami użytkownika. Instaluj wyłącznie zaufane wtyczki. Audio Units, AAX i most do binariów innej architektury pozostają poza zakresem.
+
+## Katalogi i ustawienia
+
+| System | Domyślny katalog pracy CLI i MCP |
+| --- | --- |
+| Linux | `~/.local/state/agent-daw` |
+| Windows | `%LOCALAPPDATA%\agent-daw` |
+| macOS | `~/Library/Application Support/agent-daw` |
+
+Kolejność wyboru to `--home`, `AGENT_DAW_HOME`, `XDG_STATE_HOME/agent-daw`, a następnie katalog systemowy. Istniejąca baza `~/.local/state/agent-daw/studio.sqlite3` ma pierwszeństwo przed nowym katalogiem systemowym. Ustawienia edytora pozostają osobne. Zmienna `AGENT_DAW_GUI_STORAGE_DIR` wybiera katalog pliku `app.ron` i wyłącza import ustawień z dawnego edytora. Diagnostyka `AGENT_DAW_GUI_DIAGNOSTICS=1` wypisuje także tytuły okien do stderr i wyłącza komunikaty startowe wymagające potwierdzenia. Tytuły mogą zawierać nazwy projektów.
+
+## Kompilacja i testy
+
+Użyj Rust z rustup. CI sprawdza wersję 1.98.1. Na Ubuntu zainstaluj `build-essential pkg-config libasound2-dev libclang-dev libjack-jackd2-dev`. Na Windows wybierz stabilny toolchain x64 MSVC, Visual Studio Build Tools z C++ i Windows SDK oraz LLVM. Ustaw `LIBCLANG_PATH` na katalog z `libclang.dll`, jeśli kompilator nie wykrywa go automatycznie. Na macOS potrzebne są Xcode Command Line Tools.
+
+```sh
+cargo build --locked --release --bins -p agent-daw --features desktop,stretch,mp3
+cargo test --locked --release --workspace
+python3 tests/platform/smoke.py --bin target/release/agent-daw
+python3 tests/platform/gui.py --bin target/release/agent-daw
+```
+
+Dla wersji linuksowej z JACK dopisz `,audio-jack` do listy funkcji. Na Windows użyj `python` i dopisz `.exe` do ścieżki. Test GUI na Linuksie potrzebuje Xvfb, xdotool i sterownika Vulkan. Oddzielny test edytorów wtyczek w sesji graficznej Windows lub macOS uruchamia się poleceniem `cargo test --release --locked -p cadenza-plugin-host --test editor_native -- --ignored --nocapture --test-threads=1`.
+
+[CI](../.github/workflows/ci.yml) uruchamia testy projektu i integracji, a [proces pakowania](../.github/workflows/release.yml) dodatkowo sprawdza rozpakowane binaria. Polecenia dla każdej platformy są w skryptach [Linux](../packaging/linux/package.sh), [Windows](../packaging/windows/package.ps1) oraz [macOS](../packaging/macos/package.sh). Pakiet macOS wymaga osobnego skompilowania obu programów dla `aarch64-apple-darwin` i `x86_64-apple-darwin`.

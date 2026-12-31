@@ -26,9 +26,10 @@ permissions:
 
 env:
   RUST_TOOLCHAIN: "1.98.1"
+  PYTHONUTF8: "1"
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
-  # Smaller, faster CI builds (the release profile keeps line tables for local profiling).
+  # Keep the workspace test binaries small.
   CARGO_PROFILE_RELEASE_DEBUG: "0"
   RUST_BACKTRACE: "1"
   # Tests never reach a model provider (scripted provider only); make sure no key leaks in.
@@ -45,7 +46,7 @@ jobs:
       - name: System libraries
         run: |
           sudo apt-get update -q
-          sudo apt-get install -yq --no-install-recommends pkg-config libasound2-dev libclang-dev libjack-jackd2-dev
+          sudo apt-get install -yq --no-install-recommends pkg-config libasound2-dev libclang-dev libjack-jackd2-dev xvfb xdotool mesa-vulkan-drivers libvulkan1
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
@@ -55,9 +56,13 @@ jobs:
           shared-key: linux
           save-if: ${{ github.event_name == 'push' }}
       - run: cargo fmt --all --check
+      - run: sh tests/install.sh
+      - run: pwsh -NoProfile -File tests/install.ps1
+      - run: python3 packaging/test_packages.py
       - name: Build Agent DAW with the desktop editor
         run: cargo build --locked -p agent-daw --bins --features desktop,stretch,mp3,audio-jack
       - run: python3 tests/platform/smoke.py --bin target/debug/agent-daw
+      - run: python3 tests/platform/gui.py --bin target/debug/agent-daw
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --release --locked
 
@@ -73,6 +78,24 @@ jobs:
           # Default features only (the action defaults to --all-features, which pulls
           # in the optional LGPL `mp3` encoder).
           arguments: --locked
+
+  asio:
+    name: Optional ASIO (Windows MSVC)
+    if: >-
+      (github.event_name == 'workflow_dispatch' && (inputs.platforms == 'all' || inputs.platforms == 'windows')) ||
+      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/cross-platform' || startsWith(github.ref, 'refs/tags/v'))) ||
+      (github.event_name == 'pull_request' && (github.base_ref == 'main' || github.base_ref == 'staging'))
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - shell: pwsh
+        run: ./tests/platform/asio.ps1
 
   windows:
     name: Windows (clippy, test)
@@ -94,7 +117,10 @@ jobs:
       - name: Build Agent DAW with the desktop editor
         run: cargo build --locked -p agent-daw --bins --features desktop,stretch,mp3
       - run: python tests/platform/smoke.py --bin target/debug/agent-daw.exe
+      - run: python tests/platform/gui.py --bin target/debug/agent-daw.exe
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Exercise embedded CLAP and VST3 windows
+        run: cargo test --release --locked -p cadenza-plugin-host --test editor_native -- --ignored --nocapture --test-threads=1
       - run: cargo test --workspace --release --locked --no-fail-fast
 
   macos:
@@ -118,7 +144,10 @@ jobs:
       - name: Build Agent DAW with the desktop editor
         run: cargo build --locked -p agent-daw --bins --features desktop,stretch,mp3
       - run: python3 tests/platform/smoke.py --bin target/debug/agent-daw
+      - run: python3 tests/platform/gui.py --bin target/debug/agent-daw
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Check the Intel build
         run: cargo check --workspace --locked --target x86_64-apple-darwin
+      - name: Exercise embedded CLAP and VST3 windows
+        run: cargo test --release --locked -p cadenza-plugin-host --test editor_native -- --ignored --nocapture --test-threads=1
       - run: cargo test --workspace --release --locked --no-fail-fast

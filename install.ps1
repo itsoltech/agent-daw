@@ -1,103 +1,231 @@
-# Cadenza installer for Windows (x86_64).
+# Agent DAW per-user installer for Windows x86_64.
 #
-#   irm https://github.com/Pep3M/cadenza/releases/latest/download/install.ps1 | iex
+#   .\install.ps1
+#   .\install.ps1 -Version v1.2.3 -InstallDir 'D:\Apps\Agent DAW'
+#   .\install.ps1 -Uninstall
 #
-# Environment variables:
-#   CADENZA_VERSION      release to install, e.g. v0.2.0 (default: latest)
-#   CADENZA_INSTALL_DIR  install folder (default: %LOCALAPPDATA%\Programs\Cadenza)
-#   CADENZA_UNINSTALL=1  remove what this script installed
-#
-# Installs for the current user (no administrator rights): the files, a Start menu
-# shortcut and the folder on the user PATH. The download is checked against SHA256SUMS.
+# Also accepts AGENT_DAW_VERSION, AGENT_DAW_INSTALL_DIR and AGENT_DAW_UNINSTALL=1.
+# Repeat the same custom install directory for updates and removal. This installer
+# verifies the release ZIP against SHA256SUMS. Use Settings > Apps to remove a
+# separate installation made with the interactive setup.exe.
+param(
+    [string] $Version = $env:AGENT_DAW_VERSION,
+    [string] $InstallDir = $env:AGENT_DAW_INSTALL_DIR,
+    [switch] $Uninstall = ($env:AGENT_DAW_UNINSTALL -eq '1')
+)
 
-$ErrorActionPreference = 'Stop'
-$ProgressPreference = 'SilentlyContinue'
-[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-
-$Repo = 'Pep3M/cadenza'
-$Version = if ($env:CADENZA_VERSION) { $env:CADENZA_VERSION } else { 'latest' }
-$InstallDir = if ($env:CADENZA_INSTALL_DIR) { $env:CADENZA_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\Cadenza' }
-$Shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Cadenza.lnk'
-
-function Say($msg) { Write-Host "cadenza: $msg" }
-
-function Set-UserPath([string]$dir, [bool]$add) {
-	$current = [Environment]::GetEnvironmentVariable('Path', 'User')
-	$parts = @(if ($current) { $current -split ';' | Where-Object { $_ -and $_ -ne $dir } })
-	if ($add) { $parts += $dir }
-	[Environment]::SetEnvironmentVariable('Path', ($parts -join ';'), 'User')
+function Get-AgentUserPath {
+    # Preserve unexpanded references such as %USERPROFILE% in existing entries.
+    (Get-Item -LiteralPath 'HKCU:\Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames')
 }
 
-function Assert-OwnDir {
-	if ((Test-Path $InstallDir) -and (Get-ChildItem $InstallDir -Force | Select-Object -First 1) -and
-		-not (Test-Path (Join-Path $InstallDir 'cadenza-app.exe'))) {
-		throw "$InstallDir is not empty and holds no Cadenza install; set CADENZA_INSTALL_DIR to another folder"
-	}
+function Set-AgentUserPath([string] $Value) {
+    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+    try {
+        $kind = if ($key.GetValueNames() -contains 'Path') { $key.GetValueKind('Path') } else { 'ExpandString' }
+        $key.SetValue('Path', $Value, $kind)
+    } finally { $key.Close() }
 }
 
-if ($env:CADENZA_UNINSTALL -eq '1') {
-	Assert-OwnDir
-	if (Test-Path $InstallDir) { Remove-Item -Recurse -Force $InstallDir }
-	if (Test-Path $Shortcut) { Remove-Item -Force $Shortcut }
-	Set-UserPath $InstallDir $false
-	Say 'uninstalled (projects, settings and the style library in your user folders were kept)'
-	return
+function Get-AgentShortcut([string] $Path) {
+    (New-Object -ComObject WScript.Shell).CreateShortcut($Path)
 }
 
-if (-not [Environment]::Is64BitOperatingSystem -or $env:PROCESSOR_ARCHITECTURE -eq 'ARM64') {
-	throw 'Prebuilt Windows binaries are x86_64 only; build from source (see README).'
+function Get-AgentInventory([string] $Root, [string] $Dir = $Root) {
+    foreach ($item in Get-ChildItem -LiteralPath $Dir -Force) {
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Unexpected link in installation at $($item.FullName)."
+        }
+        $relative = $item.FullName.Substring($Root.Length + 1)
+        if ($item.PSIsContainer) {
+            "dir $relative"
+            Get-AgentInventory $Root $item.FullName
+        } elseif ($relative -cne '.agent-daw-install.json') {
+            "$((Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash) $relative"
+        }
+    }
 }
 
-if ($Version -eq 'latest') {
-	$Tag = (Invoke-RestMethod "https://api.github.com/repos/$Repo/releases/latest" -UseBasicParsing).tag_name
-	if (-not $Tag) { throw "Could not find the latest release of $Repo (GitHub API rate limit? set CADENZA_VERSION)." }
-} elseif ($Version.StartsWith('v')) {
-	$Tag = $Version
-} else {
-	$Tag = "v$Version"
+# A binary name alone cannot distinguish our files from a portable or Inno install.
+# Compare the entire tree. Never pass paths from the receipt to Remove-Item.
+function Read-AgentReceipt([string] $Dir, [string] $Shortcut) {
+    if (!(Test-Path -LiteralPath $Dir)) { return }
+    $item = Get-Item -LiteralPath $Dir -Force
+    if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "$Dir must be a dedicated directory, not a file or link."
+    }
+    if (!(Get-ChildItem -LiteralPath $Dir -Force | Select-Object -First 1)) { return }
+
+    $path = Join-Path $Dir '.agent-daw-install.json'
+    if (!(Test-Path -LiteralPath $path -PathType Leaf) -or
+        ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "$Dir belongs to another installation or contains user files. Choose a different -InstallDir."
+    }
+    $receipt = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($receipt.Format -isnot [string] -or $receipt.Format -cne 'Agent DAW install v1' -or
+        $receipt.Dir -isnot [string] -or $receipt.Dir -ne $Dir -or
+        $receipt.Shortcut -isnot [string] -or $receipt.Shortcut -ne $Shortcut -or
+        $receipt.AddedPath -isnot [bool] -or $receipt.Inventory -isnot [string] -or
+        $receipt.Inventory -cne ((Get-AgentInventory $Dir | Sort-Object) -join "`n")) {
+        throw "The contents of $Dir or installation paths changed. Preserve your files before continuing."
+    }
+    $receipt
 }
 
-$Name = "cadenza-$($Tag.TrimStart('v'))-windows-x86_64"
-$Asset = "$Name.zip"
-$Base = "https://github.com/$Repo/releases/download/$Tag"
-$Tmp = Join-Path ([IO.Path]::GetTempPath()) ("cadenza-" + [Guid]::NewGuid())
-New-Item -ItemType Directory -Force $Tmp | Out-Null
+function Install-AgentDaw {
+    param([string] $Version, [string] $InstallDir, [string] $Shortcut, [switch] $Uninstall)
+    $ErrorActionPreference = 'Stop'
+    $ProgressPreference = 'SilentlyContinue'
+    $repo = 'itsoltech/agent-daw'
+    if (![IO.Path]::IsPathRooted($InstallDir) -or $InstallDir -match '^[A-Za-z]:(?![\\/])' -or
+        $InstallDir.Contains(';') -or !$Shortcut) {
+        throw 'Use an absolute installation directory without semicolons.'
+    }
+    $dir = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\', '/')
+    if (!$dir -or $dir -eq [IO.Path]::GetPathRoot($InstallDir).TrimEnd('\', '/')) {
+        throw 'Choose a dedicated installation directory.'
+    }
+    $gui = Join-Path $dir 'agent-daw-gui.exe'
+    $old = Read-AgentReceipt $dir $Shortcut
+    if ($Uninstall -and !$old) {
+        Write-Host "No Agent DAW installation in $dir."
+        return
+    }
 
-try {
-	Say "downloading $Asset ($Tag)"
-	Invoke-WebRequest "$Base/$Asset" -OutFile (Join-Path $Tmp $Asset) -UseBasicParsing
-	Invoke-WebRequest "$Base/SHA256SUMS" -OutFile (Join-Path $Tmp 'SHA256SUMS') -UseBasicParsing
+    $hasShortcut = Test-Path -LiteralPath $Shortcut
+    $ownedShortcut = $false
+    if ($hasShortcut -and $old) {
+        $item = Get-Item -LiteralPath $Shortcut -Force
+        if (!$item.PSIsContainer -and !($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            $link = Get-AgentShortcut $Shortcut
+            $ownedShortcut = $link.TargetPath -eq $gui -and $link.Description -eq 'Agent DAW' -and !$link.Arguments
+        }
+    }
+    if (!$Uninstall -and $hasShortcut -and !$ownedShortcut) {
+        throw "An unrelated shortcut already exists at $Shortcut."
+    }
+    $running = Get-Process -Name agent-daw, agent-daw-gui -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -and (Split-Path -Parent $_.Path) -eq $dir }
+    if ($running) { throw 'Close Agent DAW before updating or uninstalling it.' }
 
-	$line = Get-Content (Join-Path $Tmp 'SHA256SUMS') | Where-Object { ($_ -split '\s+\*?')[1] -eq $Asset } | Select-Object -First 1
-	if (-not $line) { throw "$Asset is not listed in SHA256SUMS" }
-	$expected = ($line -split '\s+')[0].ToLower()
-	$actual = (Get-FileHash (Join-Path $Tmp $Asset) -Algorithm SHA256).Hash.ToLower()
-	if ($actual -ne $expected) { throw "Checksum mismatch for $Asset; aborting." }
+    if ($Uninstall) {
+        $parts = @([string](Get-AgentUserPath) -split ';')
+        if ($ownedShortcut) { Remove-Item -LiteralPath $Shortcut -Force }
+        if ($old.AddedPath -and $parts -ccontains $dir) {
+            $entries = [Collections.Generic.List[string]]::new([string[]]$parts)
+            $entries.RemoveAt([array]::LastIndexOf($parts, $dir))
+            Set-AgentUserPath ($entries -join ';')
+        }
+        Remove-Item -LiteralPath $dir -Recurse -Force
+        Write-Host "Uninstalled Agent DAW from $dir."
+        return
+    }
 
-	Expand-Archive (Join-Path $Tmp $Asset) -DestinationPath $Tmp -Force
-	$src = Join-Path $Tmp $Name
-	if (-not (Test-Path (Join-Path $src 'cadenza-app.exe'))) { throw 'Unexpected archive layout.' }
+    if (!$Version -or $Version -eq 'latest') {
+        try {
+            $tag = (Invoke-RestMethod "https://api.github.com/repos/$repo/releases/latest" -UseBasicParsing).tag_name
+        } catch {
+            throw "Could not find a latest release of $repo. Check GitHub Releases or specify -Version."
+        }
+    } elseif ($Version.StartsWith('v')) {
+        $tag = $Version
+    } else {
+        $tag = "v$Version"
+    }
+    if ($tag -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?\z') {
+        throw 'Expected a release tag like v1.2.3.'
+    }
+    $name = "agent-daw-$($tag.Substring(1))-windows-x86_64"
+    $asset = "$name.zip"
+    $base = "https://github.com/$repo/releases/download/$tag"
+    # Stage beside the final directory so a failed rename can be rolled back.
+    $tmp = Join-Path ([IO.Path]::GetDirectoryName($dir)) ('.agent-daw-' + [Guid]::NewGuid())
+    $backup = Join-Path $tmp 'previous'
+    $zip = Join-Path $tmp $asset
+    $sums = Join-Path $tmp 'SHA256SUMS'
+    $src = Join-Path $tmp $name
+    [IO.Directory]::CreateDirectory($tmp) | Out-Null
+    try {
+        Write-Host "Downloading $asset ($tag)"
+        Invoke-WebRequest "$base/SHA256SUMS" -UseBasicParsing -OutFile $sums
+        $lines = @(Get-Content -LiteralPath $sums | Where-Object { ($_ -split '\s+\*?', 2)[1] -ceq $asset })
+        if ($lines.Count -ne 1 -or $lines[0] -cnotmatch '^([0-9A-Fa-f]{64})\s') {
+            throw "Expected one SHA256SUMS entry for $asset."
+        }
+        $expected = $Matches[1]
+        Invoke-WebRequest "$base/$asset" -UseBasicParsing -OutFile $zip
+        if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) {
+            throw "Checksum mismatch for $asset."
+        }
 
-	Assert-OwnDir
-	Get-Process cadenza, cadenza-app -ErrorAction SilentlyContinue |
-		Where-Object { $_.Path -and $_.Path.StartsWith($InstallDir) } |
-		ForEach-Object { throw "Close Cadenza (pid $($_.Id)) before updating it." }
-	if (Test-Path $InstallDir) { Remove-Item -Recurse -Force $InstallDir }
-	New-Item -ItemType Directory -Force $InstallDir | Out-Null
-	Copy-Item (Join-Path $src '*') $InstallDir -Recurse -Force
-	Get-ChildItem $InstallDir -Recurse | Unblock-File
+        Expand-Archive -LiteralPath $zip -DestinationPath $tmp
+        foreach ($binary in 'agent-daw.exe', 'agent-daw-gui.exe') {
+            if (!(Test-Path -LiteralPath (Join-Path $src $binary) -PathType Leaf)) {
+                throw "Missing $binary in $asset."
+            }
+        }
+        $inventory = (Get-AgentInventory $src | Sort-Object) -join "`n"
+        # Check again after the download in case someone changed the directory.
+        $current = Read-AgentReceipt $dir $Shortcut
+        if ($current.Inventory -cne $old.Inventory) { throw "Installation changed in $dir. Retry." }
+        $userPath = [string](Get-AgentUserPath)
+        $parts = @($userPath -split ';')
+        $addPath = !($parts | Where-Object { $_.TrimEnd('\', '/') -eq $dir })
+        $receipt = @{
+            Format = 'Agent DAW install v1'
+            Dir = $dir
+            Shortcut = $Shortcut
+            AddedPath = ($addPath -or $old.AddedPath)
+            Inventory = $inventory
+        }
+        $receipt | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $src '.agent-daw-install.json') -Encoding UTF8
 
-	$shell = New-Object -ComObject WScript.Shell
-	$lnk = $shell.CreateShortcut($Shortcut)
-	$lnk.TargetPath = Join-Path $InstallDir 'cadenza-app.exe'
-	$lnk.WorkingDirectory = $InstallDir
-	$lnk.Description = 'Cadenza DAW'
-	$lnk.Save()
+        if (Test-Path -LiteralPath $dir) { [IO.Directory]::Move($dir, $backup) }
+        try {
+            [IO.Directory]::Move($src, $dir)
+        } catch {
+            if (Test-Path -LiteralPath $backup) { [IO.Directory]::Move($backup, $dir) }
+            throw
+        }
+        if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Recurse -Force }
 
-	Set-UserPath $InstallDir $true
-	Say "installed $Tag in $InstallDir"
-	Say 'Start menu: Cadenza. Open a new terminal to use the `cadenza` command.'
-	Say 'The binaries are not code-signed yet: if SmartScreen warns, choose "More info" > "Run anyway".'
-} finally {
-	Remove-Item -Recurse -Force $Tmp -ErrorAction SilentlyContinue
+        if (!$hasShortcut -and !(Test-Path -LiteralPath $Shortcut)) {
+            $link = Get-AgentShortcut $Shortcut
+            $link.TargetPath = $gui
+            $link.WorkingDirectory = $dir
+            $link.Description = 'Agent DAW'
+            $link.Save()
+        }
+        if ($addPath) {
+            $updated = if ($userPath) { "$userPath;$dir" } else { $dir }
+            Set-AgentUserPath $updated
+        }
+        Write-Host "Installed Agent DAW $tag in $dir. Launch from Start or run agent-daw in a new terminal after signing in again."
+    } finally {
+        if (Test-Path -LiteralPath $backup) {
+            Write-Warning "Previous installation retained at $backup."
+        } else {
+            Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+# Dot-sourcing loads the functions for tests without touching the machine.
+if ($MyInvocation.InvocationName -ne '.') {
+    if ($env:OS -ne 'Windows_NT' -or ![Environment]::Is64BitOperatingSystem -or
+        $env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'ARM64') {
+        throw 'Agent DAW for Windows requires x86_64.'
+    }
+    if (!$InstallDir) { $InstallDir = Join-Path $env:LOCALAPPDATA 'Programs\Agent DAW' }
+    $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Agent DAW.lnk'
+    # Older Windows PowerShell may omit TLS 1.2. Leave OS defaults in place.
+    $protocols = [Net.ServicePointManager]::SecurityProtocol
+    try {
+        if ($protocols -ne 0) {
+            [Net.ServicePointManager]::SecurityProtocol = $protocols -bor [Net.SecurityProtocolType]::Tls12
+        }
+        Install-AgentDaw -Version $Version -InstallDir $InstallDir -Shortcut $shortcut -Uninstall:$Uninstall
+    } finally {
+        [Net.ServicePointManager]::SecurityProtocol = $protocols
+    }
 }
