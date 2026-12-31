@@ -187,6 +187,10 @@ def smoke(binary, work):
 
     check_takes(work, mcp_session(cmd, work))
     print("MCP stdio, atomic MIDI edits and level-matched Humanize A/B passed")
+    midi = work / "Ścieżka 'A' 音.mid"
+    exported = cli("midi", "export", midi, "--clip", "@c1")
+    check(midi.samefile(exported["path"]) and midi.read_bytes()[:4] == b"MThd", exported)
+    check(exported["notes"] == 4, exported)
     project = work / f"{SONG}.cdz"
     cli("project", "save", project)
     validation = cli("project", "validate", "--strict")
@@ -227,6 +231,10 @@ def smoke(binary, work):
         check(samples(replay / name) == samples(work / TAKES / name),
               f"CLI/MCP mismatch for {name}")
     print("Fresh session reproduced the master and all three Humanize takes")
+    imported = cli("midi", "import", midi, "--track", "@t1", "--at", "8", "--notes-only")
+    notes = cli("midi", "notes", imported["clip"])
+    check(len(notes["notes"]) == exported["notes"], notes)
+    print("MIDI export and import using a native Unicode path passed")
 
 
 def main():

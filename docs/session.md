@@ -35,6 +35,8 @@ agent-daw diff --since 4
 
 Podstaw aktualne numery z odczytu. Operacje wykonują się kolejno bez uruchamiania powłoki. Identyfikator nadany w pierwszym kroku jest dostępny w drugim. Błąd zawiera numer `op` liczony od 1. Cały pakiet daje jeden krok cofania. Pliki wynikowe, nagrywanie, otwieranie projektów i operacje tworzące raporty wykonuj poza pakietem.
 
+Tekst każdej operacji w `--op` oraz `daw_apply` stosuje zasady cytowania POSIX na wszystkich systemach. W PowerShell użyj na przykład `--op "audio import 'C:\Sesje\Mój utwór.wav'"`, aby zachować spacje i ukośniki. W `daw_command` podawaj ścieżkę jako osobny element tablicy `argv`, np. `["audio","import","C:\\Sesje\\Mój utwór.wav"]`.
+
 Po utracie odpowiedzi ponów identyczne żądanie z tym samym `--request-id`, z tego samego katalogu roboczego, w tej samej sesji. Zatwierdzona odpowiedź wróci nawet po zmianie rewizji. Klucze są wspólne dla wszystkich epok w katalogu. Zmienione argumenty wymagają nowego klucza. `undo` i `redo` zwiększają numer rewizji.
 
 SQLite nie obejmuje skutków zewnętrznych. Pliki nagrań, kopie mediów, skany, analizy i eksporty mogą pozostać po przerwaniu procesu. Jeśli program przerwano między publikacją pliku a zatwierdzeniem bazy, sprawdź stan pliku i projektu przed kolejną próbą. Eksport wymaga nowej ścieżki. `project save` na bieżącym pliku zachowuje poprzednią wersję jako `.bak`. Użycie `--force` pozwala zastąpić też inny istniejący plik projektu. Baza, historia i kopie robocze edytora rosną wraz z liczbą zmian. Przed porządkowaniem katalogu wykonaj kopię całej sesji i sprawdź powiązania z nagraniami.

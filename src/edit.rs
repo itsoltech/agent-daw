@@ -1637,7 +1637,7 @@ mod tests {
             file.write_sample(((i as f32 * 0.04).sin() * 14000.0) as i16)?;
         }
         file.finalize()?;
-        Ok(format!("'{}'", path.display()))
+        Ok(shell_words::quote(path.to_str().unwrap()).into_owned())
     }
 
     #[tokio::test]
@@ -1699,8 +1699,9 @@ mod tests {
 
         cmd(&mut ctx, "clip duplicate @c1 --at 4 --linked").await?;
         cmd(&mut ctx, "clip mute @c2").await?;
-        let path = dir.path().join("played.mid");
-        let export = format!("midi export {} --track @t1 --force", path.display());
+        let path = dir.path().join("Zażółć played.mid");
+        let file = shell_words::quote(path.to_str().unwrap());
+        let export = format!("midi export {file} --track @t1 --force");
         let out = cmd(&mut ctx, &export).await?;
         assert_eq!(out["notes"], 1);
         let old = std::fs::read(&path)?;
@@ -1734,8 +1735,8 @@ mod tests {
     async fn smf_roundtrip_and_overwrite_guard() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let mut ctx = session(dir.path());
-        let path = dir.path().join("bass.mid");
-        let file = path.display();
+        let path = dir.path().join("Bass 'n' drums.mid");
+        let file = shell_words::quote(path.to_str().unwrap());
         cmd(
             &mut ctx,
             "midi clip add @t1 --start 8 --length 4 --note C#2,0.5,1,95",
