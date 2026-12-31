@@ -116,7 +116,7 @@ pub(crate) fn open(main: &mut MainState, key: u64, title: &str) -> Result<(), St
 		if unsafe { gui.set_parent(&handle, parent) }.is_err() {
 			gui.destroy(&handle);
 			display.destroy(window.top);
-			return Err("the plugin refused to embed its editor into the Cadenza window".into());
+			return Err("the plugin refused to embed its editor into the Agent DAW window".into());
 		}
 		let _ = gui.show(&handle);
 		display.show(window.top);
@@ -147,7 +147,7 @@ pub(crate) fn open(main: &mut MainState, key: u64, title: &str) -> Result<(), St
 	}
 	Err(
 		"the plugin's editor supports neither X11 embedding nor floating X11 windows, which is \
-		 all Cadenza offers on Linux"
+		 all Agent DAW offers on Linux"
 			.into(),
 	)
 }

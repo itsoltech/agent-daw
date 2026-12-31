@@ -1162,6 +1162,8 @@ pub struct Prefs {
 	/// UI language: the OS language ("system") or a language code.
 	pub language: crate::i18n::LanguageChoice,
 	/// Update checks: automatic or not, last check, skipped version.
+	// Do not inherit offers or pending installation errors from the old release channel.
+	#[serde(rename = "agent_daw_updates")]
 	pub updates: super::update::UpdatePrefs,
 }
 

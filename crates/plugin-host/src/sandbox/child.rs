@@ -115,20 +115,20 @@ pub fn run(args: impl Iterator<Item = OsString>) -> ExitCode {
 		eprintln!(
 			"usage: cadenza-plugin-sandbox --shm <name> --parent <pid> [--no-core-dumps] \
 			 [--rt-priority <1-99>]\n\
-			 (started by cadenza-plugin-host; not meant to be run by hand)"
+			 (started by Agent DAW, not meant to be run by hand)"
 		);
 		return ExitCode::from(2);
 	};
 	// A panic anywhere is a plugin-side crash: report it as one (SIGABRT)
 	// instead of leaving a half-dead process the host has to time out.
 	std::panic::set_hook(Box::new(|info| {
-		eprintln!("cadenza-plugin-sandbox: {info}");
+		eprintln!("Agent DAW plugin sandbox: {info}");
 		std::process::abort();
 	}));
 	let mut out = match harden(&args) {
 		Ok(f) => f,
 		Err(e) => {
-			eprintln!("cadenza-plugin-sandbox: {e}");
+			eprintln!("Agent DAW plugin sandbox: {e}");
 			return ExitCode::from(1);
 		}
 	};
@@ -136,14 +136,14 @@ pub fn run(args: impl Iterator<Item = OsString>) -> ExitCode {
 	let region = match Region::open(&args.shm) {
 		Ok(r) => Arc::new(r),
 		Err(e) => {
-			eprintln!("cadenza-plugin-sandbox: {e}");
+			eprintln!("Agent DAW plugin sandbox: {e}");
 			return ExitCode::from(1);
 		}
 	};
 	let layout = match Layout::from_header(region.words()) {
 		Ok(l) => l,
 		Err(e) => {
-			eprintln!("cadenza-plugin-sandbox: {e}");
+			eprintln!("Agent DAW plugin sandbox: {e}");
 			return ExitCode::from(1);
 		}
 	};
@@ -224,7 +224,7 @@ pub fn run(args: impl Iterator<Item = OsString>) -> ExitCode {
 		.recv_timeout(Duration::from_secs(5))
 		.map_or_else(|_| "unknown".to_string(), |s| s.to_string());
 	if std::env::var_os("CADENZA_PLUGIN_LOG").is_some() {
-		eprintln!("cadenza-plugin-sandbox: audio thread: {scheduling}");
+		eprintln!("Agent DAW plugin sandbox: audio thread: {scheduling}");
 	}
 	let ready = Reply {
 		scheduling: Some(scheduling),
@@ -289,7 +289,7 @@ fn handle_editor(editor: &PluginEditor, request: Request) -> Reply {
 
 #[cfg(not(unix))]
 pub fn run(_args: impl Iterator<Item = OsString>) -> ExitCode {
-	eprintln!("cadenza-plugin-sandbox: sandboxed hosting is not implemented on this OS yet");
+	eprintln!("Agent DAW plugin sandbox: sandboxed hosting is not implemented on this OS yet");
 	ExitCode::from(2)
 }
 

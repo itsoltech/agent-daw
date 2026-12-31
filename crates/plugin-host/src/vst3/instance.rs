@@ -257,7 +257,7 @@ impl Vst3Processor {
 		{
 			return Err(PluginError::State {
 				id: desc.id.clone(),
-				reason: "the plugin rejected the data (component setState failed or the blob is not a Cadenza VST3 state)".into(),
+				reason: "the plugin rejected the data (component setState failed or the blob is not an Agent DAW VST3 state)".into(),
 			});
 		}
 		Ok(processor)
@@ -483,7 +483,7 @@ impl Processor for Vst3Processor {
 			return;
 		}
 		if let Err(e) = self.activate(sample_rate, max_block) {
-			eprintln!("cadenza-plugin-host: {e}");
+			eprintln!("Agent DAW plugin host: {e}");
 		}
 	}
 

@@ -1,8 +1,9 @@
 //! The status-bar update chip and the update window (`state::update`).
 
-use cadenza_update::{CURRENT_VERSION, InstallKind, Prepared};
+use cadenza_update::{InstallKind, Prepared};
 use egui::{Id, RichText, Ui, vec2};
 
+use crate::APP_VERSION as CURRENT_VERSION;
 use crate::i18n::{tr, trf};
 use crate::state::{AppState, Pending};
 use crate::theme;
@@ -33,7 +34,7 @@ pub fn chip(ui: &mut Ui, state: &mut AppState) {
 			.fill(theme::ACCENT_DIM)
 			.small(),
 		)
-		.on_hover_text(tr("A new version of Cadenza is available"));
+		.on_hover_text(tr("A new version of Agent DAW is available"));
 	if r.clicked() {
 		state.open_update_window();
 	}
@@ -46,7 +47,7 @@ pub fn window(ctx: &egui::Context, state: &mut AppState) {
 	}
 	let mut open = true;
 	let mut close = false;
-	egui::Window::new(tr("Update Cadenza"))
+	egui::Window::new(tr("Update Agent DAW"))
 		.id(Id::new("update-window"))
 		.open(&mut open)
 		.frame(theme::dialog_frame())
@@ -76,7 +77,7 @@ fn body(ui: &mut Ui, state: &mut AppState) -> bool {
 			ui.label(RichText::new(e).color(theme::ERROR));
 		} else if state.update.release.is_some() {
 			ui.label(trf(
-				"Cadenza {version} is up to date",
+				"Agent DAW {version} is up to date",
 				&[("version", &CURRENT_VERSION)],
 			));
 		}
@@ -86,7 +87,7 @@ fn body(ui: &mut Ui, state: &mut AppState) -> bool {
 	let latest = release.version().map(|v| v.to_string()).unwrap_or_default();
 	ui.label(
 		RichText::new(trf(
-			"Cadenza {latest} is available (you have {current}).",
+			"Agent DAW {latest} is available (you have {current}).",
 			&[("latest", &latest), ("current", &CURRENT_VERSION)],
 		))
 		.strong(),
@@ -120,16 +121,16 @@ fn body(ui: &mut Ui, state: &mut AppState) -> bool {
 		let (text, button) = match ready {
 			Prepared::RunInstaller { .. } => (
 				tr(
-					"The installer is ready. Cadenza closes while it upgrades and starts again afterwards.",
+					"The installer is ready. Agent DAW closes while it upgrades and starts again afterwards.",
 				),
 				tr("Install and restart"),
 			),
 			Prepared::Swap { .. } => (
-				tr("The update is ready: it is installed when Cadenza restarts or quits."),
+				tr("The update is ready: it is installed when Agent DAW restarts or quits."),
 				tr("Restart now"),
 			),
 			_ => (
-				tr("The update is installed. Restart Cadenza to use it."),
+				tr("The update is installed. Restart Agent DAW to use it."),
 				tr("Restart now"),
 			),
 		};

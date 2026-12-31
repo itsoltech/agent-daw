@@ -1,6 +1,6 @@
 [package]
 name = "cadenza-plugin-host"
-description = "Third-party plugin hosting for Cadenza: discovery, out-of-process scanning, catalog and real-time CLAP and VST3 instances"
+description = "Third-party plugin hosting for Agent DAW: discovery, out-of-process scanning, catalog and real-time CLAP and VST3 instances"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

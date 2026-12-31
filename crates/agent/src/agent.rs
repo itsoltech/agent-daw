@@ -93,7 +93,7 @@ pub struct Agent {
 }
 
 impl Agent {
-	/// An agent with the provider described by `config` and a fresh Cadenza session.
+	/// An agent with the provider described by `config` and a fresh Agent DAW session.
 	pub fn new(config: AgentConfig) -> Result<Self, AgentError> {
 		let provider = config.provider.build()?;
 		Self::with_parts(config, provider, CadenzaServer::new())

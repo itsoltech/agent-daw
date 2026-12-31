@@ -1,4 +1,4 @@
-//! Real-audio support for Cadenza: decoding (WAV, AIFF, FLAC, MP3, OGG/Vorbis,
+//! Real-audio support for Agent DAW: decoding (WAV, AIFF, FLAC, MP3, OGG/Vorbis,
 //! M4A AAC/ALAC, CAF via symphonia), high-quality sample-rate conversion (rubato
 //! sinc), a decoded-audio cache, multi-resolution waveform peaks, realtime-safe clip
 //! DSP (fades, crossfades, gain, region rendering) and export (WAV/FLAC with TPDF

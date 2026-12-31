@@ -1,4 +1,4 @@
-//! MIDI I/O for Cadenza: standard MIDI file import/export, hardware MIDI input, and a
+//! MIDI I/O for Agent DAW: standard MIDI file import/export, hardware MIDI input, and a
 //! recording helper.
 //!
 //! Import turns a `.mid` file into an undoable [`cadenza_model::Command::Batch`] (new
@@ -24,6 +24,9 @@ pub mod raw;
 pub mod record;
 pub mod smf_export;
 pub mod smf_import;
+
+/// Client name shown by the MIDI backend during port discovery and recording.
+pub const MIDI_CLIENT_NAME: &str = "Agent DAW";
 
 pub use error::{MidiIoError, Result};
 pub use ids::{IdAllocator, RandomIds};

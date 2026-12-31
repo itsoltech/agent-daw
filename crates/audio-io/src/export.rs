@@ -275,7 +275,7 @@ fn write_mp3(buffer: &AudioBuffer, path: &Path, bitrate_kbps: u16, meta: &Metada
 #[cfg(not(feature = "mp3"))]
 fn write_mp3(_: &AudioBuffer, _: &Path, _: u16, _: &Metadata) -> Result<()> {
 	Err(AudioIoError::Encode(
-		"MP3 export is not available in this build (enable the `mp3` feature of cadenza-audio-io); export WAV or FLAC instead".into(),
+		"MP3 export is not available in this build (enable the `mp3` feature of Agent DAW). Export WAV or FLAC instead".into(),
 	))
 }
 

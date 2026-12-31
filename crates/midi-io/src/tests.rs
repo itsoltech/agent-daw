@@ -202,6 +202,28 @@ fn splits_tracks_by_channel_when_requested() {
 }
 
 #[test]
+fn program_changes_are_preserved_with_an_import_warning() {
+	let program = MidiMessage::ProgramChange {
+		program: u7::new(8),
+	};
+	let bytes = write_smf(960, vec![vec![midi_event(0, 2, program)]]);
+	let parsed = parse_smf(&bytes).unwrap();
+	assert_eq!(
+		parsed.tracks[0].other_events[0].event,
+		crate::OtherEvent::ProgramChange {
+			channel: 2,
+			program: 8
+		}
+	);
+	assert!(
+		parsed
+			.warnings
+			.iter()
+			.any(|w| w.contains("Agent DAW") && w.contains("program-change"))
+	);
+}
+
+#[test]
 fn cc_and_pitch_bend_become_controller_lanes() {
 	let bytes = write_smf(
 		960,

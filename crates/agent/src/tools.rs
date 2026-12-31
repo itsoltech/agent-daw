@@ -1,4 +1,4 @@
-//! Bridge from model tool calls to the in-process Cadenza tools, behind the session's
+//! Bridge from model tool calls to the in-process Agent DAW tools, behind the session's
 //! policies: every file path is confined to the output folder, third-party plugins can be
 //! switched off, and headless-useless tools (audio playback) are not offered.
 

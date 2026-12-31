@@ -6,11 +6,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use cadenza_update::{
-	CURRENT_VERSION, Fetcher, HttpFetcher, InstallKind, ManualReason, Prepared, Progress, Release,
-	UpdateError, Version,
+	Fetcher, InstallKind, ManualReason, Prepared, Progress, Release, UpdateError, Version,
 };
 use serde::{Deserialize, Serialize};
 
+use crate::APP_VERSION as CURRENT_VERSION;
 use crate::audio::Waker;
 use crate::i18n::{tr, trf};
 use crate::jobs::Job;
@@ -77,7 +77,7 @@ pub fn manual_advice(reason: ManualReason) -> &'static str {
 			tr("This copy is managed by a package manager: update it with that package manager.")
 		}
 		ManualReason::ReadOnly => tr(
-			"The install folder cannot be written by this user: update Cadenza the way it was installed.",
+			"The install folder cannot be written by this user: update Agent DAW the way it was installed.",
 		),
 		ManualReason::Unmanaged => tr(
 			"This copy was not installed from a release package: download the new version from the release page.",
@@ -107,7 +107,7 @@ pub struct UpdateState {
 	kind: Option<InstallKind>,
 	/// Launch `ready` once the app has quit.
 	relaunch: bool,
-	/// Tests inject a fake; `None` = HTTPS to GitHub.
+	/// Agent DAW uses manual releases. Only the updater tests supply a fetcher.
 	fetcher: Option<Arc<dyn Fetcher>>,
 }
 
@@ -128,13 +128,6 @@ impl UpdateState {
 				Ok(ctx) => cadenza_update::detect(&ctx, &cadenza_update::RealProbe),
 				Err(_) => InstallKind::Manual(ManualReason::Unmanaged),
 			})
-	}
-
-	fn fetcher(&self) -> Result<Arc<dyn Fetcher>, UpdateError> {
-		match &self.fetcher {
-			Some(f) => Ok(f.clone()),
-			None => Ok(Arc::new(HttpFetcher::new()?)),
-		}
 	}
 
 	pub fn checking(&self) -> bool {
@@ -167,6 +160,10 @@ impl UpdateState {
 	/// window with the answer and reports "up to date" and failures; automatic checks
 	/// stay quiet unless there is something new.
 	pub fn start_check(&mut self, manual: bool, now: u64, waker: Option<Waker>) {
+		// The bundled self-updater targets a different product and package layout.
+		let Some(fetcher) = self.fetcher.clone() else {
+			return;
+		};
 		if manual {
 			self.window = true;
 			self.error = None;
@@ -176,9 +173,7 @@ impl UpdateState {
 			return;
 		}
 		self.prefs.last_check = now;
-		let fetcher = self.fetcher();
 		let job = Job::spawn("update-check", waker, move || {
-			let fetcher = fetcher.map_err(|e| e.to_string())?;
 			cadenza_update::check(fetcher.as_ref()).map_err(|e| e.to_string())
 		});
 		self.check = Some((manual, job));
@@ -192,14 +187,10 @@ impl UpdateState {
 		if self.download.is_some() {
 			return;
 		}
-		let kind = self.kind().clone();
-		let fetcher = match self.fetcher() {
-			Ok(f) => f,
-			Err(e) => {
-				self.error = Some(e.to_string());
-				return;
-			}
+		let Some(fetcher) = self.fetcher.clone() else {
+			return;
 		};
+		let kind = self.kind().clone();
 		self.error = None;
 		let progress = Arc::new(Progress::default());
 		let p = progress.clone();
@@ -277,7 +268,7 @@ impl UpdateState {
 				self.prefs.latest = v.clone();
 				if !manual && first_time && self.prefs.skipped != v {
 					notices.info(trf(
-						"Cadenza {version} is available: click “Update” in the status bar",
+						"Agent DAW {version} is available: click “Update” in the status bar",
 						&[("version", &v)],
 					));
 				}
@@ -286,7 +277,7 @@ impl UpdateState {
 				self.prefs.latest.clear();
 				if manual {
 					notices.info(trf(
-						"Cadenza {version} is up to date",
+						"Agent DAW {version} is up to date",
 						&[("version", &CURRENT_VERSION)],
 					));
 				}
@@ -301,7 +292,7 @@ impl UpdateState {
 		};
 		match cadenza_update::launch(&opened, None, false) {
 			Ok(()) => notices.info(tr(
-				"Opened the new disk image: drag Cadenza onto Applications to finish",
+				"Opened the new disk image: drag Agent DAW onto Applications to finish",
 			)),
 			Err(e) => {
 				let e = e.to_string();
@@ -329,11 +320,11 @@ impl UpdateState {
 			return;
 		};
 		if let Err(e) = cadenza_update::finish(&p) {
-			eprintln!("cadenza-app: could not install the update: {e}");
+			eprintln!("Agent DAW: could not install the update: {e}");
 			self.prefs.install_error = e.to_string();
 		}
 		if restart && let Err(e) = cadenza_update::launch(&p, reopen.as_deref(), true) {
-			eprintln!("cadenza-app: could not start the updated app: {e}");
+			eprintln!("Agent DAW: could not start the updated app: {e}");
 		}
 	}
 
@@ -373,7 +364,7 @@ mod tests {
 
 	fn release(tag: &str) -> String {
 		format!(
-			r#"{{"tag_name":"{tag}","html_url":"https://github.com/Pep3M/cadenza/releases/tag/{tag}","assets":[]}}"#
+			r#"{{"tag_name":"{tag}","html_url":"https://github.com/itsoltech/agent-daw/releases/tag/{tag}","assets":[]}}"#
 		)
 	}
 
@@ -384,6 +375,19 @@ mod tests {
 			u.poll(notices);
 		}
 		assert!(!u.busy());
+	}
+
+	#[test]
+	fn desktop_cannot_check_or_download_from_the_upstream_channel() {
+		let mut state = UpdateState::default();
+		state.auto_check(42, None);
+		state.start_check(true, 42, None);
+		assert_eq!(state.prefs.last_check, 0);
+		assert!(!state.window);
+		state.release = Some(Release::parse(&release("v999.0.0")).unwrap());
+		state.start_download(None);
+		assert!(!state.busy());
+		assert!(state.ready.is_none());
 	}
 
 	#[test]

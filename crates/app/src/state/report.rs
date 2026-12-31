@@ -1,9 +1,7 @@
-//! Help → Report a problem…: a prefilled GitHub issue (the `bug_report.yml` form) opened in
-//! the browser. Only the version, OS, audio setup, plugin hosting mode and UI language go
-//! with it: never project content, file paths or API keys.
+//! Report text and GitHub issue form formatting. The GUI only copies text locally.
 
 /// The new-issue page; issue forms take field values by id in the query.
-pub const NEW_ISSUE_URL: &str = "https://github.com/Pep3M/cadenza/issues/new";
+pub const NEW_ISSUE_URL: &str = "https://github.com/itsoltech/agent-daw/issues/new";
 /// GitHub refuses very long URLs (and browsers cut them); the description is shortened
 /// to keep the whole link under this.
 pub const MAX_URL_LEN: usize = 6000;
@@ -14,6 +12,17 @@ pub struct ReportDraft {
 	pub open: bool,
 	pub title: String,
 	pub description: String,
+}
+
+impl ReportDraft {
+	pub fn text(&self, info: &SystemInfo) -> String {
+		format!(
+			"{}\n\n{}\n\n{}",
+			self.title.trim(),
+			self.description.trim(),
+			info.text()
+		)
+	}
 }
 
 /// What a bug report needs to know about this setup (English: it goes to the issue).
@@ -32,7 +41,7 @@ impl SystemInfo {
 	/// The "Copy system info" text.
 	pub fn text(&self) -> String {
 		format!(
-			"Cadenza {}\nOS: {}\nAudio: {}\nPlugin hosting: {}\nLanguage: {}",
+			"Agent DAW {}\nOS: {}\nAudio: {}\nPlugin hosting: {}\nLanguage: {}",
 			self.version, self.os, self.audio, self.plugin_hosting, self.language
 		)
 	}
@@ -120,10 +129,22 @@ mod tests {
 	}
 
 	#[test]
+	fn clipboard_report_includes_the_draft_and_system_info() {
+		let draft = ReportDraft {
+			title: " Audio dropouts ".into(),
+			description: " Press play ".into(),
+			..Default::default()
+		};
+		let text = draft.text(&info());
+		assert!(text.starts_with("Audio dropouts\n\nPress play\n\nAgent DAW 0.3.2\n"));
+		assert!(!text.contains("github.com"));
+	}
+
+	#[test]
 	fn builds_a_prefilled_issue_url() {
 		let url = issue_url(" Crash on export ", "It crashed\nwhen exporting", &info());
 		assert!(url.starts_with(
-			"https://github.com/Pep3M/cadenza/issues/new?template=bug_report.yml&title=Crash%20on%20export&"
+			"https://github.com/itsoltech/agent-daw/issues/new?template=bug_report.yml&title=Crash%20on%20export&"
 		));
 		assert!(url.contains("&what-happened=It%20crashed%0Awhen%20exporting"));
 		assert!(url.contains("&version=0.3.2&os=linux%20x86_64&environment=Audio%3A%20ALSA"));

@@ -1,11 +1,9 @@
-//! Help → Report a problem…: title + description, then a prefilled GitHub issue in the
-//! browser (`state::report`).
+//! Help → Report a problem…: copy a report locally while the fork has Issues disabled.
 
 use egui::{Id, RichText, vec2};
 
 use crate::i18n::tr;
 use crate::state::AppState;
-use crate::state::report::issue_url;
 use crate::theme;
 
 pub fn window(ctx: &egui::Context, state: &mut AppState) {
@@ -26,7 +24,7 @@ pub fn window(ctx: &egui::Context, state: &mut AppState) {
 		.show(ctx, |ui| {
 			ui.label(
 				RichText::new(tr(
-					"Opens a prefilled GitHub issue in your browser. You need a GitHub account to send it.",
+					"Copy this report to share it with the Agent DAW team. Nothing is sent automatically.",
 				))
 				.color(theme::TEXT_DIM),
 			);
@@ -59,16 +57,12 @@ pub fn window(ctx: &egui::Context, state: &mut AppState) {
 			ui.horizontal(|ui| {
 				let ready = !state.report.title.trim().is_empty();
 				if ui
-					.add_enabled_ui(ready, |ui| {
-						theme::primary_button(ui, tr("Open the report on GitHub"))
-					})
+					.add_enabled_ui(ready, |ui| theme::primary_button(ui, tr("Copy report")))
 					.inner
 					.clicked()
 				{
-					let url = issue_url(&state.report.title, &state.report.description, &info);
-					super::updates::open_url(state, &url);
-					state.report = Default::default();
-					close = true;
+					ui.ctx().copy_text(state.report.text(&info));
+					state.notices.info(tr("Report copied"));
 				}
 				if ui.button(tr("Copy system info")).clicked() {
 					ui.ctx().copy_text(info.text());

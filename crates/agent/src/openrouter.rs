@@ -71,8 +71,8 @@ impl OpenRouterConfig {
 			max_output_tokens: 16_000,
 			stream: true,
 			retry: RetryPolicy::default(),
-			referer: Some("https://github.com/Pep3M/cadenza".into()),
-			title: Some("Cadenza".into()),
+			referer: Some("https://github.com/itsoltech/agent-daw".into()),
+			title: Some("Agent DAW".into()),
 			request_timeout: Duration::from_secs(600),
 		}
 	}

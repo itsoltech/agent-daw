@@ -225,14 +225,14 @@ pub fn apply(parsed: &mut ParsedMidiFile) {
 	));
 	if dropped > 0 {
 		parsed.warnings.push(format!(
-			"MPE: {dropped} per-note controller event(s) (other than CC74 timbre) have no per-note lane in Cadenza and were dropped"
+			"MPE: {dropped} per-note controller event(s) (other than CC74 timbre) have no per-note lane in Agent DAW and were dropped"
 		));
 	}
 	for z in &mpe.zones {
 		let range = mpe.bend_ranges[usize::from(z.master)];
 		if master_bends && (range - PLAYED_RANGE).abs() > 1e-3 {
 			parsed.warnings.push(format!(
-				"MPE: the master channel's pitch-bend range is {range} semitones; Cadenza plays its pitch-bend lane at ±{PLAYED_RANGE}"
+				"MPE: the master channel's pitch-bend range is {range} semitones. Agent DAW plays its pitch-bend lane at ±{PLAYED_RANGE}"
 			));
 		}
 	}

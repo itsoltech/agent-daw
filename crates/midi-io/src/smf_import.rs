@@ -250,7 +250,7 @@ pub fn parse_smf(bytes: &[u8]) -> Result<ParsedMidiFile> {
 		.count();
 	if programs > 0 {
 		warnings.push(format!(
-			"{programs} program-change event(s) have no Cadenza equivalent (pick the instrument or preset instead); kept in ParsedMidiFile::other_events"
+			"Agent DAW kept {programs} program-change event(s) in ParsedTrack::other_events. Choose the instrument or preset manually."
 		));
 	}
 

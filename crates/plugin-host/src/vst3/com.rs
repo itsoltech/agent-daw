@@ -133,7 +133,7 @@ impl IHostApplicationTrait for HostApplication {
 				return kInvalidArgument;
 			}
 			// SAFETY: non-null pointer to a String128 owned by the caller.
-			write_utf16(unsafe { &mut *name }, "Cadenza");
+			write_utf16(unsafe { &mut *name }, crate::HOST_NAME);
 			kResultOk
 		})
 	}
@@ -776,8 +776,8 @@ mod tests {
 			let attrs = vst3::ComRef::from_raw(msg.getAttributes()).unwrap();
 			assert_eq!(attrs.setFloat(c"x".as_ptr(), 1.5), kResultOk);
 			let mut name = [0u16; 128];
-			h.getName(&mut name);
-			assert_eq!(from_utf16(&name), "Cadenza");
+			assert_eq!(h.getName(&mut name), kResultOk);
+			assert_eq!(from_utf16(&name), "Agent DAW");
 		}
 	}
 

@@ -414,7 +414,7 @@ impl Process {
 pub const STRETCH_HINT: &str = mark(
 	"Time-stretch and pitch-shift need the optional `stretch` \
 	feature (Signalsmith Stretch; needs a C++ compiler and libclang): build with \
-	`cargo build --release -p cadenza-app --features stretch`.",
+	`cargo build --release -p agent-daw --features desktop,stretch`.",
 );
 
 /// What a processing job produced.

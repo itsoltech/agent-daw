@@ -98,7 +98,8 @@ version = "0.1.0"
 license = "GPL-3.0-or-later"
 edition = "2024"
 rust-version = "1.95"
-description = "Transactional, headless-first music workstation powered by Cadenza"
+description = "Agent DAW music workstation with a desktop editor, CLI and MCP server"
+repository = "https://github.com/itsoltech/agent-daw"
 default-run = "agent-daw"
 publish = false
 

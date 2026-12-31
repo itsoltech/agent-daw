@@ -371,7 +371,7 @@ impl Processor for ClapProcessor {
 			return;
 		}
 		if let Err(e) = self.activate(sample_rate, max_block) {
-			eprintln!("cadenza-plugin-host: {e}");
+			eprintln!("Agent DAW plugin host: {e}");
 		}
 	}
 

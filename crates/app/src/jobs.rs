@@ -228,12 +228,12 @@ pub fn file_dialog(
 		match action {
 			FileAction::Open => dialog
 				.add_filter(
-					tr("Cadenza project or archive"),
+					tr("Agent DAW project or archive"),
 					&["cdz", "cdzpack", "cadenzapack", "zip"],
 				)
 				.pick_file(),
 			FileAction::SaveAs => dialog
-				.add_filter("Cadenza project", &["cdz"])
+				.add_filter("Agent DAW project", &["cdz"])
 				.set_file_name(suggested_name)
 				.save_file(),
 			FileAction::ImportAudio
@@ -249,7 +249,7 @@ pub fn file_dialog(
 			| FileAction::RelinkFolder
 			| FileAction::KitFolder => dialog.pick_folder(),
 			FileAction::PackArchive => dialog
-				.add_filter("Cadenza project archive", &["cdzpack"])
+				.add_filter("Agent DAW project archive", &["cdzpack"])
 				.set_file_name(suggested_name)
 				.save_file(),
 			FileAction::ExportMpe => dialog

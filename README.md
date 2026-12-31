@@ -1,8 +1,8 @@
 # Agent DAW
 
-Agent DAW to fork [Cadenzy](https://github.com/Pep3M/cadenza) przeznaczony do wielościeżkowej produkcji muzyki na Linuksie. Tę samą sesję można edytować z terminala i z klienta AI przez MCP. Silnik i natywny edytor Cadenzy są częścią tego repozytorium. Warstwa Agent DAW dodaje polecenia, trwałą historię, transakcje, analizę i kontrolę eksportu. Stan wydania 0.1.0 opisują [wyniki pomiarów](docs/verification.md).
+Agent DAW to wielościeżkowa stacja do tworzenia muzyki, miksu i masteringu na Linuksie. Tę samą sesję możesz edytować w oknie programu, z terminala i przez klienta AI obsługującego MCP. Historia zmian, transakcje, analiza miksu i kontrola eksportu działają lokalnie. Sprawdź [wyniki pomiarów](docs/verification.md) dla wersji 0.1.0.
 
-![Projekt Night Ferry w natywnym edytorze Cadenza. Widać aranżację, MIDI, ścieżkę audio, wysyłki i mikser.](docs/studio.png)
+![Night Ferry w Agent DAW podczas odtwarzania. Widać aranżację, MIDI, ścieżkę audio, wysyłki i mikser.](docs/studio.png)
 
 ## Uruchomienie
 
@@ -26,7 +26,9 @@ target/release/agent-daw help
 
 Skrypt `scripts/cargo-linux` pozwala też budować bez pakietu deweloperskiego ALSA na komputerze z zainstalowaną biblioteką `libasound.so.2`. Używa dostarczonych w `alsa-sys` powiązań i tworzy w `target` lokalne dowiązanie dla linkera.
 
-Program Agent DAW buduje się domyślnie. Oryginalny edytor Cadenzy można osobno uruchomić przez `./scripts/cargo-linux run --locked --release -p cadenza-app --bin cadenza-app`. Skrypty `install.sh` i `install.ps1` instalują wydania projektu źródłowego.
+Edytor zachowuje zgodność z projektami `.cdz` i archiwami `.cdzpack`. Przy pierwszym uruchomieniu kopiuje ustawienia okna i edytora z poprzedniej wersji, jeśli nie ma jeszcze własnych. Oryginał pozostaje na dysku.
+
+Menu **Help → Release notes on GitHub** otwiera [wydania Agent DAW](https://github.com/itsoltech/agent-daw/releases). Aktualizacje są ręczne. W **Help → Report a problem… → Copy report** możesz skopiować opis problemu i informacje o systemie. Aplikacja nie wysyła raportu. Skrypty `install.sh` i `install.ps1` dotyczą pierwotnego projektu Cadenza.
 
 ### Z paczki linuksowej
 
@@ -100,4 +102,4 @@ python3 examples/humanize.py --out .local/kalka
 
 ## Źródła i licencja
 
-Agent DAW i Cadenza są dostępne na licencji [GPL-3.0-or-later](LICENSE). Dziękujemy [autorom Cadenzy](https://github.com/Pep3M/cadenza/graphs/contributors) za silnik, edytor i narzędzia. Fork zachowuje historię [Cadenzy 0.3.3](https://github.com/Pep3M/cadenza/tree/6bd80233c20482eba53167233f065039ea42fc36) i [oryginalny README](README-Cadenza.md). Moduły silnika są kompilowane z lokalnego katalogu [crates](crates). Zależności określają [Cargo.toml](Cargo.toml) i [Cargo.lock](Cargo.lock). Nazwa Cadenza pozostaje widoczna w oknie i metadanych. Wtyczki zewnętrzne, nagrania użytkownika i biblioteki sampli mają własne licencje. Repozytorium nie zawiera binariów wtyczek.
+Agent DAW i Cadenza są dostępne na licencji [GPL-3.0-or-later](LICENSE). Dziękujemy [autorom Cadenzy](https://github.com/Pep3M/cadenza/graphs/contributors) za silnik, edytor i narzędzia. Agent DAW jest forkiem, który zachowuje historię [Cadenzy 0.3.3](https://github.com/Pep3M/cadenza/tree/6bd80233c20482eba53167233f065039ea42fc36) i [oryginalny README](README-Cadenza.md). Moduły silnika są kompilowane z lokalnego katalogu [crates](crates). Zależności określają [Cargo.toml](Cargo.toml) i [Cargo.lock](Cargo.lock). Nazwy pakietów `cadenza-*` i część ścieżek danych pozostały zgodne z projektem źródłowym. Wtyczki zewnętrzne, nagrania użytkownika i biblioteki sampli mają własne licencje. Repozytorium nie zawiera binariów wtyczek.

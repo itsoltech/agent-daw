@@ -216,7 +216,7 @@ pub fn scan_file(path: &Path) -> Result<Vec<PluginDescriptor>, PluginError> {
 		match describe(&module, class, path, &module_version) {
 			Ok(d) => out.push(d),
 			Err(e) => {
-				eprintln!("cadenza-plugin-scanner: skipping '{}': {e}", class.name);
+				eprintln!("Agent DAW plugin scanner: skipping '{}': {e}", class.name);
 				first_error.get_or_insert(e);
 			}
 		}
@@ -261,7 +261,7 @@ fn describe(
 		Ok(a) => (Some(a.layout), a.latency),
 		Err(e) => {
 			eprintln!(
-				"cadenza-plugin-scanner: '{}' failed to activate ({e}); latency unknown",
+				"Agent DAW plugin scanner: '{}' failed to activate ({e}); latency unknown",
 				class.name
 			);
 			(None, 0)

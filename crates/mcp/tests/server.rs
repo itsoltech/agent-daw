@@ -18,10 +18,30 @@ async fn lists_and_calls_a_tool_over_a_real_mcp_connection() {
 	});
 
 	let client = ().serve(client_io).await.expect("client failed to initialize");
+	let peer = client.peer_info().expect("missing server metadata");
+	let info = peer.server_info.as_ref().expect("missing server identity");
+	assert_eq!(info.name, "agent-daw");
+	assert_eq!(info.title.as_deref(), Some("Agent DAW"));
+	assert_eq!(
+		info.website_url.as_deref(),
+		Some("https://github.com/itsoltech/agent-daw")
+	);
+	assert!(peer.instructions.as_deref().unwrap().contains("Agent DAW"));
 
 	// tools/list: every tool from the spec should be advertised, with a non-empty
 	// description and a non-trivial input schema.
 	let tools = client.list_tools(None).await.expect("tools/list failed");
+	let collect_files = tools
+		.tools
+		.iter()
+		.find(|t| t.name == "collect_files")
+		.unwrap();
+	assert!(
+		collect_files.input_schema["properties"]["include_factory"]["description"]
+			.as_str()
+			.unwrap()
+			.contains("Agent DAW")
+	);
 	let names: Vec<&str> = tools.tools.iter().map(|t| t.name.as_ref()).collect();
 	for expected in [
 		"new_project",

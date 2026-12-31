@@ -1,4 +1,4 @@
-//! `cadenza-app [project.cdz]`: the Cadenza desktop application.
+//! `cadenza-app [project.cdz]`: the standalone Agent DAW editor.
 
 // Release builds on Windows start without a console window (`cadenza gui` from a
 // terminal still shows the CLI's output).
@@ -13,13 +13,16 @@ fn main() -> ExitCode {
 	if let Some(p) = &project
 		&& (p == "-h" || p == "--help")
 	{
-		println!("usage: cadenza-app [PROJECT.cdz]");
+		println!(
+			"Agent DAW {}\nusage: cadenza-app [PROJECT.cdz]",
+			cadenza_app::APP_VERSION
+		);
 		return ExitCode::SUCCESS;
 	}
 	match cadenza_app::run(project) {
 		Ok(()) => ExitCode::SUCCESS,
 		Err(e) => {
-			eprintln!("cadenza-app: {e}");
+			eprintln!("Agent DAW: {e}");
 			ExitCode::FAILURE
 		}
 	}

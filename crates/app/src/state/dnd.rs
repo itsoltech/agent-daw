@@ -531,7 +531,7 @@ fn resolve_file(project: &Project, path: &std::path::Path, target: DropTarget) -
 	}
 	let Some(kind) = kind else {
 		return DropAction::Reject(trf(
-			"Cadenza cannot use {file_name}",
+			"Agent DAW cannot use {file_name}",
 			&[(
 				"file_name",
 				&path.file_name().unwrap_or_default().to_string_lossy(),

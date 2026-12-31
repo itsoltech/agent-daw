@@ -762,15 +762,19 @@ impl AppState {
 
 	/// Window title: project name, file and unsaved marker.
 	pub fn title(&self) -> String {
+		if self.view.start_screen && !self.dirty && self.path().is_none() {
+			return crate::APP_NAME.to_owned();
+		}
 		let file = self
 			.path()
 			.and_then(|p| p.file_name())
 			.map(|f| f.to_string_lossy().into_owned())
 			.unwrap_or_else(|| tr("not saved").into());
 		format!(
-			"{}{} ({file}) — Cadenza",
+			"{}{} ({file}) — {}",
 			if self.dirty { "• " } else { "" },
-			self.project().name
+			self.project().name,
+			crate::APP_NAME
 		)
 	}
 
@@ -4335,7 +4339,7 @@ impl AppState {
 			cadenza_engine::HostingMode::InProcess => "in-process",
 		};
 		report::SystemInfo {
-			version: cadenza_update::CURRENT_VERSION.to_string(),
+			version: crate::APP_VERSION.to_string(),
 			os: format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
 			audio: format!("{backend}, {device}, {rate}, {buffer}{input}"),
 			plugin_hosting: hosting.to_string(),

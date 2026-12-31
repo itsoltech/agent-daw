@@ -118,6 +118,21 @@ fn with_strip(content_w: u32, content_h: u32) -> (u32, u32) {
 fn scripted_round(p: &mut dyn Processor, editor: &PluginEditor, title: &str) {
 	editor.open(title).unwrap();
 	let size = wait_window(title, true).unwrap();
+	#[cfg(target_os = "linux")]
+	{
+		use x11rb::connection::Connection;
+		use x11rb::protocol::xproto::{AtomEnum, ConnectionExt};
+		let (conn, screen) = x11rb::connect(None).unwrap();
+		let window =
+			find_top(&conn, conn.setup().roots[screen].root, title).expect("editor window");
+		let class = conn
+			.get_property(false, window, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 256)
+			.unwrap()
+			.reply()
+			.unwrap();
+		// Keep the window manager's instance identifier and expose the new class.
+		assert_eq!(class.value, b"cadenza-plugin-editor\0Agent DAW\0");
+	}
 	println!("{title}: opened at {size:?}");
 	assert_eq!(
 		size,

@@ -1,4 +1,4 @@
-//! End-to-end agent sessions against a scripted OpenRouter mock: real Cadenza tools, no
+//! End-to-end agent sessions against a scripted OpenRouter mock: real Agent DAW tools, no
 //! network, no cost.
 
 mod mock;
@@ -119,10 +119,10 @@ async fn full_session_writes_parts_and_renders_with_correct_wire_format() {
 	let first = &requests[0];
 	assert_eq!(first.path, "/api/v1/chat/completions");
 	assert_eq!(first.header("authorization"), Some("Bearer test-key"));
-	assert_eq!(first.header("x-title"), Some("Cadenza"));
+	assert_eq!(first.header("x-title"), Some("Agent DAW"));
 	assert_eq!(
 		first.header("http-referer"),
-		Some("https://github.com/Pep3M/cadenza")
+		Some("https://github.com/itsoltech/agent-daw")
 	);
 	let body = &first.body;
 	assert_eq!(body["model"], MODEL);

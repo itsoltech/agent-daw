@@ -5,6 +5,13 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 fn main() {
+	// The engine workspace and the Agent DAW application have separate versions.
+	const MANIFEST: &str = "../../Cargo.toml";
+	println!("cargo:rerun-if-changed={MANIFEST}");
+	let manifest: toml::Table = std::fs::read_to_string(MANIFEST).unwrap().parse().unwrap();
+	let version = manifest["package"]["version"].as_str().unwrap();
+	println!("cargo:rustc-env=AGENT_DAW_VERSION={version}");
+
 	locales();
 	icon();
 }

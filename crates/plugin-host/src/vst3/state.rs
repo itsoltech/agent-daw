@@ -22,7 +22,7 @@ pub(crate) fn encode(component: &[u8], controller: &[u8]) -> Vec<u8> {
 pub(crate) fn decode(data: &[u8]) -> Result<(&[u8], &[u8]), String> {
 	let rest = data
 		.strip_prefix(MAGIC.as_slice())
-		.ok_or("not a Cadenza VST3 state blob (bad magic)")?;
+		.ok_or("not an Agent DAW VST3 state blob (bad magic)")?;
 	let (&version, mut rest) = rest.split_first().ok_or("truncated state header")?;
 	if version != VERSION {
 		return Err(format!("unsupported VST3 state version {version}"));

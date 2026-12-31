@@ -655,7 +655,7 @@ fn footer(ui: &mut Ui, state: &mut AppState) {
 		}
 		ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
 			ui.label(
-				RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
+				RichText::new(format!("v{}", crate::APP_VERSION))
 					.font(theme::mono(10.5))
 					.color(theme::TEXT_FAINT),
 			);

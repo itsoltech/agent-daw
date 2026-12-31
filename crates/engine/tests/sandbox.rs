@@ -240,8 +240,8 @@ fn a_missing_sandbox_falls_back_to_in_process_with_an_actionable_warning() {
 	let w = &report.warnings[0];
 	for needle in [
 		"/nonexistent/cadenza-plugin-sandbox",
-		"run inside Cadenza",
-		"cargo build --release",
+		"run inside Agent DAW",
+		"cargo build --release --manifest-path crates/plugin-host/Cargo.toml",
 		"CADENZA_PLUGIN_SANDBOX",
 		"CADENZA_PLUGIN_HOSTING=in-process",
 	] {

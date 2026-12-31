@@ -263,7 +263,7 @@ fn unsaved_changes_are_confirmed_and_files_round_trip() {
 	assert!(s.save_as(dir.path().join("song")));
 	assert_eq!(s.path(), Some(path.as_path()), "extension added");
 	assert!(!s.dirty);
-	assert!(s.title().contains("song.cdz"));
+	assert!(s.title().ends_with("(song.cdz) — Agent DAW"));
 
 	s.request(Pending::New);
 	assert!(s.open(&path));
@@ -2535,6 +2535,10 @@ fn restarting_into_an_update_asks_to_save_first_and_persists_update_prefs() {
 	t.apply_prefs(s.prefs());
 	assert_eq!(t.update.prefs, s.update.prefs);
 	let info = t.system_info();
-	assert_eq!(info.version, env!("CARGO_PKG_VERSION"));
+	assert_eq!(info.version, crate::APP_VERSION);
+	assert!(
+		info.text()
+			.starts_with(&format!("Agent DAW {}\n", crate::APP_VERSION))
+	);
 	assert!(!info.text().contains('/'), "no paths: {}", info.text());
 }

@@ -395,7 +395,7 @@ pub(crate) fn open(main: &mut MainState, key: u64, title: &str) -> Result<(), St
 			unsafe { view.setFrame(std::ptr::null_mut()) };
 			frame.clear();
 			display.destroy(window.top);
-			return Err("the plugin failed to attach its editor to the Cadenza window".into());
+			return Err("the plugin failed to attach its editor to the Agent DAW window".into());
 		}
 		display.show(window.top);
 		main.gui

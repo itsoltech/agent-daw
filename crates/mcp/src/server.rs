@@ -16,7 +16,8 @@ use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
-	CallToolRequestParams, CallToolResponse, NumberOrString, ServerCapabilities, ServerConfig,
+	CallToolRequestParams, CallToolResponse, Implementation, NumberOrString, ServerCapabilities,
+	ServerConfig,
 };
 use rmcp::service::RequestContext;
 use rmcp::{
@@ -32,7 +33,7 @@ use crate::tools::{
 };
 
 const INSTRUCTIONS: &str = "\
-Cadenza: you are the arranger and mix engineer for this project. Everything you do goes \
+You are the arranger and mix engineer for this project in Agent DAW. Everything you do goes \
 through undoable commands, so experiment freely and use `undo`/`redo`/`history` to back \
 out of mistakes.\n\n\
 Typical workflow:\n\
@@ -1311,7 +1312,7 @@ impl CadenzaServer {
 	// -- rendering / analysis --------------------------------------------------------
 
 	#[tool(
-		description = "Freezes a track: renders its instrument, clips and inserts (before the fader) into the project's .cadenza/freeze/ and plays that render instead, unloading its devices to save CPU. Fader, pan, sends and mute still work. unfreeze_track restores it; freeze again after editing it."
+		description = "Freezes a track: renders its instrument, clips and inserts (before the fader) into the project's freeze cache and plays that render instead, unloading its devices to save CPU. Fader, pan, sends and mute still work. unfreeze_track restores it; freeze again after editing it."
 	)]
 	async fn freeze_track(
 		&self,
@@ -1555,6 +1556,11 @@ impl CadenzaServer {
 impl ServerHandler for CadenzaServer {
 	fn get_info(&self) -> ServerConfig {
 		ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+			.with_server_info(
+				Implementation::new("agent-daw", env!("CARGO_PKG_VERSION"))
+					.with_title("Agent DAW")
+					.with_website_url("https://github.com/itsoltech/agent-daw"),
+			)
 			.with_instructions(INSTRUCTIONS)
 	}
 }

@@ -384,10 +384,18 @@ impl HostHandlers for CadenzaHost {
 
 pub(crate) fn host_info() -> HostInfo {
 	HostInfo::new(
-		"Cadenza",
-		"Cadenza",
-		"https://github.com/Pep3M/cadenza",
+		crate::HOST_NAME,
+		"itsoltech",
+		"https://github.com/itsoltech/agent-daw",
 		env!("CARGO_PKG_VERSION"),
 	)
 	.expect("static host info has no interior NUL")
+}
+
+#[test]
+fn clap_host_identity() {
+	let info = host_info();
+	assert_eq!(info.name(), c"Agent DAW");
+	assert_eq!(info.vendor(), c"itsoltech");
+	assert_eq!(info.url(), c"https://github.com/itsoltech/agent-daw");
 }

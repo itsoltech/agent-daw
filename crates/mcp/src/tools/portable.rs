@@ -234,7 +234,7 @@ pub fn relink_command(
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 pub struct CollectFilesArgs {
 	/// Also copy the factory samples the project uses (default false: they live in the
-	/// shared factory library, which every Cadenza install recreates).
+	/// shared factory library, which every Agent DAW install recreates).
 	#[serde(default)]
 	pub include_factory: Option<bool>,
 	/// Only report what would be copied (default false).

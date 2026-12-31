@@ -1,4 +1,4 @@
-//! Cadenza's AI hands: an MCP server (stdio) exposing the project command API as
+//! Agent DAW's MCP server (stdio) exposes the project command API as
 //! well-designed tools for an LLM arranger/mix engineer.
 //!
 //! Tool logic lives in plain, testable functions in [`tools`] (each taking a

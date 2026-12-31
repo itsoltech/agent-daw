@@ -36,6 +36,22 @@ fn harness(app: CadenzaApp) -> Harness<'static, CadenzaApp> {
 }
 
 #[test]
+fn desktop_identity_and_manual_release_channel() {
+	let mut h = harness(app());
+	h.run_steps(2);
+	assert!(h.state().state.title().ends_with("— Agent DAW"));
+	assert!(h.query_by_label("Agent DAW").is_some());
+	h.get_by_label("Help").click();
+	h.run_steps(2);
+	assert!(h.query_by_label_contains("Release notes on GitHub").is_some());
+	assert!(h.query_by_label_contains("Check for updates").is_none());
+	h.get_by_label_contains("Report a problem…").click();
+	h.run_steps(2);
+	assert!(h.query_by_label("Copy report").is_some());
+	assert!(h.query_by_label("Open the report on GitHub").is_none());
+}
+
+#[test]
 fn menus_edit_through_commands_and_undo() {
 	let mut h = harness(app());
 	h.run_steps(2);
@@ -3986,7 +4002,7 @@ fn render_project_screens() {
 		s.export.folder = Some(tmp.path().join("Renders"));
 		s.export.settings.stems = StemMode::Buses;
 		s.export.settings.normalize = NormalizeChoice::Loudness;
-		s.export.settings.artist = "Cadenza".into();
+		s.export.settings.artist = "Agent DAW".into();
 	}
 	shot(&mut h, "export_dialog");
 	{
@@ -4806,7 +4822,7 @@ fn library_documents_apply_forms_and_list_credits() {
 	h.get_by_label("Credits and licenses").click();
 	h.run_steps(2);
 	assert!(h.state().state.library_view.credits);
-	assert!(h.query_by_label("Cadenza Core").is_some());
+	assert!(h.query_by_label("Agent DAW Core").is_some());
 }
 
 /// `CADENZA_SCREENSHOT_DIR=/tmp/shots cargo test -p cadenza-app --test ui -- --ignored`.
@@ -5055,7 +5071,7 @@ fn kit_harness(state: AppState, wgpu: bool) -> Harness<'static, AppState> {
 		|ui, state: &mut AppState| {
 			if !cadenza_app::theme::applied(ui.ctx()) {
 				cadenza_app::theme::apply(ui.ctx());
-				ui.ctx().request_discard("Cadenza fonts");
+				ui.ctx().request_discard("Agent DAW fonts");
 				return;
 			}
 			egui::Frame::new()

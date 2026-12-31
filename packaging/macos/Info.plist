@@ -3,11 +3,11 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleName</key>
-	<string>Cadenza</string>
+	<string>Agent DAW</string>
 	<key>CFBundleDisplayName</key>
-	<string>Cadenza</string>
+	<string>Agent DAW</string>
 	<key>CFBundleIdentifier</key>
-	<string>dev.cadenza.app</string>
+	<string>com.itsoltech.agent-daw</string>
 	<key>CFBundleExecutable</key>
 	<string>cadenza-app</string>
 	<key>CFBundleIconFile</key>
@@ -23,6 +23,6 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Cadenza records audio from your input devices.</string>
+	<string>Agent DAW records audio from your input devices.</string>
 </dict>
 </plist>

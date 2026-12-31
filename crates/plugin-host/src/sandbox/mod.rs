@@ -136,7 +136,7 @@ pub fn run_sandbox_child() -> std::process::ExitCode {
 	}
 	#[cfg(not(unix))]
 	{
-		eprintln!("cadenza-plugin-sandbox: sandboxed hosting is not implemented on this OS yet");
+		eprintln!("Agent DAW plugin sandbox: sandboxed hosting is not implemented on this OS yet");
 		std::process::ExitCode::from(2)
 	}
 }
@@ -516,7 +516,7 @@ fn reap_later(child: Child) {
 				}
 			});
 		if spawned.is_err() {
-			eprintln!("cadenza-plugin-host: cannot start the sandbox reaper thread");
+			eprintln!("Agent DAW plugin host: cannot start the sandbox reaper thread");
 		}
 		Mutex::new(tx)
 	});

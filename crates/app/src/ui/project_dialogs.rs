@@ -678,7 +678,7 @@ fn recovery_prompt(ctx: &egui::Context, state: &mut AppState) {
 				.map(|p| format!("'{}'", cadenza_model::files::project_stem(p)))
 				.unwrap_or_else(|| tr("an unsaved project").into());
 			let why = match r.reason {
-				RecoveryReason::Crashed => tr("Cadenza did not close properly while editing"),
+				RecoveryReason::Crashed => tr("Agent DAW did not close properly while editing"),
 				RecoveryReason::Newer => tr("There are newer autosaved changes to"),
 			};
 			ui.label(trf(

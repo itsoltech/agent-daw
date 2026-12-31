@@ -58,7 +58,7 @@ use crate::midi_map::{MapTarget, MidiMapMonitor, MidiMapTable};
 use crate::snippet::Snippet;
 use cadenza_core::{DeviceId, TempoMap, Tick, TrackId};
 use cadenza_dsp::{Listen, MidiEvent};
-use cadenza_midi_io::{MappedEvent, MidiInputConnection, PortInfo, TimedMessage};
+use cadenza_midi_io::{MIDI_CLIENT_NAME, MappedEvent, MidiInputConnection, PortInfo, TimedMessage};
 use cadenza_model::{AutomationLane, Clip, Command, Document, Project};
 use cadenza_plugin_host::{EditorEvent, PluginCatalog};
 use cpal::traits::{DeviceTrait, StreamTrait};
@@ -1223,7 +1223,7 @@ const PLAYBACK_CRASH_HINT: &str = "Playback continues without it. Reload the pro
 fn warn_discarded_recording(rec: Option<Recording>) {
 	if let Some(rec) = rec {
 		eprintln!(
-			"cadenza: a recording that could not be stopped cleanly was abandoned with \
+			"Agent DAW: a recording that could not be stopped cleanly was abandoned with \
 			 {} audio file(s) and {} MIDI item(s) already captured; it was discarded",
 			rec.audio.len(),
 			rec.midi.len()
@@ -2286,8 +2286,8 @@ impl Player {
 			return self.control.send(Cmd::DetachMidi);
 		};
 		let (producer, consumer) = cadenza_midi_io::new_queue(MIDI_QUEUE);
-		let connection =
-			cadenza_midi_io::open_input_port(port, producer, "cadenza").map_err(|e| {
+		let connection = cadenza_midi_io::open_input_port(port, producer, MIDI_CLIENT_NAME)
+			.map_err(|e| {
 				EngineError::Midi(format!("cannot open MIDI input '{}': {e}", port.name))
 			})?;
 		self.control.attach_midi(consumer)?;
@@ -2526,11 +2526,11 @@ fn promote_output_thread(shared: Arc<Shared>, result: Arc<Mutex<Option<String>>>
 				std::thread::sleep(Duration::from_millis(5));
 			};
 			let scheduling = cadenza_plugin_host::realtime::promote_thread(tid, priority);
-			eprintln!("cadenza: audio output thread: {scheduling}");
+			eprintln!("Agent DAW: audio output thread: {scheduling}");
 			*result.lock().unwrap_or_else(|p| p.into_inner()) = Some(scheduling.to_string());
 		});
 	if let Err(e) = spawned {
-		eprintln!("cadenza: audio output thread keeps normal priority ({e})");
+		eprintln!("Agent DAW: audio output thread keeps normal priority ({e})");
 	}
 }
 

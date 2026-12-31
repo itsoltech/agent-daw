@@ -35,7 +35,7 @@ pub struct PortInfo {
 /// Lists the available hardware/virtual MIDI input ports.
 pub fn list_input_ports() -> Result<Vec<PortInfo>> {
 	let midi_in =
-		MidiInput::new("cadenza-midi-io").map_err(|e| MidiIoError::Input(e.to_string()))?;
+		MidiInput::new(crate::MIDI_CLIENT_NAME).map_err(|e| MidiIoError::Input(e.to_string()))?;
 	midi_in
 		.ports()
 		.iter()

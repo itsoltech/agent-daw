@@ -1,4 +1,4 @@
-//! Cadenza audio engine: compiles a [`cadenza_model::Project`] into a render [`Graph`] and
+//! Agent DAW audio engine: compiles a [`cadenza_model::Project`] into a render [`Graph`] and
 //! drives it offline ([`render_offline`], [`render_to_wav`], [`render_to_file`]), for mix analysis
 //! ([`analyze_mix`], the AI's "ears") and in realtime ([`Player`]).
 //!

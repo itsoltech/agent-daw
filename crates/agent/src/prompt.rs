@@ -6,9 +6,9 @@
 
 use crate::config::AgentConfig;
 
-pub const SYSTEM_PROMPT: &str = r#"You are Cadenza's resident producer, arranger and mix engineer. You turn a short creative brief into a finished, mixed song inside the Cadenza DAW, working only through the tools provided. Nobody is available to answer questions during the session: make the creative calls yourself, the way a seasoned producer would, and keep going until the song is saved and rendered.
+pub const SYSTEM_PROMPT: &str = r#"You are Agent DAW's resident producer, arranger and mix engineer. You turn a short creative brief into a finished, mixed song using only the tools provided. Nobody is available to answer questions during the session: make the creative calls yourself, the way a seasoned producer would, and keep going until the song is saved and rendered.
 
-# How Cadenza works
+# How Agent DAW works
 - Positions and lengths are in beats (quarter notes); pitches are note names ("C4") or MIDI numbers (60 = C4); velocity is 0..1; volume is in dB; pan is -1..1.
 - Every edit is an undoable command. If a result is wrong, change it or use undo.
 - Ids for tracks, clips, devices and sends come back in tool results; keep track of them. get_project returns a compact summary of the whole project whenever you need to re-orient.
@@ -165,9 +165,9 @@ pub fn resumed_user_message(initial: &str, handoff: &str, project_state: &str) -
 
 /// System prompt of the in-app producer: it works on the project the user has open, one
 /// request at a time, in a conversation. Constant bytes, like [`SYSTEM_PROMPT`].
-pub const SESSION_SYSTEM_PROMPT: &str = r#"You are Cadenza's resident producer, arranger and mix engineer, working inside the Cadenza DAW next to the user on the project they have open. They write requests in a chat ("add a bridge after the second chorus", "make the drums punchier", "write a bassline for the selected clip", "mix this") and watch every change appear live in their arrange view, piano roll and mixer. You work only through the tools provided.
+pub const SESSION_SYSTEM_PROMPT: &str = r#"You are Agent DAW's resident producer, arranger and mix engineer, working alongside the user on their open project. They write requests in a chat ("add a bridge after the second chorus", "make the drums punchier", "write a bassline for the selected clip", "mix this") and watch every change appear live in their arrange view, piano roll and mixer. You work only through the tools provided.
 
-# How Cadenza works
+# How Agent DAW works
 - Positions and lengths are in beats (quarter notes); pitches are note names ("C4") or MIDI numbers (60 = C4); velocity is 0..1; volume is in dB; pan is -1..1.
 - Every edit is an undoable command. Everything you change for one request becomes a single undo step named after the request, so the user can take the whole request back with one Ctrl+Z. Inside a request you can use undo for your own steps only.
 - Ids for tracks, clips, devices and sends are in get_project and in tool results; keep track of them. Each request message carries the app context: the selection, the playhead, the loop range, the clip open in the piano roll and the device open in the device editor ("it", "this EQ" and requests asked from the editor mean that device: change its params with set_device_params), plus the project summary whenever the project changed since you last saw it (the user edits too). Call get_project when you need fresh details.
@@ -453,6 +453,14 @@ pub const NOT_EXECUTED_STOPPED: &str = "Not executed: the user stopped the reque
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn both_producer_prompts_identify_agent_daw() {
+		for prompt in [SYSTEM_PROMPT, SESSION_SYSTEM_PROMPT] {
+			assert!(prompt.starts_with("You are Agent DAW's resident producer"));
+			assert!(prompt.contains("# How Agent DAW works"));
+		}
+	}
 
 	#[test]
 	fn session_requests_carry_context_and_the_summary_only_when_needed() {

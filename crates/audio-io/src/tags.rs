@@ -50,7 +50,7 @@ impl Metadata {
 }
 
 /// Software name written alongside the metadata.
-const SOFTWARE: &str = "Cadenza";
+const SOFTWARE: &str = "Agent DAW";
 
 fn io_err(path: &Path, source: std::io::Error) -> AudioIoError {
 	AudioIoError::Io {
@@ -326,6 +326,9 @@ mod tests {
 		] {
 			assert!(tag.windows(4).any(|w| w == id), "{id:?}");
 		}
+		// TSSE has a ten-byte payload including the UTF-8 encoding byte.
+		let software = b"TSSE\0\0\0\x0a\0\0\x03Agent DAW";
+		assert!(tag.windows(software.len()).any(|w| w == software));
 		assert!(id3v2_tag(&Metadata::default()).is_empty());
 	}
 }

@@ -1,12 +1,11 @@
 name: Bug report
-description: Something in Cadenza does not work as it should (crash, wrong sound, broken UI...)
+description: Something in Agent DAW does not work as it should (crash, wrong sound, broken UI...)
 labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for taking the time to report this! In the app, **Help → Report a problem…**
-        opens this form with the version and system fields already filled in.
+        Thanks for taking the time to report this! Use **Help → Report a problem… → Copy report** to collect system details.
         Please do not paste API keys or anything private.
   - type: textarea
     id: what-happened
@@ -34,9 +33,9 @@ body:
   - type: input
     id: version
     attributes:
-      label: Cadenza version
-      description: "`cadenza --version`, or the version in the update window / report window."
-      placeholder: "0.3.2"
+      label: Agent DAW version
+      description: "`agent-daw --version`, or the version in the report window."
+      placeholder: "0.1.0"
     validations:
       required: true
   - type: input
@@ -51,11 +50,7 @@ body:
     attributes:
       label: How did you install it?
       options:
-        - install.sh / install.ps1
-        - AppImage
-        - Windows installer (setup.exe)
-        - macOS dmg
-        - AUR (cadenza-bin)
+        - Linux archive
         - Built from source
         - Other
     validations:
@@ -71,14 +66,14 @@ body:
     id: project
     attributes:
       label: Project file (optional)
-      description: If the problem happens with a specific project, attach it: zip the project folder, or `cadenza pack project.cdz out.cdzpack` makes one file with its audio. Only share what you are comfortable making public.
+      description: If the problem happens with a specific project, attach a ZIP of the project folder with its audio. Only share what you are comfortable making public.
     validations:
       required: false
   - type: textarea
     id: logs
     attributes:
       label: Logs
-      description: Terminal output if you started `cadenza-app` from a terminal, or a crash backtrace.
+      description: Terminal output if you started `agent-daw gui` from a terminal, or a crash backtrace.
       render: text
     validations:
       required: false

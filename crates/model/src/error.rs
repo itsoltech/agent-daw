@@ -163,7 +163,7 @@ pub enum ModelError {
 	Json(String),
 	#[error("I/O error on '{path}': {message}")]
 	Io { path: String, message: String },
-	#[error("'{path}' is not a Cadenza project file: project files end in .cdz (e.g. 'Song.cdz')")]
+	#[error("'{path}' is not an Agent DAW project file: project files end in .cdz (e.g. 'Song.cdz')")]
 	NotAProjectFile { path: String },
 }
 

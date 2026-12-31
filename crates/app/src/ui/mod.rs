@@ -90,12 +90,6 @@ impl CadenzaApp {
 			.and_then(|s| eframe::get_value::<crate::state::layout::Prefs>(s, PREFS_KEY))
 			.unwrap_or_default();
 		app.state.apply_prefs(prefs);
-		if let Some(e) = app.state.update.take_install_error() {
-			app.state
-				.notices
-				.error(trf("The update could not be installed: {e}", &[("e", &e)]));
-		}
-		app.state.auto_check_updates();
 		app.state.enable_safety(crate::state::safety::state_dir());
 		match project {
 			Some(path) => {
@@ -245,7 +239,7 @@ impl CadenzaApp {
 				self.state.notices.warn(notice);
 			}
 			// The weight families exist from the next pass on: draw nothing with this one.
-			ui.ctx().request_discard("Cadenza fonts");
+			ui.ctx().request_discard("Agent DAW fonts");
 			return;
 		}
 		let screen = ui.ctx().content_rect();
@@ -1280,7 +1274,7 @@ pub fn split_at_playhead(state: &mut AppState) {
 
 fn menu_bar(ui: &mut Ui, state: &mut AppState) {
 	egui::MenuBar::new().ui(ui, |ui| {
-		ui.label(RichText::new("CADENZA").strong().color(theme::ACCENT));
+		ui.label(RichText::new(crate::APP_NAME).strong().color(theme::ACCENT));
 		ui.add_space(6.0);
 		ui.menu_button(tr("File"), |ui| {
 			ui.set_min_width(250.0);
@@ -1542,12 +1536,8 @@ fn menu_bar(ui: &mut Ui, state: &mut AppState) {
 				state.view.help = true;
 			}
 			ui.separator();
-			if shortcut_button(ui, tr("Check for updates…"), "") {
-				state.check_updates();
-			}
-			let auto = state.update.prefs.auto_check;
-			if check_item(ui, auto, tr("Check for updates automatically"), "") {
-				state.update.prefs.auto_check = !auto;
+			if shortcut_button(ui, tr("Release notes on GitHub"), "") {
+				updates::open_url(state, crate::RELEASES_URL);
 			}
 			ui.separator();
 			if shortcut_button(ui, tr("Report a problem…"), "") {
@@ -1579,7 +1569,6 @@ fn status_bar(ui: &mut Ui, state: &mut AppState) {
 				.max_rect(full)
 				.layout(Layout::right_to_left(Align::Center)),
 			|ui| {
-				updates::chip(ui, state);
 				let p = state.project();
 				let counts = layout.counts(
 					p.tracks.len(),

@@ -1,6 +1,7 @@
 [Desktop Entry]
 Type=Application
-Name=Cadenza
+Name=Agent DAW
+StartupWMClass=agent-daw
 GenericName=Digital Audio Workstation
 Comment=DAW with an AI arranger and sound engineer
 Exec=cadenza-app %f

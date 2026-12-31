@@ -249,7 +249,8 @@ impl Display {
 					.background_pixel(STRIP_BG)
 					.event_mask(
 						EventMask::STRUCTURE_NOTIFY
-							| EventMask::EXPOSURE | EventMask::BUTTON_PRESS
+							| EventMask::EXPOSURE
+							| EventMask::BUTTON_PRESS
 							| EventMask::BUTTON_RELEASE
 							| EventMask::POINTER_MOTION,
 					),
@@ -307,7 +308,7 @@ impl Display {
 				top,
 				AtomEnum::WM_CLASS,
 				AtomEnum::STRING,
-				b"cadenza-plugin-editor\0Cadenza\0",
+				b"cadenza-plugin-editor\0Agent DAW\0",
 			)?;
 			Ok(())
 		};

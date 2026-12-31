@@ -146,7 +146,7 @@ fn metadata_is_written_and_files_still_decode() {
 		let info = tags::read_wav_info(&p).unwrap();
 		assert!(info.contains(&("INAM".into(), "Song".into())), "{info:?}");
 		assert!(info.contains(&("IART".into(), "Me".into())));
-		assert!(info.contains(&("ISFT".into(), "Cadenza".into())));
+		assert!(info.contains(&("ISFT".into(), "Agent DAW".into())));
 		assert_eq!(decode_file(&p).unwrap().frames(), 4_801);
 		let len = std::fs::metadata(&p).unwrap().len();
 		let bytes = std::fs::read(&p).unwrap();
@@ -158,7 +158,13 @@ fn metadata_is_written_and_files_still_decode() {
 	for depth in [FlacBitDepth::Bits16, FlacBitDepth::Bits24] {
 		let p = dir.path().join(format!("{depth:?}.flac"));
 		export_with_metadata(&src, &p, &ExportOptions::flac(depth), &meta).unwrap();
-		let comments = tags::read_flac_comments(&std::fs::read(&p).unwrap());
+		let bytes = std::fs::read(&p).unwrap();
+		// VORBIS_COMMENT follows the 34-byte STREAMINFO block.
+		let block = &bytes[4 + 4 + 34..];
+		assert_eq!(block[0] & 0x7f, 4);
+		let vendor_len = u32::from_le_bytes(block[4..8].try_into().unwrap()) as usize;
+		assert_eq!(&block[8..8 + vendor_len], b"Agent DAW");
+		let comments = tags::read_flac_comments(&bytes);
 		assert_eq!(comments, vec!["TITLE=Song", "ARTIST=Me", "DATE=2026"]);
 		let back = decode_file(&p).unwrap();
 		assert_eq!(back.frames(), 4_801);

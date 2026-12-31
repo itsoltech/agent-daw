@@ -1,4 +1,4 @@
-//! Third-party plugin hosting for Cadenza.
+//! Third-party plugin hosting for Agent DAW.
 //!
 //! - [`discovery`]: where plugins live on each OS.
 //! - [`PluginCatalog`]: incremental, crash-safe scanning through the
@@ -53,6 +53,9 @@ pub use sandbox::{
 	SandboxStats, SandboxedProcessor, sandbox_path,
 };
 pub use scanner::{DEFAULT_SCAN_TIMEOUT, SCANNER_ENV, scanner_path};
+
+/// Name reported to both CLAP and VST3 plugins.
+const HOST_NAME: &str = "Agent DAW";
 
 /// Realtime scheduling for audio threads (the sandbox child's and the host's output
 /// callback): `SCHED_FIFO` directly, else RealtimeKit, else a negative nice value.

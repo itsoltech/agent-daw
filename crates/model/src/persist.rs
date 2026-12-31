@@ -21,7 +21,7 @@ impl Project {
 			.get("format_version")
 			.ok_or_else(|| {
 				ModelError::Json(
-					"missing 'format_version' field; is this a Cadenza project?".into(),
+					"missing 'format_version' field; is this an Agent DAW project?".into(),
 				)
 			})?
 			.as_u64()

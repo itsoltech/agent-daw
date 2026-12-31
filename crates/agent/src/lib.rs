@@ -1,4 +1,4 @@
-//! Cadenza's embedded AI producer: given a creative brief, an LLM plans, writes, arranges,
+//! Agent DAW's embedded AI producer: given a creative brief, an LLM plans, writes, arranges,
 //! mixes and renders a song by calling the same tools the MCP server exposes, in a loop.
 //!
 //! The loop ([`agent`]) is provider-agnostic: it speaks the neutral conversation model in

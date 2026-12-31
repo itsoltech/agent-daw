@@ -187,7 +187,7 @@ jobs:
           cargo build --release --locked --bins $PACKAGES --target x86_64-apple-darwin
       - name: Universal .app and dmg
         run: |
-          app="dist/$NAME/Cadenza.app"
+          app="dist/$NAME/Agent DAW.app"
           mkdir -p "$app/Contents/MacOS"
           for b in cadenza cadenza-app cadenza-plugin-sandbox cadenza-plugin-scanner; do
             lipo -create -output "$app/Contents/MacOS/$b" \
@@ -202,7 +202,7 @@ jobs:
           cp LICENSE "dist/$NAME/"
           codesign --force --deep --sign - "$app"
           ln -s /Applications "dist/$NAME/Applications"
-          hdiutil create -volname Cadenza -srcfolder "dist/$NAME" -ov -format UDZO "dist/$NAME.dmg"
+          hdiutil create -volname "Agent DAW" -srcfolder "dist/$NAME" -ov -format UDZO "dist/$NAME.dmg"
       - uses: actions/upload-artifact@v4
         with:
           name: macos
@@ -238,7 +238,7 @@ jobs:
             flags+=(--prerelease)
           fi
           gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" "${flags[@]}" \
-            --target "$GITHUB_SHA" --title "Cadenza $TAG" --generate-notes
+            --target "$GITHUB_SHA" --title "Agent DAW standalone editor $TAG" --generate-notes
       # cadenzadaw.com reads the latest release at build time for its download buttons.
       # Prereleases and drafts are not `releases/latest`, so only a final release rebuilds it.
       - name: Rebuild the website

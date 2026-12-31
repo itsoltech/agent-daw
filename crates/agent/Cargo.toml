@@ -1,6 +1,6 @@
 [package]
 name = "cadenza-agent"
-description = "Cadenza's embedded AI arranger/mix engineer: an LLM tool loop over the Cadenza tools"
+description = "Embedded AI arranger and mix engineer for Agent DAW"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

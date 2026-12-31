@@ -151,7 +151,7 @@ mod imp {
 			unsafe {
 				let policy = libc::SCHED_OTHER | libc::SCHED_RESET_ON_FORK;
 				if libc::sched_setscheduler(tid, policy, &param) == 0 {
-					let msg = b"cadenza: an audio thread used too much realtime CPU without \
+					let msg = b"Agent DAW: an audio thread used too much realtime CPU without \
 						blocking; it is back at normal priority\n";
 					libc::write(2, msg.as_ptr().cast(), msg.len());
 				}

@@ -55,8 +55,8 @@ impl PluginHosting {
 			static LOGGED: std::sync::Once = std::sync::Once::new();
 			LOGGED.call_once(|| {
 				eprintln!(
-					"cadenza: plugin sandboxing is not available on this OS yet; CLAP/VST3 \
-					 plugins run inside Cadenza (a crashing plugin takes the session down)"
+					"plugin sandboxing is not available on this OS yet. CLAP/VST3 \
+					 plugins run inside Agent DAW (a crashing plugin takes the session down)"
 				);
 			});
 			return Self::in_process();
@@ -81,7 +81,7 @@ pub(crate) fn sandbox_unavailable(options: &SandboxOptions) -> Option<String> {
 	if !cadenza_plugin_host::SANDBOX_SUPPORTED {
 		return Some(
 			"plugin sandboxing is not available on this operating system yet, so third-party \
-			 plugins run inside Cadenza: a crashing plugin would abort the whole render or session"
+			 plugins run inside Agent DAW. A crashing plugin would abort the whole render or session"
 				.into(),
 		);
 	}
@@ -96,10 +96,10 @@ pub(crate) fn sandbox_unavailable(options: &SandboxOptions) -> Option<String> {
 	};
 	Some(format!(
 		"the plugin sandbox executable was not found at '{}', so third-party plugins run \
-		 inside Cadenza: a crashing plugin would abort the whole render or session. Fix: build \
-		 it with `cargo build --release` (it must sit next to the cadenza executable) or set {} \
-		 to its path; set {HOSTING_ENV}=in-process to run plugins in-process on purpose and \
-		 silence this warning",
+		 inside Agent DAW. A crashing plugin would abort the whole render or session. Build \
+		 the sandbox with `cargo build --release --manifest-path crates/plugin-host/Cargo.toml` \
+		 and place it next to the Agent DAW executable, or set {} to its path. Set \
+		 {HOSTING_ENV}=in-process to run plugins in-process on purpose and silence this warning",
 		missing.display(),
 		cadenza_plugin_host::SANDBOX_ENV,
 	))

@@ -230,7 +230,7 @@ pub fn decode(bytes: &[u8]) -> io::Result<Analysis> {
 	let mut magic = [0u8; 8];
 	r.read_exact(&mut magic)?;
 	if &magic != MAGIC {
-		return Err(bad("not a Cadenza note analysis"));
+		return Err(bad("not an Agent DAW note analysis"));
 	}
 	let u32_at = |r: &mut &[u8]| -> io::Result<u32> {
 		let mut b = [0u8; 4];
