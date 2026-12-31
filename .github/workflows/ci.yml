@@ -1,5 +1,5 @@
 # Linux on every push and pull request; Windows and macOS only where it matters (PRs to
-# main/staging, pushes to main, release tags, manual runs) to keep private-repo minutes low.
+# main/staging, pushes to main and feature/cross-platform, release tags, manual runs) to keep private-repo minutes low.
 name: CI
 
 on:
@@ -45,7 +45,7 @@ jobs:
       - name: System libraries
         run: |
           sudo apt-get update -q
-          sudo apt-get install -yq --no-install-recommends pkg-config libasound2-dev
+          sudo apt-get install -yq --no-install-recommends pkg-config libasound2-dev libclang-dev libjack-jackd2-dev
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
@@ -55,6 +55,8 @@ jobs:
           shared-key: linux
           save-if: ${{ github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main' }}
       - run: cargo fmt --all --check
+      - name: Build Agent DAW with the desktop editor
+        run: cargo build --locked -p agent-daw --bins --features desktop,stretch,mp3
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --release --locked
 
@@ -75,7 +77,7 @@ jobs:
     name: Windows (clippy, test)
     if: >-
       (github.event_name == 'workflow_dispatch' && (inputs.platforms == 'all' || inputs.platforms == 'windows')) ||
-      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) ||
+      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/cross-platform' || startsWith(github.ref, 'refs/tags/v'))) ||
       (github.event_name == 'pull_request' && (github.base_ref == 'main' || github.base_ref == 'staging'))
     runs-on: windows-2022
     timeout-minutes: 90
@@ -88,6 +90,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: windows
+      - name: Build Agent DAW with the desktop editor
+        run: cargo build --locked -p agent-daw --bins --features desktop,stretch,mp3
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --release --locked --no-fail-fast
 
@@ -95,7 +99,7 @@ jobs:
     name: macOS (clippy, test; x86_64 check)
     if: >-
       (github.event_name == 'workflow_dispatch' && (inputs.platforms == 'all' || inputs.platforms == 'macos')) ||
-      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) ||
+      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/cross-platform' || startsWith(github.ref, 'refs/tags/v'))) ||
       (github.event_name == 'pull_request' && (github.base_ref == 'main' || github.base_ref == 'staging'))
     runs-on: macos-15
     timeout-minutes: 90
@@ -109,6 +113,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: macos
+      - name: Build Agent DAW with the desktop editor
+        run: cargo build --locked -p agent-daw --bins --features desktop,stretch,mp3
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Check the Intel build
         run: cargo check --workspace --locked --target x86_64-apple-darwin
