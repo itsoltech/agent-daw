@@ -18,4 +18,8 @@ packaging/windows/ChineseSimplified.isl
 /.agent-daw/
 *.pyc
 /dist/
+*.p8
+*.p12
+*.pfx
+*.keychain-db
 /docs/*-research-*.md

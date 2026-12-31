@@ -1,6 +1,6 @@
 # Agent DAW na trzech systemach
 
-Paczki powstają w [GitHub Actions](https://github.com/itsoltech/agent-daw/actions/workflows/release.yml). Ręczne uruchomienie tworzy załączniki do przebiegu testowego. Publikacja wydania wymaga wypchnięcia tagu zgodnego z wersją pakietu `agent-daw` w głównym pliku Cargo.toml. Do czasu pierwszego wydania pobierz artefakt z Actions lub zbuduj program ze źródeł.
+Paczki powstają w [GitHub Actions](https://github.com/itsoltech/agent-daw/actions/workflows/release.yml). Ręczne uruchomienie tworzy załączniki do przebiegu testowego. [Publikacja](releases.md) wymaga tagu zgodnego z wersją pakietu `agent-daw`, pomyślnego CI dla bieżącego commitu na `main` i zatwierdzenia obu środowisk podpisujących. Do czasu pierwszego wydania pobierz artefakt z Actions lub zbuduj program ze źródeł.
 
 ## Wybór paczki
 
@@ -10,7 +10,9 @@ Paczki powstają w [GitHub Actions](https://github.com/itsoltech/agent-daw/actio
 | Windows 10/11 x64 | `windows-x86_64-setup.exe` lub `.zip` | Uruchom instalator albo rozpakuj cały ZIP i otwórz `agent-daw-gui.exe`. |
 | macOS 11 lub nowszy | `macos-universal.dmg` | Przeciągnij Agent DAW do Applications. Pakiet zawiera kod dla Apple Silicon i procesorów Intel. |
 
-Na Linuksie środowiskiem budowania jest Ubuntu 24.04. Edytor wymaga sterownika GPU obsługiwanego przez wgpu. Na Ubuntu dla X11 i XWayland zainstaluj `libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2` oraz `libvulkan1` z odpowiednim sterownikiem, np. `mesa-vulkan-drivers` dla kart obsługiwanych przez Mesa. Okna wtyczek wymagają X11 lub XWayland. AppImage może wymagać FUSE. W razie problemu użyj archiwum tar.gz. Na Windowsie pakiety nie mają podpisu Authenticode. macOS otrzymuje lokalny podpis ad hoc bez poświadczenia Apple. System może wyświetlić ostrzeżenie lub zablokować plik. Sprawdź pochodzenie i sumę SHA-256 przed instalacją. Paczki testowe są przeznaczone do weryfikacji przed wydaniem.
+Na Linuksie środowiskiem budowania jest Ubuntu 24.04. Edytor wymaga sterownika GPU obsługiwanego przez wgpu. Na Ubuntu dla X11 i XWayland zainstaluj `libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2` oraz `libvulkan1` z odpowiednim sterownikiem, np. `mesa-vulkan-drivers` dla kart obsługiwanych przez Mesa. Okna wtyczek wymagają X11 lub XWayland. AppImage może wymagać FUSE. W razie problemu użyj archiwum tar.gz.
+
+W trybie `preview` Windows otrzymuje pliki bez podpisu, a macOS z podpisem ad hoc. System może wyświetlić ostrzeżenie lub zablokować plik. Wydania wymagają podpisów Authenticode dla obu programów i instalatora Windows oraz podpisów Developer ID i notaryzacji dla aplikacji i obrazu DMG. Sprawdź pochodzenie i sumę SHA-256 przed instalacją.
 
 Skrypty `sh install.sh` oraz `.\install.ps1` pobierają paczki z wydań itsoltech/agent-daw i sprawdzają je względem `SHA256SUMS`. Do odinstalowania użyj odpowiednio `sh install.sh --uninstall` lub `.\install.ps1 -Uninstall`. Dla instalacji wykonanej przez instalator EXE użyj ustawień aplikacji w Windows. Skrypty odmawiają usuwania instalacji ze zmodyfikowanymi plikami. Przechowuj projekty we własnym katalogu.
 

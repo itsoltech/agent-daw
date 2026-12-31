@@ -38,6 +38,8 @@ Edytor zachowuje zgodność z projektami `.cdz` i archiwami `.cdzpack`. Przy pie
 
 Menu **Help → Release notes on GitHub** otwiera [wydania Agent DAW](https://github.com/itsoltech/agent-daw/releases). Aktualizacje są ręczne. W **Help → Report a problem… → Copy report** możesz skopiować opis problemu i informacje o systemie. Aplikacja nie wysyła raportu. Skrypty `install.sh` oraz `install.ps1` wymagają opublikowanego wydania Agent DAW z sumami SHA-256. Paczki testowe z GitHub Actions rozpakuj ręcznie.
 
+[Proces wydawniczy](docs/releases.md) wymaga podpisów Azure Artifact Signing na Windows oraz Developer ID i notaryzacji Apple na macOS. Domyślne paczki testowe z Actions powstają bez dostępu do certyfikatów.
+
 ### Z lokalnej paczki linuksowej z utworem demonstracyjnym
 
 W rozpakowanej paczce linuksowej otwórz katalog `Agent-DAW` i uruchom `./agent-daw gui` lub `./agent-daw help`. Do obsługi okna potrzebujesz środowiska graficznego i sterownika zgodnego z wgpu. Kompozycja, analiza i eksport z CLI działają również na serwerze bez monitora i karty audio.

@@ -1,10 +1,26 @@
 #!/usr/bin/env bash
 # bash packaging/macos/package.sh 0.1.0 dist
+# Only enable AGENT_DAW_SIGN=1 on an isolated macOS runner. Keep signing
+# credentials out of traces and the environment of every child process.
+set +ax
 set -euo pipefail
+export -n MACOS_CERTIFICATE_P12_BASE64 MACOS_CERTIFICATE_PASSWORD \
+    APPLE_API_KEY_P8_BASE64 APPLE_API_KEY_ID APPLE_API_ISSUER_ID
 # shellcheck source=packaging/common.sh
 source "$(dirname "$0")/../common.sh"
 
+case ${AGENT_DAW_SIGN-0} in
+    0) ;;
+    1)
+        # shellcheck source=packaging/macos/sign.sh
+        source "$root/packaging/macos/sign.sh"
+        check_signing_inputs
+        ;;
+    *) echo "AGENT_DAW_SIGN must be 0 or 1" >&2; exit 2 ;;
+esac
+
 name="agent-daw-$version-macos-universal"
+dmg="$work/$name.dmg"
 volume="$work/volume"
 app="$volume/Agent DAW.app"
 contents="$app/Contents"
@@ -24,14 +40,20 @@ plutil -lint "$contents/Info.plist"
 stage_resources "$contents/Resources"
 cp "$root/packaging/icons/cadenza.icns" "$contents/Resources/agent-daw.icns"
 
-# Sign nested code first. The app is unsandboxed, without hardened runtime.
-# Info.plist supplies the microphone usage description for the system prompt.
-codesign --force --sign - "$contents/MacOS/agent-daw"
-codesign --force --sign - "$app"
-codesign --verify --deep --strict "$app"
-
 ln -s /Applications "$volume/Applications"
 cp "$root/LICENSE" "$volume/"
-hdiutil create -volname "Agent DAW" -srcfolder "$volume" -format UDZO "$work/$name.dmg"
-hdiutil verify "$work/$name.dmg"
-mv -f "$work/$name.dmg" "$out/"
+create_dmg() {
+    hdiutil create -volname "Agent DAW" -srcfolder "$volume" -format UDZO "$dmg"
+}
+
+if [[ ${AGENT_DAW_SIGN-0} == 1 ]]; then
+    sign_release "$app" "$dmg"
+else
+    # Local previews use ad hoc signatures without the hardened runtime.
+    codesign --force --sign - "$contents/MacOS/agent-daw"
+    codesign --force --sign - "$app"
+    codesign --verify --deep --strict "$app"
+    create_dmg
+fi
+hdiutil verify "$dmg"
+mv -f "$dmg" "$out/"
