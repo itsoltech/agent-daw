@@ -1,6 +1,6 @@
 # Agent DAW na trzech systemach
 
-Pobierz pliki z [wydań Agent DAW](https://github.com/itsoltech/agent-daw/releases/latest). [Publikacja](releases.md) wymaga tagu zgodnego z wersją pakietu `agent-daw`, pomyślnego CI dla bieżącego commitu na `main` i zatwierdzenia trzech środowisk podpisujących. Ręczne uruchomienia [GitHub Actions](https://github.com/itsoltech/agent-daw/actions/workflows/release.yml) tworzą paczki do testów.
+Pobierz pliki z [wydań Agent DAW](https://github.com/itsoltech/agent-daw/releases/latest). [Publikacja](releases.md) wymaga tagu zgodnego z wersją pakietu `agent-daw`, pomyślnego CI dla bieżącego commitu na `main` i zatwierdzenia trzech środowisk podpisujących. Paczki powstają podczas podpisanej próby w [GitHub Actions](https://github.com/itsoltech/agent-daw/actions/workflows/release.yml). Tag publikuje te same pliki po sprawdzeniu podpisu i sum.
 
 ## Wybór paczki
 

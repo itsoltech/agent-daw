@@ -7,6 +7,8 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tarfile
+import time
 import tomllib
 
 REPO = "itsoltech/agent-daw"
@@ -26,25 +28,9 @@ def api(path):
     return json.loads(subprocess.check_output(["gh", "api", f"repos/{REPO}/{path}"], timeout=45))
 
 
-def check_rehearsal(sha):
-    """A successful preview skips the signing jobs and cannot authorize a tag."""
-    runs = api("actions/workflows/release.yml/runs?event=workflow_dispatch&branch=main"
-               f"&head_sha={sha}&status=success&per_page=10")
-    for run in runs["workflow_runs"]:
-        if (run["head_sha"] != sha or run["head_branch"] != "main"
-                or run["event"] != "workflow_dispatch" or run["conclusion"] != "success"):
-            continue
-        jobs = api(f"actions/runs/{run['id']}/jobs?per_page=100")["jobs"]
-        passed = {j["name"] for j in jobs if j["conclusion"] == "success"}
-        # sign-updates depends on checksums, both native verifications and all builds.
-        if {"sign-windows", "sign-macos", "checksums", "sign-updates"} <= passed:
-            return
-    raise SystemExit("Complete a signed rehearsal on this exact main commit before publishing")
-
-
-def check_target(sha, tag=None):
-    """Check the exact Git refs, including annotated tags, before signing and publishing."""
-    refs = ["refs/heads/main"]
+def check_refs(sha, tag=None):
+    """Check exact Git refs, including annotated tags, before signing and publishing."""
+    refs = [MAIN]
     if tag:
         refs.extend([f"refs/tags/{tag}", f"refs/tags/{tag}^{{}}"])
     remote = subprocess.check_output(
@@ -53,13 +39,73 @@ def check_target(sha, tag=None):
     require(found.get(MAIN) == sha, "Signed builds must come from the current main commit")
     if tag:
         require(found.get(refs[2], found.get(refs[1])) == sha, "Tag is missing or has moved")
-    runs = api(f"actions/workflows/ci.yml/runs?event=push&branch=main&head_sha={sha}&per_page=1")
-    latest = next(iter(runs["workflow_runs"]), {})
-    require(latest.get("head_sha") == sha and latest.get("conclusion") == "success"
-            and latest.get("head_branch") == "main" and latest.get("event") == "push",
-            "Complete a successful main CI run for this exact commit before signing")
-    if tag:
-        check_rehearsal(sha)
+
+
+def on_main(run, sha, workflow, event):
+    return (run.get("head_sha") == sha and run.get("head_branch") == "main"
+            and run.get("event") == event and run.get("path") == f".github/workflows/{workflow}.yml"
+            and (run.get("head_repository") or {}).get("full_name") == REPO)
+
+
+def check_ci(sha, wait=False):
+    """Only the main push tests all five targets. Dispatch builds can overlap it."""
+    deadline = time.monotonic() + 90 * 60
+    retry_grace = {}
+    while True:
+        runs = api(f"actions/workflows/ci.yml/runs?event=push&branch=main&head_sha={sha}&per_page=1")
+        latest = next(iter(runs["workflow_runs"]), {})
+        require(on_main(latest, sha, "ci", "push"), "No matching main push CI run")
+        if latest.get("conclusion") == "success":
+            return
+        pending = (latest.get("status") in ("queued", "pending", "in_progress", "waiting")
+                   and latest.get("conclusion") is None)
+        # If both builds finish together, let the runner-capacity workflow
+        # restart CI before failing the gate. Only success can open the gate.
+        if (wait and latest.get("conclusion") == "failure" and latest.get("run_attempt", 3) <= 2
+                and any(j["conclusion"] == "cancelled" and j["labels"] == ["macos-15"]
+                        and not j["runner_id"] and not j["steps"]
+                        for j in api(f"actions/runs/{latest['id']}/jobs?per_page=100")["jobs"])):
+            until = retry_grace.setdefault(latest["run_attempt"], time.monotonic() + 90)
+            pending = time.monotonic() < until
+        require(wait and pending and time.monotonic() < deadline,
+                "Main CI must succeed for this commit. After a successful retry, rerun check-ci.")
+        print(f"Waiting for main CI on {sha[:8]}")
+        time.sleep(30)
+
+
+def artifact_ids(run_id, sha):
+    """Pin all five immutable artifacts from one run. Never mix in inputs-*."""
+    names = {"agent-daw-" + part for part in
+             ("linux", "windows", "macos", "source-and-checksums", "update-signature")}
+    artifacts = api(f"actions/runs/{run_id}/artifacts?per_page=100")["artifacts"]
+    selected = [a for a in artifacts if a["name"] in names]
+    require(len(selected) == len(names) == len({a["id"] for a in selected})
+            and {a["name"] for a in selected} == names,
+            "Incomplete or duplicate release artifacts. Prepare a new signed candidate.")
+    for artifact in selected:
+        origin = artifact["workflow_run"]
+        require(origin["id"] == run_id and origin["head_sha"] == sha
+                and origin["head_branch"] == "main" and not artifact["expired"]
+                and re.fullmatch("sha256:[0-9a-f]{64}", artifact.get("digest") or "")
+                and isinstance(artifact["id"], int) and artifact["id"] > 0,
+                "Expired or invalid candidate artifact. Prepare a new signed candidate.")
+    return ",".join(str(i) for i in sorted(a["id"] for a in selected))
+
+
+def candidate(sha):
+    """Only signed dispatches on the exact commit can be promoted."""
+    runs = api("actions/workflows/release.yml/runs?event=workflow_dispatch&branch=main"
+               f"&head_sha={sha}&status=success&per_page=100")
+    for run in runs["workflow_runs"]:
+        if not on_main(run, sha, "release", "workflow_dispatch") or run["conclusion"] != "success":
+            continue
+        run_id = run["id"]
+        jobs = api(f"actions/runs/{run_id}/jobs?per_page=100")["jobs"]
+        passed = {j["name"] for j in jobs if j["conclusion"] == "success"}
+        # A preview also has a checksums job, but skips all signing environments.
+        if {"check-ci", "sign-windows", "sign-macos", "checksums", "sign-updates"} <= passed:
+            return {"candidate": str(run_id), "artifact_ids": artifact_ids(run_id, sha)}
+    raise SystemExit("Complete a signed rehearsal on this exact main commit before publishing")
 
 
 def plan(env, version):
@@ -67,22 +113,23 @@ def plan(env, version):
             "Use a release version without build metadata in Cargo.toml")
     sha, event, ref = env["GITHUB_SHA"], env["GITHUB_EVENT_NAME"], env["GITHUB_REF"]
     require(re.fullmatch("[0-9a-f]{40}", sha), "Invalid commit SHA")
-    tag = None
     if event == "push":
         tag = TAG_PREFIX + version
         require(ref == f"refs/tags/{tag}", "Release tag must match the Agent DAW version")
-        signed = True
-    else:
-        require(event == "workflow_dispatch", "Unexpected release event")
-        mode = env.get("RELEASE_MODE") or "preview"
-        require(mode in ("preview", "signed"), "Unknown release mode")
-        signed = mode == "signed"
-        require(not signed or ref == MAIN, "Run signed rehearsals on main only")
-        version += f"-{'signed' if signed else 'dev'}.{sha[:8]}"
-    if signed:
         require(env["GITHUB_REPOSITORY"] == REPO, "Unexpected signing repository")
-        check_target(sha, tag)
-    return version, signed
+        check_refs(sha, tag)
+        check_ci(sha)
+        return {"version": version, "signed": "false", **candidate(sha)}
+    require(event == "workflow_dispatch", "Unexpected release event")
+    mode = env.get("RELEASE_MODE") or "preview"
+    require(mode in ("preview", "signed"), "Unknown release mode")
+    if mode == "preview":
+        return {"version": f"{version}-dev.{sha[:8]}", "signed": "false"}
+    require(ref == MAIN and env["GITHUB_REPOSITORY"] == REPO, "Sign on the official main only")
+    check_refs(sha)
+    # This is the only production build. Versioned filenames, archive roots and
+    # receipts must already have their final names when the manifest is signed.
+    return {"version": version, "signed": "true"}
 
 
 def manifest(directory, version, verify=False, signed=False):
@@ -136,23 +183,39 @@ def verify_signature(directory):
     require(result.returncode == 0, "Invalid update signature")
 
 
+def verify_candidate(directory, version, sha):
+    manifest(directory, version, verify=True, signed=True)
+    # git archive records the source commit in the global PAX comment.
+    with tarfile.open(directory / f"agent-daw-{version}-source.tar.gz", "r:gz") as archive:
+        require(archive.pax_headers.get("comment") == sha, "Wrong source commit")
+
+
 def main():
     task, = sys.argv[1:]
     if task in ("plan", "publish-check"):
-        version, signed = plan(os.environ, tomllib.loads(Path("Cargo.toml").read_text())["package"]["version"])
+        version = tomllib.loads(Path("Cargo.toml").read_text())["package"]["version"]
+        outputs = plan(os.environ, version)
         if task == "publish-check":
-            require(signed and os.environ["GITHUB_EVENT_NAME"] == "push"
-                    and version == os.environ["VERSION"], "Cannot publish a preview")
-            manifest(Path("dist"), version, verify=True, signed=True)
+            require(os.environ["GITHUB_EVENT_NAME"] == "push" and version == os.environ["VERSION"],
+                    "Cannot publish a manual build")
+            require(outputs["candidate"] == os.environ["CANDIDATE"]
+                    and outputs["artifact_ids"] == os.environ["ARTIFACT_IDS"],
+                    "The selected candidate changed during publication")
+            verify_candidate(Path("dist"), version, os.environ["GITHUB_SHA"])
         else:
             with open(os.environ["GITHUB_OUTPUT"], "a") as out:
-                print(f"version={version}\nsigned={str(signed).lower()}", file=out)
+                for key, value in outputs.items():
+                    print(f"{key}={value}", file=out)
+    elif task == "wait-ci":
+        sha = os.environ["GITHUB_SHA"]
+        check_ci(sha, wait=True)
+        check_refs(sha)
     elif task == "sign-updates":
         sign_updates(Path("dist"), os.environ["VERSION"])
     elif task == "checksums":
         manifest(Path("dist"), os.environ["VERSION"])
     else:
-        raise SystemExit("Expected plan, publish-check, sign-updates or checksums")
+        raise SystemExit("Expected plan, wait-ci, publish-check, sign-updates or checksums")
 
 
 if __name__ == "__main__":

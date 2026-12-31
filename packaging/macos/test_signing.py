@@ -127,6 +127,11 @@ elif tool == "hdiutil":
     if a[0] == "create":
         import shutil
         event("create dmg")
+        if fault == "small image" and "-size" not in a:
+            print("hdiutil: create failed - No space left on device", file=sys.stderr)
+            sys.exit(1)
+        if "-size" in a:
+            assert fault == "small image" and int(value("-size").rstrip("m")) >= 128
         shutil.copytree(value("-srcfolder"), env["MOUNT"], symlinks=True)
         open(target, "x").close()
     else:
@@ -191,7 +196,7 @@ class Signing(unittest.TestCase):
         for secret in (*INPUTS.values(), "fake-p12-content", "fake-p8-content"):
             self.assertNotIn(secret, output)
         self.assertEqual(list(self.runner.iterdir()), [])
-        if fault or overrides:
+        if (fault and fault != "small image") or overrides:
             self.assertNotEqual(result.returncode, 0)
             if script == "package":
                 self.assertEqual(list(self.out.iterdir()), [])
@@ -220,6 +225,12 @@ class Signing(unittest.TestCase):
             with self.subTest(fault=fault):
                 self.invoke(*args, fault=fault)
 
+    def test_image_size_retry_does_not_repeat_app_signing_or_submission(self):
+        events = self.invoke("package", "1.0.0", "dist", fault="small image")
+        self.assertEqual(events.count("create dmg"), 2)
+        for event in ("sign app", "submit zip", "sign dmg", "submit dmg", "validate dmg"):
+            self.assertEqual(events.count(event), 1)
+
     def test_no_downgrade_on_invalid_inputs(self):
         for key in (*INPUTS, "MACOS_TEAM_ID", "AGENT_DAW_SIGN"):
             with self.subTest(key=key):
@@ -228,7 +239,7 @@ class Signing(unittest.TestCase):
 
     def test_abort_and_clean_up(self):
         for fault in ("import", "wrong identity", "sign cli", "submit zip", "reject zip",
-                      "staple app", "reject dmg", "validate dmg", "delete-keychain"):
+                      "staple app", "create dmg", "reject dmg", "validate dmg", "delete-keychain"):
             with self.subTest(fault=fault):
                 shutil.rmtree(self.root / "mount", ignore_errors=True)
                 events = self.invoke("package", "1.0.0", "dist", fault=fault)

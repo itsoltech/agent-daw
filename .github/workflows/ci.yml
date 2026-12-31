@@ -1,11 +1,9 @@
-# Linux on every push and pull request; Windows and macOS only where it matters (PRs to
-# main/staging, pushes to main and feature/cross-platform, release tags, manual runs) to keep private-repo minutes low.
+# Release tags reuse the successful main push for the exact commit.
 name: CI
 
 on:
   push:
     branches: ["**"]
-    tags: ["agent-daw-v*"]
     # Release signing requires a successful push run on the exact main commit,
     # including when the last change before tagging was the release notes.
   pull_request:
@@ -89,7 +87,7 @@ jobs:
     name: Optional ASIO (Windows MSVC)
     if: >-
       (github.event_name == 'workflow_dispatch' && (inputs.platforms == 'all' || inputs.platforms == 'windows')) ||
-      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/cross-platform' || startsWith(github.ref, 'refs/tags/agent-daw-v'))) ||
+      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/cross-platform')) ||
       (github.event_name == 'pull_request' && (github.base_ref == 'main' || github.base_ref == 'staging'))
     runs-on: windows-2022
     timeout-minutes: 45
@@ -107,7 +105,7 @@ jobs:
     name: Windows (clippy, test)
     if: >-
       (github.event_name == 'workflow_dispatch' && (inputs.platforms == 'all' || inputs.platforms == 'windows')) ||
-      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/cross-platform' || startsWith(github.ref, 'refs/tags/agent-daw-v'))) ||
+      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/cross-platform')) ||
       (github.event_name == 'pull_request' && (github.base_ref == 'main' || github.base_ref == 'staging'))
     runs-on: windows-2022
     timeout-minutes: 90
@@ -136,7 +134,7 @@ jobs:
     name: macOS (clippy, test; x86_64 check)
     if: >-
       (github.event_name == 'workflow_dispatch' && (inputs.platforms == 'all' || inputs.platforms == 'macos')) ||
-      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/cross-platform' || startsWith(github.ref, 'refs/tags/agent-daw-v'))) ||
+      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feature/cross-platform')) ||
       (github.event_name == 'pull_request' && (github.base_ref == 'main' || github.base_ref == 'staging'))
     runs-on: macos-15
     timeout-minutes: 90

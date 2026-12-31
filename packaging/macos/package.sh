@@ -43,7 +43,18 @@ cp "$root/packaging/icons/cadenza.icns" "$contents/Resources/agent-daw.icns"
 ln -s /Applications "$volume/Applications"
 cp "$root/LICENSE" "$volume/"
 create_dmg() {
-    hdiutil create -volname "Agent DAW" -srcfolder "$volume" -format UDZO "$dmg"
+    local log="$work/hdiutil.log" kib
+    local args=(create -volname "Agent DAW" -srcfolder "$volume" -format UDZO)
+    if LC_ALL=C hdiutil "${args[@]}" "$dmg" 2>"$log"; then
+        return 0
+    fi
+    cat "$log" >&2
+    # hdiutil can underestimate the size of the image it creates from a folder.
+    # Retry only this operation, keeping the already notarized app unchanged.
+    grep -Fq 'No space left on device' "$log" || return 1
+    kib=$(du -sk "$volume" | cut -f1)
+    hdiutil "${args[@]}" -size "$((kib / 1024 + 128))m" "$work/retry.dmg"
+    mv "$work/retry.dmg" "$dmg"
 }
 
 if [[ ${AGENT_DAW_SIGN-0} == 1 ]]; then
