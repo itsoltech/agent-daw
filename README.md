@@ -16,7 +16,7 @@ Agent DAW to wielościeżkowa stacja do tworzenia muzyki, miksu i masteringu na 
 
 ### Z repozytorium
 
-Na Linuksie potrzebujesz aktualnego stabilnego Rust, Git, pkg-config, ALSA i kompilatora C. Wariant z rozciąganiem audio wymaga C++ i libclang. Na Ubuntu 24.04 pakiety systemowe to `build-essential pkg-config libasound2-dev libclang-dev`.
+Na Linuksie potrzebujesz aktualnego stabilnego Rust, Git, pkg-config, ALSA i kompilatora C. Wariant z rozciąganiem audio wymaga C++ i libclang. Na Ubuntu 24.04 pakiety systemowe to `build-essential pkg-config libasound2-dev libclang-dev`. Dla okna na X11 lub XWayland zainstaluj też `libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2` i sterownik Vulkan.
 
 ```sh
 git clone -b feature/cross-platform https://github.com/itsoltech/agent-daw.git

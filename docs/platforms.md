@@ -10,7 +10,7 @@ Paczki powstają w [GitHub Actions](https://github.com/itsoltech/agent-daw/actio
 | Windows 10/11 x64 | `windows-x86_64-setup.exe` lub `.zip` | Uruchom instalator albo rozpakuj cały ZIP i otwórz `agent-daw-gui.exe`. |
 | macOS 11 lub nowszy | `macos-universal.dmg` | Przeciągnij Agent DAW do Applications. Pakiet zawiera kod dla Apple Silicon i procesorów Intel. |
 
-Na Linuksie środowiskiem budowania jest Ubuntu 24.04. Edytor wymaga sterownika GPU obsługiwanego przez wgpu. Okna wtyczek wymagają X11 lub XWayland. AppImage może wymagać FUSE. W razie problemu użyj archiwum tar.gz. Na Windowsie pakiety nie mają podpisu Authenticode. macOS otrzymuje lokalny podpis ad hoc bez poświadczenia Apple. System może wyświetlić ostrzeżenie lub zablokować plik. Sprawdź pochodzenie i sumę SHA-256 przed instalacją. Paczki testowe są przeznaczone do weryfikacji przed wydaniem.
+Na Linuksie środowiskiem budowania jest Ubuntu 24.04. Edytor wymaga sterownika GPU obsługiwanego przez wgpu. Na Ubuntu dla X11 i XWayland zainstaluj `libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2` oraz `libvulkan1` z odpowiednim sterownikiem, np. `mesa-vulkan-drivers` dla kart obsługiwanych przez Mesa. Okna wtyczek wymagają X11 lub XWayland. AppImage może wymagać FUSE. W razie problemu użyj archiwum tar.gz. Na Windowsie pakiety nie mają podpisu Authenticode. macOS otrzymuje lokalny podpis ad hoc bez poświadczenia Apple. System może wyświetlić ostrzeżenie lub zablokować plik. Sprawdź pochodzenie i sumę SHA-256 przed instalacją. Paczki testowe są przeznaczone do weryfikacji przed wydaniem.
 
 Skrypty `sh install.sh` oraz `.\install.ps1` pobierają paczki z wydań itsoltech/agent-daw i sprawdzają je względem `SHA256SUMS`. Do odinstalowania użyj odpowiednio `sh install.sh --uninstall` lub `.\install.ps1 -Uninstall`. Dla instalacji wykonanej przez instalator EXE użyj ustawień aplikacji w Windows. Skrypty odmawiają usuwania instalacji ze zmodyfikowanymi plikami. Przechowuj projekty we własnym katalogu.
 
@@ -75,8 +75,8 @@ Kolejność wyboru to `--home`, `AGENT_DAW_HOME`, `XDG_STATE_HOME/agent-daw`, a 
 Użyj Rust z rustup. CI sprawdza wersję 1.98.1. Na Ubuntu zainstaluj `build-essential pkg-config libasound2-dev libclang-dev libjack-jackd2-dev`. Na Windows wybierz stabilny toolchain x64 MSVC, Visual Studio Build Tools z C++ i Windows SDK oraz LLVM. Ustaw `LIBCLANG_PATH` na katalog z `libclang.dll`, jeśli kompilator nie wykrywa go automatycznie. Na macOS potrzebne są Xcode Command Line Tools.
 
 ```sh
-cargo build --locked --release --bins -p agent-daw --features desktop,stretch,mp3
 cargo test --locked --release --workspace
+cargo build --locked --release --bins -p agent-daw --features desktop,stretch,mp3
 python3 tests/platform/smoke.py --bin target/release/agent-daw
 python3 tests/platform/gui.py --bin target/release/agent-daw
 ```

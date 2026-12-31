@@ -1,7 +1,7 @@
 """Open a CLI-created project in the sibling native desktop executable.
 
 Run python tests/platform/gui.py --bin target/release/agent-daw
-Linux needs Xvfb, xdotool and a wgpu driver (e.g. Mesa lavapipe). Windows
+Linux needs Xvfb, xdotool, libxkbcommon-x11 and a wgpu driver. Windows
 and macOS need a desktop session. No screen captures or global input events.
 """
 
@@ -339,7 +339,7 @@ def main():
         try:
             smoke(binary, gui, Path(tmp).resolve(), log)
         except (RuntimeError, OSError, subprocess.SubprocessError) as error:
-            log.seek(max(0, os.fstat(log.fileno()).st_size - 4096))
+            log.seek(max(0, os.fstat(log.fileno()).st_size - 16384))
             print(log.read().decode("utf-8", "replace"), file=sys.stderr)
             raise SystemExit(f"Native GUI smoke test failed on {sys.platform}: {error}") from error
 

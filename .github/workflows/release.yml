@@ -69,7 +69,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y --no-install-recommends libasound2-dev libjack-jackd2-dev libclang-dev file
+          sudo apt-get install -y --no-install-recommends libasound2-dev libjack-jackd2-dev libclang-dev file \
+            xvfb xdotool libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 mesa-vulkan-drivers libvulkan1
           cargo build --release --locked --bins -p agent-daw --features desktop,stretch,mp3,audio-jack
           curl --retry 3 -fsSL https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage -o appimagetool
           curl --retry 3 -fsSL https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64 -o runtime-x86_64
@@ -79,6 +80,7 @@ jobs:
           APPIMAGETOOL="$PWD/appimagetool" APPIMAGE_RUNTIME="$PWD/runtime-x86_64" bash packaging/linux/package.sh "$VERSION" dist
           tar -xzf dist/*.tar.gz -C "$RUNNER_TEMP"
           python tests/platform/smoke.py --bin "$RUNNER_TEMP/agent-daw-$VERSION-linux-x86_64/agent-daw"
+          python tests/platform/gui.py --bin "$RUNNER_TEMP/agent-daw-$VERSION-linux-x86_64/agent-daw"
           APPIMAGE_EXTRACT_AND_RUN=1 dist/*.AppImage --cli --version
       - name: Build Windows installer and verify the portable ZIP
         if: runner.os == 'Windows'
@@ -94,6 +96,8 @@ jobs:
           $name = "agent-daw-$env:VERSION-windows-x86_64"
           Expand-Archive -LiteralPath "dist/$name.zip" -DestinationPath $env:RUNNER_TEMP
           python tests/platform/smoke.py --bin "$env:RUNNER_TEMP/$name/agent-daw.exe"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tests/platform/gui.py --bin "$env:RUNNER_TEMP/$name/agent-daw.exe"
       - name: Build universal macOS DMG and test the mounted application
         if: runner.os == 'macOS'
         run: |
@@ -106,6 +110,7 @@ jobs:
           trap 'hdiutil detach "$mount"' EXIT
           codesign --verify --deep --strict "$mount/Agent DAW.app"
           python tests/platform/smoke.py --bin "$mount/Agent DAW.app/Contents/MacOS/agent-daw"
+          python tests/platform/gui.py --bin "$mount/Agent DAW.app/Contents/MacOS/agent-daw"
       - uses: actions/upload-artifact@v4
         with:
           name: agent-daw-${{ matrix.platform }}
