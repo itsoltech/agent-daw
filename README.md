@@ -11,7 +11,7 @@ Agent DAW to fork [Cadenzy](https://github.com/Pep3M/cadenza) przeznaczony do wi
 Na Linuksie potrzebujesz aktualnego stabilnego Rust, Git, pkg-config, ALSA i kompilatora C. Wariant z rozciąganiem audio wymaga C++ i libclang. Na Ubuntu 24.04 pakiety systemowe to `build-essential pkg-config libasound2-dev libclang-dev`.
 
 ```sh
-git clone https://github.com/nixuuu/agent-daw.git
+git clone https://github.com/itsoltech/agent-daw.git
 cd agent-daw
 ./scripts/cargo-linux build --locked --release --all-features
 ./agent-daw gui
