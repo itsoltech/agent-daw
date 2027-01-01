@@ -445,7 +445,8 @@ impl Vst3Plugin {
 					min,
 					max,
 					default: plain(info.defaultNormalizedValue.clamp(0.0, 1.0)).clamp(min, max),
-					stepped: info.stepCount > 0,
+					stepped: info.stepCount > 0
+						|| info.flags & (F::kIsList | F::kIsProgramChange) != 0,
 					automatable: info.flags & F::kCanAutomate != 0,
 					bypass,
 				});

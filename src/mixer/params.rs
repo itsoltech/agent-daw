@@ -4,7 +4,7 @@
 use anyhow::{Context as _, Result, bail, ensure};
 use cadenza_core::{DeviceId, ParamAddress, ParamTarget, TrackId};
 use cadenza_mcp::convert::{self, DeviceRef};
-use cadenza_model::{Command, PointShape, TrackKind};
+use cadenza_model::{PointShape, TrackKind};
 use cadenza_plugin_host::{PluginDescriptor, PluginFormat, PluginParam};
 use serde_json::{Value, json};
 
@@ -256,9 +256,22 @@ pub(super) fn edit(
     let key = a.pos(1)?;
     let control = device_control(ctx, track, device, key, false)?;
     if action == "reset" {
-        ctx.session.document_mut().execute(Command::ResetParam {
-            address: control.address,
-        })?;
+        let ParamTarget::Device { param, .. } = &control.address.target else {
+            bail!("expected a device control")
+        };
+        let catalog =
+            convert::is_plugin_device(ctx.project(), track, device).then(|| ctx.session.plugins());
+        let d = ctx
+            .project()
+            .device(track, device)
+            .context("device unavailable")?;
+        let reset = cadenza_mcp::tools::modulation::reset_param_command(
+            d,
+            track,
+            param,
+            catalog.as_deref(),
+        )?;
+        ctx.session.document_mut().execute(reset)?;
         return Ok(json!({"device":target,"param":key,"text":format!("{target} {key} reset")}));
     }
     let value = control.parse(a.pos(2)?, a.get("--unit"))?;
@@ -384,4 +397,69 @@ pub(super) fn automation(ctx: &mut Context, action: &str, a: &Args) -> Result<Va
     Ok(
         json!({"target":target, "param":key, "points":count, "text":format!("{target} {key} points={count}")}),
     )
+}
+
+#[test]
+fn mixer_reset_keeps_a_modulated_plugins_default_pinned_above_saved_state() -> Result<()> {
+    use cadenza_model::{Command, Device, DeviceKind, ModTarget, Modulator};
+    use cadenza_plugin_host::{FileStamp, PluginCatalog};
+
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("test.clap");
+    let cache = dir.path().join("plugins.json");
+    std::fs::write(&path, b"fixture")?;
+    let plugin = json!({
+        "format":"clap", "id":"fixture", "name":"Gain", "vendor":"", "version":"1",
+        "path":path, "role":"effect", "description":"", "features":[],
+        "audio_inputs":2, "audio_outputs":2, "note_input":false, "latency_samples":0,
+        "params":[{"id":"7", "name":"Gain", "module":"", "min":0, "max":1,
+            "default":0.5, "stepped":false, "automatable":true}]
+    });
+    std::fs::write(
+        &cache,
+        json!({
+            "version":PluginCatalog::CACHE_VERSION, "blocked":{},
+            "files":{(path.to_str().unwrap()):{"stamp":FileStamp::of(&path),"plugins":[plugin]}}
+        })
+        .to_string(),
+    )?;
+    let mut ctx = Context {
+        session: cadenza_mcp::Session::with_plugin_cache(cache),
+        refs: Default::default(),
+        home: dir.path().into(),
+        epoch: 1,
+        rev: 0,
+    };
+    let mut device = Device::builtin("unused", "Gain").with_param("7", 0.8);
+    device.kind = DeviceKind::Clap {
+        plugin_id: "fixture".into(),
+        path: path.clone(),
+    };
+    device.state = Some("AA==".into());
+    let mut env = Modulator::envelope(Default::default());
+    env.targets.push(ModTarget {
+        param: "7".into(),
+        depth: -0.3,
+    });
+    device.modulators.push(env);
+    let id = device.id;
+    ctx.session.document_mut().execute(Command::InsertDevice {
+        track: None,
+        device,
+        index: None,
+    })?;
+    let before = ctx.project().clone();
+    let args = ["@f1".into(), "Gain".into()];
+    let reset = |ctx: &mut Context| edit(ctx, None, id, "reset", &Args::parse(&args, &[])?);
+    reset(&mut ctx)?;
+    let after = ctx.project().device(None, id).unwrap();
+    assert_eq!(after.params["7"], 0.5);
+    assert_eq!(after.state.as_deref(), Some("AA=="));
+    assert_eq!(after.modulators.len(), 1);
+    ctx.session.document_mut().undo()?;
+    assert_eq!(ctx.project(), &before);
+    std::fs::write(path, b"changed fixture")?;
+    assert!(reset(&mut ctx).is_err());
+    assert_eq!(ctx.project(), &before);
+    Ok(())
 }

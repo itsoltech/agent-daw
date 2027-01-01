@@ -202,6 +202,19 @@ pub fn render_clip(
 	left: &mut [f32],
 	right: &mut [f32],
 ) {
+	render_clip_with_gain(source, region, clip_frame, left, right, |_| 1.0);
+}
+
+/// Like [`render_clip`], applying an additional linear gain to this clip alone.
+/// The callback receives ascending absolute source frames at the playback rate.
+pub fn render_clip_with_gain(
+	source: &AudioBuffer,
+	region: &ClipRegion,
+	clip_frame: i64,
+	left: &mut [f32],
+	right: &mut [f32],
+	mut source_gain: impl FnMut(u64) -> f32,
+) {
 	let n = left.len().min(right.len()) as i64;
 	let length = i64::try_from(region.length).unwrap_or(i64::MAX);
 	let first = (-clip_frame).clamp(0, n);
@@ -217,8 +230,8 @@ pub fn render_clip(
 		if src >= src_len {
 			break;
 		}
+		let g = region.gain_at(p) * source_gain(src);
 		let src = src as usize;
-		let g = region.gain_at(p);
 		let (l, r) = match n_ch {
 			1 => {
 				let m = source.channel(0)[src];

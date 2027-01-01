@@ -372,6 +372,7 @@ fn stretch(ctx: &mut Context, a: &Args) -> Result<Value> {
     let ClipContent::Audio {
         file,
         offset_seconds,
+        gain_regions,
         notes,
         ..
     } = &c.content
@@ -394,7 +395,7 @@ fn stretch(ctx: &mut Context, a: &Args) -> Result<Value> {
         "semitones must be -48..=48"
     );
     require_file(file)?;
-    let input = io::decode_file(file).map_err(|e| error(20, e.to_string()))?;
+    let mut input = io::decode_file(file).map_err(|e| error(20, e.to_string()))?;
     let sr = input.sample_rate();
     let tempo = &ctx.project().tempo;
     let first = (offset_seconds * sr as f64).round() as usize;
@@ -406,6 +407,10 @@ fn stretch(ctx: &mut Context, a: &Args) -> Result<Value> {
         samples <= 100_000_000.0,
         "stretch a smaller selection (up to 100 million samples)"
     );
+    // Gain regions use the original file's clock, including any trimmed head.
+    if !gain_regions.is_empty() {
+        cadenza_engine::apply_clip_gains(&mut input, gain_regions);
+    }
     let mut region = AudioBuffer::silence(sr, input.num_channels(), frames)?;
     let count = frames.min(input.frames() - first);
     for (i, channel) in input.channels().iter().enumerate() {
@@ -429,27 +434,34 @@ fn stretch(ctx: &mut Context, a: &Args) -> Result<Value> {
         &ExportOptions::wav(WavSampleFormat::Float32),
     )?;
     let path = temp.path().to_owned();
+    let mut commands = vec![
+        Command::UpdateAudioClip {
+            clip,
+            patch: AudioClipPatch {
+                file: Some(path.clone()),
+                offset_seconds: Some(0.0),
+                ..Default::default()
+            },
+        },
+        Command::UpdateClip {
+            clip,
+            patch: ClipPatch {
+                length: Some(length),
+                ..Default::default()
+            },
+        },
+    ];
+    if !gain_regions.is_empty() {
+        commands.push(Command::SetClipGainRegions {
+            clip,
+            regions: vec![],
+        });
+    }
     execute(
         ctx,
         Command::Batch {
             label: "Stretch audio clip".into(),
-            commands: vec![
-                Command::UpdateAudioClip {
-                    clip,
-                    patch: AudioClipPatch {
-                        file: Some(path.clone()),
-                        offset_seconds: Some(0.0),
-                        ..Default::default()
-                    },
-                },
-                Command::UpdateClip {
-                    clip,
-                    patch: ClipPatch {
-                        length: Some(length),
-                        ..Default::default()
-                    },
-                },
-            ],
+            commands,
         },
     )?;
     temp.keep()?;
@@ -1728,6 +1740,57 @@ mod tests {
             cmd(&mut ctx, "audio info @c1").await?["audio"]["offset_seconds"],
             0.5
         );
+        Ok(())
+    }
+
+    #[cfg(feature = "stretch")]
+    #[tokio::test]
+    async fn stretch_bakes_trimmed_source_gains_once_and_undo_restores_regions() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut ctx = session(dir.path());
+        let wav = fixture_wav(dir.path())?;
+        cmd(&mut ctx, &format!("audio import {wav} --at 4 --gain -3dB")).await?;
+        cmd(&mut ctx, "audio trim @c1 --from 0.5 --to 1.5").await?;
+        let clip = ctx.refs.clip("@c1")?;
+        // The visible range is 0.25..0.75 s. Only its first half is attenuated.
+        execute(
+            &mut ctx,
+            Command::SetClipGainRegions {
+                clip,
+                regions: vec![cadenza_model::ClipGainRegion {
+                    start_seconds: 0.125,
+                    end_seconds: 0.5,
+                    gain_db: -12.0,
+                    ramp_seconds: 0.01,
+                }],
+            },
+        )?;
+        let before = ctx.project().clone();
+        cmd(&mut ctx, "audio stretch @c1 --ratio 1.5 --semitones 2").await?;
+        let ClipContent::Audio {
+            file,
+            offset_seconds,
+            gain_db,
+            gain_regions,
+            ..
+        } = &find_clip(&ctx, clip)?.1.content
+        else {
+            panic!("expected a stretched audio clip");
+        };
+        assert_eq!(*offset_seconds, 0.0);
+        assert_eq!(*gain_db, -3.0);
+        assert!(gain_regions.is_empty());
+        let output = cadenza_audio_io::decode_file(file)?;
+        assert_eq!(output.frames(), 36_000);
+        // Compare the steady tone away from the ramps and stretch transients.
+        let rms = |samples: &[f32]| {
+            (samples.iter().map(|x| x * x).sum::<f32>() / samples.len() as f32).sqrt()
+        };
+        let tone = output.channel(0);
+        let change_db = 20.0 * (rms(&tone[4_800..14_400]) / rms(&tone[21_600..31_200])).log10();
+        assert!((change_db + 12.0).abs() < 0.5, "measured {change_db} dB");
+        ctx.session.document_mut().undo()?;
+        assert_eq!(ctx.project(), &before);
         Ok(())
     }
 

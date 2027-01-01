@@ -32,6 +32,10 @@ pub fn factory_presets(id: &str) -> &'static [FactoryPreset { name, category /* 
 	fn set_zones(&mut self, zones: Vec<Zone>) -> bool  // sample built-ins; non-realtime, after prepare
 pub trait SampleData: Send + Sync { sample_rate, num_channels, channel(i) -> &[f32] } // Arc<dyn SampleData> per zone
 ```
+The [production inserts](../production-tools.md#five-insert-effects) are `transient_shaper`,
+`rate_reducer`, `amp_cab`, `multiband_saturator` and `resonant_saturator`. Each has six
+factory presets. The resonant feedback loop is local to the processor.
+
 Poly Synth library (`presets/poly_synth.rs`, design `docs/design/synth-preset-library.md`): 93
 genre presets in `SYNTH_CATEGORIES` (Bass, 808, Lead, Pluck, Keys, Bell, Pad, Choir, Strings, Brass,
 Arp, FX), 31 with modulators; no artist/song/brand names in shipped text. A built-in preset is the

@@ -35,6 +35,7 @@ fn mono_44k_clip_is_resampled_positioned_and_panned() {
 	clip.content = ClipContent::Audio {
 		file: path,
 		offset_seconds: 0.25,
+		gain_regions: vec![],
 		gain_db: -6.0,
 		fade_in: None,
 		fade_out: None,

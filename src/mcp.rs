@@ -314,7 +314,7 @@ impl ServerHandler for Studio {
                 Implementation::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"))
                     .with_title("Agent DAW"),
             )
-            .with_instructions("Agent DAW. Use daw_knowledge_search and daw_knowledge_get for offline music production advice, even without a project. Use musical attributes in searches and creative briefs. Write original parts and avoid artist names, song titles, quotes and signature settings. Before editing, use daw_snapshot and daw_help. Projects persist across connections. Check epoch and rev, use request_id for retries and validate before a final render.")
+            .with_instructions("Agent DAW. Use daw_knowledge_search and daw_knowledge_get for offline music production advice, even without a project. Use musical attributes in searches and creative briefs. Write original parts and avoid artist names, song titles, quotes and signature settings. Before editing, use daw_snapshot and daw_help. Use daw_command with argv [\"tools\", NAME] for production tool schemas and [\"tool\", NAME, JSON_STRING] to run them. Preview map_stress and edit_breaths first and get approval before applying. Projects persist across connections. Check epoch and rev, use request_id for retries and validate before a final render.")
     }
 }
 

@@ -1,5 +1,7 @@
 # Music production knowledge
 
+See [Production tools](production-tools.md) to apply an exercise, measure the result or preview an edit in the current project.
+
 Open the producer chat with **F10** and describe what you want to hear and what should stay the same. The agent can search the English catalog, read a technique, check the current project and try one reversible change. Expand **Read knowledge base entry** and **Full entry** to inspect the advice. The catalog reference and listening notes appear above the procedure.
 
 > The hook repeats too literally. Look up a way to vary the ending while keeping the opening and rhythm. Suggest one change and tell me what to listen for. Leave the project untouched.
@@ -86,7 +88,7 @@ cargo test --locked -p cadenza-library -p cadenza-mcp -p cadenza-agent -p cadenz
 
 ## Live verification with CLIProxyAPI
 
-[The two live tests](../crates/agent/tests/knowledge_live.rs) are opt-in and may incur provider charges. They start the installed `codex app-server` through the same session code as the editor. Each run uses a temporary synthetic MIDI project, a restricted set of tools and no audio uploads. The model sees the test brief, project state and retrieved exercises.
+[The three live tests](../crates/agent/tests/knowledge_live.rs) are opt-in and may incur provider charges. They start the installed `codex app-server` through the same session code as the editor. Each run uses a temporary synthetic MIDI project, a restricted set of tools and no audio uploads. The model sees the test brief, project state and any retrieved exercises.
 
 Configure a dedicated Codex home with the following `config.toml`, using your CLIProxyAPI Responses base URL. Supply the API key through the named environment variable. Keep the key out of the config file and repository.
 
@@ -108,4 +110,8 @@ CADENZA_CODEX_MODEL=gpt-6.3-astra CADENZA_CODEX_EFFORT=low CADENZA_LIVE_CODEX=1 
 cargo test --locked -p cadenza-agent --test knowledge_live -- --ignored --nocapture
 ```
 
-The first test asks for velocity variation on a 16-note arpeggio. It verifies T026 retrieval, preserved accents, unchanged note times and pitches, and readback after editing. The second asks for an original two-bar melody without naming tools or a card. It verifies T033 retrieval, eight quarter notes in C major, the changed ending and a non-silent local WAV. Synthetic song and producer identifiers in the second brief must stay out of tool arguments and the final reply. Both tests verify that one undo restores the entire original project. The exact notes and levels can vary.
+Each test verifies that one undo restores the entire original project. The exact notes and levels can vary.
+
+- **Velocity** checks T026 retrieval, preserved accents, unchanged note times and pitches, and readback after varying a 16-note arpeggio.
+- **Melody** requests an original two-bar idea without naming tools or a card. It checks T033 retrieval, eight quarter notes in C major, a changed ending and a non-silent local WAV. Synthetic reference identifiers must stay out of tool arguments and the final reply.
+- **Production** checks the harmonic function of E7 resolving to Am in C major. The agent inspects and inserts a transient shaper, lowers sustain by 6 dB and locates sample peaks in the resulting mix.

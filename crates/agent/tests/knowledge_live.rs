@@ -89,8 +89,10 @@ impl AgentObserver for Trace {
 		match call.name.as_str() {
 			"knowledge_search" | "knowledge_get" | "get_project" | "get_clip_notes"
 			| "scale_info" => {}
+			"analyze_harmony" | "get_device_info" | "list_devices" | "locate_peaks"
+				if self.1 == "insert_device" => {}
 			name if name == self.1 => {}
-			_ => return Err("Tool outside this MIDI test's scope.".into()),
+			_ => return Err("Tool outside this production test's scope.".into()),
 		}
 		self.0.lock().unwrap().push(Call {
 			name: call.name.clone(),
@@ -173,6 +175,18 @@ impl Trace {
 }
 
 async fn run(before: &Project, request: &str, edit: &'static str, technique: &str) -> Project {
+	run_case(before, request, edit, |trace, after| {
+		trace.verify(technique, after.tracks[0].clips[0].notes());
+	})
+	.await
+}
+
+async fn run_case(
+	before: &Project,
+	request: &str,
+	edit: &'static str,
+	verify: impl FnOnce(&Trace, &Project),
+) -> Project {
 	assert!(
 		env::var("CADENZA_LIVE_CODEX").as_deref() == Ok("1"),
 		"set CADENZA_LIVE_CODEX=1 to authorize a live request"
@@ -221,11 +235,49 @@ async fn run(before: &Project, request: &str, edit: &'static str, technique: &st
 	assert_eq!(doc.history_labels(), [outcome.undo_label.as_str()]);
 
 	let after = doc.project().clone();
-	trace.verify(technique, after.tracks[0].clips[0].notes());
+	verify(&trace, &after);
 	assert_eq!(doc.undo().unwrap(), outcome.undo_label);
 	assert_eq!(doc.project(), before);
 	assert!(!doc.can_undo());
 	after
+}
+
+#[tokio::test]
+#[ignore = "requires a configured Codex app-server and a live model"]
+async fn codex_analyzes_harmony_processes_the_part_and_checks_peaks() {
+	let beats = Tick::from_beats;
+	let chords = [(0., &[52, 56, 59, 62][..]), (4., &[57, 60, 64][..])];
+	let before = keys(chords.into_iter().flat_map(|(start, pitches)| {
+		pitches
+			.iter()
+			.map(move |&pitch| Note::new(pitch, beats(start), beats(4.), 0.48))
+	}));
+	let request = "Use analyze_harmony on the Keys clip in C major and report the chord \
+		function and its resolution. Then inspect transient_shaper with get_device_info. \
+		Insert it on Keys with sustain at -6 dB and attack at 0 dB. Change nothing else. \
+		After inserting it, run locate_peaks on this mix and report the loudest sample frame.";
+	let mut after = run_case(&before, request, "insert_device", |trace, _| {
+		let calls = trace.0.lock().unwrap();
+		let mut successes = calls.iter().filter(|c| c.result.is_some());
+		let harmony = successes.find(|c| c.name == "analyze_harmony").unwrap();
+		let segments = &harmony.result.as_ref().unwrap()["segments"];
+		assert_eq!(segments[0]["roman"], "V7/vi");
+		assert_eq!(segments[1]["chord"], "Am");
+		assert!(
+			successes
+				.any(|c| c.name == "get_device_info" && c.args["device"] == "transient_shaper")
+		);
+		assert!(successes.any(|c| c.name == "insert_device"));
+		let peaks = successes.find(|c| c.name == "locate_peaks").unwrap();
+		let peak = &peaks.result.as_ref().unwrap()["events"][0];
+		assert!(peak["frame"].is_u64() && peak["peak_dbfs"].as_f64().unwrap() > -60.);
+	})
+	.await;
+	let insert = after.tracks[0].channel.inserts.pop().unwrap();
+	assert_eq!(insert.builtin_id(), Some("transient_shaper"));
+	assert_eq!(insert.params["sustain"], -6.);
+	assert_eq!(insert.params.get("attack").copied().unwrap_or_default(), 0.);
+	assert_eq!(after, before);
 }
 
 #[tokio::test]

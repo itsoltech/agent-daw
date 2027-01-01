@@ -34,3 +34,8 @@ fitted_db, before_db, residual_db }`: greedy (LS, 3 bells, HS on sixth-octave gr
 refinement passes; RBJ shapes at 48 kHz (`band_response_db`). moves. Engine: `analyze_mix_detailed(project, opts, progress) -> DetailedMix { report,
 master: Detail, tracks: Vec<TrackDetail> }` taps every channel like the stem export
 (cancellable).
+
+For [signal measurements](../production-tools.md#measure-the-project), `AlignmentAnalyzer`
+estimates signed lag and polarity, abstaining on ambiguous material. `ToneAnalyzer` resolves
+products of one or two known frequencies. `PeakLocator` reports sample positions and separate
+intersample estimates. The engine provides time-aligned track readings for each peak.

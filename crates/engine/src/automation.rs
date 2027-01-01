@@ -126,6 +126,8 @@ pub(crate) struct Resolver {
 	/// Folder tracks -> index in `Graph::folders` (their volume is a group offset).
 	pub folders: HashMap<TrackId, usize>,
 	pub devices: HashMap<DeviceId, DeviceEntry>,
+	/// A native editor edit of one of these controls also changes its graph base.
+	pub modulated: HashSet<(DeviceId, usize)>,
 	pub sends: HashMap<DeviceId, (usize, usize)>,
 	/// Nodes with an instrument source (MIDI schedules).
 	pub instruments: HashSet<usize>,

@@ -2,6 +2,247 @@
 
 use super::{FactoryPreset, preset};
 
+pub(super) static TRANSIENT_SHAPER: &[FactoryPreset] = &[
+	preset(
+		"Short Drum",
+		"Keep the first hit intact and pull the tail down quickly.",
+		&[("hold", 14.0), ("sustain", -12.0), ("release", 10.0)],
+	),
+	preset(
+		"Soft Mallet",
+		"Round the tip of a hard attack while preserving the body.",
+		&[("attack", -6.0), ("hold", 8.0), ("release", 12.0)],
+	),
+	preset(
+		"Kick Definition",
+		"Emphasize the first few milliseconds and trim low ringing.",
+		&[
+			("attack", 2.0),
+			("hold", 9.0),
+			("sustain", -4.0),
+			("release", 38.0),
+		],
+	),
+	preset(
+		"Room Lift",
+		"Bring up the decay between sparse hits.",
+		&[("sustain", 4.0), ("hold", 26.0), ("release", 48.0)],
+	),
+	preset(
+		"Quiet Ghosts",
+		"Let louder accents trigger a short boost above the quieter hits.",
+		&[
+			("attack", 3.0),
+			("rise", 10.0),
+			("hold", 15.0),
+			("release", 16.0),
+		],
+	),
+	preset(
+		"Parallel Snap",
+		"Blend a strong attack with the original drum bus.",
+		&[("attack", 6.0), ("sustain", -8.0), ("mix", 28.0)],
+	),
+];
+
+pub(super) static RATE_REDUCER: &[FactoryPreset] = &[
+	preset(
+		"Soft Edges",
+		"Filter bright percussion before holding samples.",
+		&[("rate", 18000.0)],
+	),
+	preset(
+		"Open Clock",
+		"Hear foldover on the same percussion without the input filter.",
+		&[("rate", 18000.0), ("filter", 0.0)],
+	),
+	preset(
+		"Narrow Keys",
+		"Reduce the bandwidth of a bright keyboard part.",
+		&[("rate", 8500.0)],
+	),
+	preset(
+		"Crumbled Hats",
+		"Mix a bright, aliased hat texture behind the original.",
+		&[("rate", 5400.0), ("filter", 0.0), ("mix", 23.0)],
+	),
+	preset(
+		"Small Speaker",
+		"Keep the lower part of a voice and reduce its upper detail.",
+		&[("rate", 6000.0), ("mix", 85.0)],
+	),
+	preset(
+		"Slow Steps",
+		"Use a coarse sampling clock on a sustained sound.",
+		&[("rate", 950.0), ("filter", 0.0), ("mix", 40.0)],
+	),
+];
+
+pub(super) static AMP_CAB: &[FactoryPreset] = &[
+	preset(
+		"Cabinet Only",
+		"Apply the speaker response to a preamplified part.",
+		&[("amp_on", 0.0)],
+	),
+	preset(
+		"Direct Drive",
+		"Feed the driven signal into a separate speaker simulator.",
+		&[("cab_on", 0.0), ("drive", 16.0), ("output", -6.0)],
+	),
+	preset(
+		"Clean Pick",
+		"Keep the response firm and highlight the pick attack.",
+		&[("drive", 3.0), ("sag", 7.0), ("tone", 18.0)],
+	),
+	preset(
+		"Warm Chords",
+		"Smooth sustained chords with moderate drive and darker treble.",
+		&[
+			("drive", 10.0),
+			("tone", -32.0),
+			("sag", 48.0),
+			("output", -3.0),
+		],
+	),
+	preset(
+		"Compressed Lead",
+		"Let the amplifier soften after each hard note.",
+		&[
+			("drive", 24.0),
+			("sag", 81.0),
+			("tone", 12.0),
+			("output", -8.0),
+		],
+	),
+	preset(
+		"Bass Blend",
+		"Keep dry low end beneath a gritty speaker signal.",
+		&[
+			("drive", 21.0),
+			("sag", 16.0),
+			("output", -5.0),
+			("mix", 28.0),
+		],
+	),
+];
+
+pub(super) static MULTIBAND_SATURATOR: &[FactoryPreset] = &[
+	preset(
+		"Top Detail",
+		"Color only the highest percussion band.",
+		&[("high_freq", 5600.0), ("high_drive", 9.0)],
+	),
+	preset(
+		"Bass Harmonics",
+		"Add harmonics to the low register while leaving the upper bands dry.",
+		&[("low_freq", 150.0), ("low_drive", 11.0)],
+	),
+	preset(
+		"Midrange Edge",
+		"Give the middle register a harder edge.",
+		&[
+			("low_freq", 360.0),
+			("high_freq", 2400.0),
+			("mid_drive", 10.0),
+		],
+	),
+	preset(
+		"Dry Foundation",
+		"Keep a clean low band underneath driven mids and highs.",
+		&[
+			("low_freq", 240.0),
+			("mid_drive", 7.0),
+			("high_drive", 12.0),
+			("mix", 56.0),
+		],
+	),
+	preset(
+		"Rounded Drum Bus",
+		"Soften peaks below the cymbals.",
+		&[
+			("low_drive", 5.0),
+			("mid_drive", 8.0),
+			("high_freq", 4300.0),
+			("mix", 65.0),
+		],
+	),
+	preset(
+		"Parallel Grain",
+		"Blend dense midrange grit under the source.",
+		&[
+			("low_freq", 620.0),
+			("high_freq", 3200.0),
+			("mid_drive", 26.0),
+			("mix", 19.0),
+		],
+	),
+];
+
+pub(super) static RESONANT_SATURATOR: &[FactoryPreset] = &[
+	preset(
+		"Short Knock",
+		"Reinforce a short pitched ring on percussion.",
+		&[
+			("frequency", 165.0),
+			("feedback", 48.0),
+			("drive", 3.0),
+			("output", -3.0),
+		],
+	),
+	preset(
+		"Low String",
+		"Blend a low resonance under a plucked sound.",
+		&[
+			("frequency", 110.0),
+			("feedback", 77.0),
+			("mix", 25.0),
+			("output", -3.0),
+		],
+	),
+	preset(
+		"Tuned Bell",
+		"Excite a higher comb with a short click.",
+		&[
+			("frequency", 880.0),
+			("feedback", 85.0),
+			("mix", 46.0),
+			("output", -5.0),
+		],
+	),
+	preset(
+		"Hollow Snare",
+		"Add a hollow overtone to a dry snare hit.",
+		&[
+			("frequency", 330.0),
+			("feedback", 63.0),
+			("drive", 6.0),
+			("output", -6.0),
+		],
+	),
+	preset(
+		"Bright Buzz",
+		"Keep a narrow buzzing edge behind a stable center.",
+		&[
+			("frequency", 1760.0),
+			("feedback", 55.0),
+			("drive", 12.0),
+			("mix", 21.0),
+			("output", -3.0),
+		],
+	),
+	preset(
+		"Driven Pulse",
+		"Blend a dense, short resonance with a rhythmic sound.",
+		&[
+			("frequency", 247.0),
+			("feedback", 39.0),
+			("drive", 17.0),
+			("output", -11.0),
+			("mix", 64.0),
+		],
+	),
+];
+
 pub(super) static COMPRESSOR: &[FactoryPreset] = &[
 	preset(
 		"Vocal Leveler",

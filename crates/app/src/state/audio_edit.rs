@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 use cadenza_audio_io::AudioBuffer;
 use cadenza_core::{ClipId, Tick, TrackId};
 use cadenza_model::{
-	AudioClipPatch, Clip, ClipContent, ClipFade, ClipPatch, Command, FadeCurve, Project,
+	AudioClipPatch, Clip, ClipContent, ClipFade, ClipGainRegion, ClipPatch, Command, FadeCurve,
+	Project,
 };
 
 use super::edits::{self, MIN_CLIP_LENGTH};
@@ -122,6 +123,13 @@ pub struct Region {
 }
 
 impl Region {
+	fn gain_regions(&self) -> &[ClipGainRegion] {
+		match &self.clip.content {
+			ClipContent::Audio { gain_regions, .. } => gain_regions,
+			ClipContent::Midi { .. } => &[],
+		}
+	}
+
 	pub fn end(&self) -> f64 {
 		self.offset + self.duration
 	}
@@ -408,6 +416,11 @@ impl Process {
 	pub fn available(self) -> bool {
 		cfg!(feature = "stretch") || !matches!(self, Process::Stretch(_) | Process::Pitch(_))
 	}
+
+	/// Gain and normalization keep the source samples in place.
+	fn reshapes_audio(self) -> bool {
+		matches!(self, Self::Reverse | Self::Stretch(_) | Self::Pitch(_))
+	}
 }
 
 /// Explains how to get time-stretch/pitch in a build without the `stretch` feature.
@@ -420,7 +433,9 @@ pub const STRETCH_HINT: &str = mark(
 /// What a processing job produced.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Rendered {
-	pub clip: ClipId,
+	/// The document and source snapshot used by the worker.
+	pub epoch: u64,
+	pub source: Region,
 	pub op: Process,
 	pub file: PathBuf,
 	/// Seconds the region grew (stretch), to lengthen the clip by.
@@ -548,12 +563,17 @@ fn stretch(_: &AudioBuffer, _: (usize, usize), _: Process) -> Result<(AudioBuffe
 /// Decodes `source`, processes `range` (file seconds) and writes a 32-bit float WAV to
 /// `out`. Runs on a worker thread. Returns the seconds the range grew by.
 pub fn render_processed(
-	source: &Path,
+	source: &Region,
 	out: &Path,
 	range: (f64, f64),
 	op: Process,
 ) -> Result<f64, String> {
-	let buffer = cadenza_audio_io::decode_file(source).map_err(|e| e.to_string())?;
+	let mut buffer = cadenza_audio_io::decode_file(&source.file).map_err(|e| e.to_string())?;
+	// Bake the whole recording, including material hidden by a trim. Stretching
+	// just one selection can also move every region after that selection.
+	if op.reshapes_audio() && !source.gain_regions().is_empty() {
+		cadenza_engine::apply_clip_gains(&mut buffer, source.gain_regions());
+	}
 	let sr = f64::from(buffer.sample_rate());
 	let a = (range.0.max(0.0) * sr).round() as usize;
 	let b = (range.1.max(0.0) * sr).round() as usize;
@@ -578,32 +598,43 @@ pub fn render_processed(
 /// The command that swaps a rendered copy into its clip (and lengthens it after a
 /// stretch), one undo step.
 pub fn swap_in(project: &Project, done: &Rendered) -> Option<Command> {
-	let r = region(project, done.clip)?;
+	let source = &done.source;
+	let clip = source.clip.id;
+	let r = region(project, clip)?;
+	if r.file != source.file
+		|| r.gain_regions() != source.gain_regions()
+		|| r.offset != source.offset
+		|| (r.duration - source.duration).abs() > 1e-6
+	{
+		return None;
+	}
 	let mut commands = vec![Command::UpdateAudioClip {
-		clip: done.clip,
+		clip,
 		patch: AudioClipPatch {
 			file: Some(done.file.clone()),
 			..Default::default()
 		},
 	}];
-	// Detected notes are times and pitches of the old file: after a reverse, stretch or
-	// transpose they no longer describe it (normalize and gain keep them).
-	let reshaped = matches!(
-		done.op,
-		Process::Reverse | Process::Stretch(_) | Process::Pitch(_)
-	);
-	if reshaped && let ClipContent::Audio { notes: Some(_), .. } = &r.clip.content {
-		commands.push(Command::SetAudioNotes {
-			clip: done.clip,
-			notes: None,
-		});
+	if done.op.reshapes_audio() {
+		// The rendered samples already contain the gain. Restore the original
+		// file and its editable regions together on undo.
+		if !source.gain_regions().is_empty() {
+			commands.push(Command::SetClipGainRegions {
+				clip,
+				regions: vec![],
+			});
+		}
+		// Detected times and pitches no longer describe the new file.
+		if let ClipContent::Audio { notes: Some(_), .. } = &r.clip.content {
+			commands.push(Command::SetAudioNotes { clip, notes: None });
+		}
 	}
 	if done.extra_seconds.abs() > 1e-6 {
 		let end = project
 			.tempo
 			.seconds_to_tick(r.song_start + (r.duration + done.extra_seconds).max(0.01));
 		commands.push(Command::UpdateClip {
-			clip: done.clip,
+			clip,
 			patch: ClipPatch {
 				length: Some((end - r.clip.start).max(MIN_CLIP_LENGTH)),
 				..ClipPatch::default()
@@ -744,7 +775,19 @@ mod tests {
 		let project_file = dir.path().join("Song.cdz");
 		let out = processed_path(Some(&project_file), &source, Process::Normalize);
 		assert_eq!(out, dir.path().join("Audio").join("tone-normalized-1.wav"));
-		let grown = render_processed(&source, &out, (0.25, 0.75), Process::Normalize).unwrap();
+		let (p, id) = project();
+		let p = exec(
+			&p,
+			Command::UpdateAudioClip {
+				clip: id,
+				patch: AudioClipPatch {
+					file: Some(source.clone()),
+					..Default::default()
+				},
+			},
+		);
+		let original = region(&p, id).unwrap();
+		let grown = render_processed(&original, &out, (0.25, 0.75), Process::Normalize).unwrap();
 		assert_eq!(grown, 0.0);
 		let done = cadenza_audio_io::decode_file(&out).unwrap();
 		let peak = |s: &[f32]| s.iter().fold(0.0f32, |m, x| m.max(x.abs()));
@@ -770,9 +813,9 @@ mod tests {
 		}
 
 		// Swapping the file in is one undoable command.
-		let (p, id) = project();
 		let rendered = Rendered {
-			clip: id,
+			epoch: 0,
+			source: original,
 			op: Process::Normalize,
 			file: out.clone(),
 			extra_seconds: 0.0,
@@ -787,6 +830,169 @@ mod tests {
 		};
 		let s = exec(&p, swap_in(&p, &stretched).unwrap());
 		assert_eq!(region(&s, id).unwrap().clip.end(), beats(16.0));
+	}
+
+	// The clip plays source seconds 1–5. The first gain is hidden by the trim,
+	// the second lands in the selection, and the third follows it.
+	fn gain_fixture(dir: &Path) -> (Project, ClipId) {
+		let (mut p, id) = project();
+		let path = dir.join("voice.wav");
+		let buf =
+			AudioBuffer::from_planar(8000, vec![vec![0.5; 48_000], vec![-0.25; 48_000]]).unwrap();
+		cadenza_audio_io::export(
+			&buf,
+			&path,
+			&cadenza_audio_io::ExportOptions::wav(cadenza_audio_io::WavSampleFormat::Float32),
+		)
+		.unwrap();
+		let ClipContent::Audio {
+			file, gain_regions, ..
+		} = &mut p.tracks[0].clips[0].content
+		else {
+			unreachable!()
+		};
+		*file = path;
+		*gain_regions = [0.25, 1.25, 3.25]
+			.map(|start_seconds| ClipGainRegion {
+				start_seconds,
+				end_seconds: start_seconds + 0.25,
+				gain_db: -12.0,
+				ramp_seconds: 0.01,
+			})
+			.into();
+		(p, id)
+	}
+
+	#[test]
+	fn reverse_bakes_the_full_source_once_and_undo_restores_editable_gains() {
+		let dir = tempfile::tempdir().unwrap();
+		let (p, id) = gain_fixture(dir.path());
+		let mut state = crate::state::AppState::headless();
+		state.load_document(Document::new(p.clone()), Some(dir.path().join("test.cdz")));
+		state.view.audio.clip = Some(id);
+		state.view.audio.selection = Some((1.0, 3.0));
+		let (tx, rx) = std::sync::mpsc::channel();
+		state.waker = Some(std::sync::Arc::new(move || {
+			let _ = tx.send(());
+		}));
+		state.process_audio(Process::Reverse);
+		rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+		state.poll_jobs();
+		assert!(state.jobs.process.is_none());
+		assert_eq!(state.document().history_labels(), ["Reverse"]);
+		let reversed = region(state.project(), id).unwrap();
+		assert!(reversed.gain_regions().is_empty());
+		let out = cadenza_audio_io::decode_file(&reversed.file).unwrap();
+		let gain = cadenza_core::db_to_gain(-12.0);
+		for (ch, level) in [(0, 0.5), (1, -0.25)] {
+			let samples = out.channel(ch);
+			// Reverse moves 1.25–1.5 s to 2.5–2.75 s. Other gains stay put.
+			for i in [3_000, 21_000, 27_000] {
+				assert!((samples[i] - level * gain).abs() < 1e-6);
+			}
+			assert_eq!(samples[11_000], level);
+			assert_eq!(samples[20_000], level, "ramp follows the audio");
+		}
+		state.undo();
+		assert_eq!(state.project(), &p);
+		let original =
+			cadenza_audio_io::decode_file(&region(state.project(), id).unwrap().file).unwrap();
+		assert_eq!(original.channel(0)[11_000], 0.5);
+		state.redo();
+		assert_eq!(region(state.project(), id).unwrap(), reversed);
+	}
+
+	#[test]
+	fn level_edits_leave_source_regions_editable_and_unbaked() {
+		let dir = tempfile::tempdir().unwrap();
+		let (p, id) = gain_fixture(dir.path());
+		let source = region(&p, id).unwrap();
+		for op in [Process::Gain(-3.0), Process::Normalize] {
+			let file = dir.path().join(format!("{}.wav", op.name()));
+			let extra_seconds = render_processed(&source, &file, (1.0, 3.0), op).unwrap();
+			let out = cadenza_audio_io::decode_file(&file).unwrap();
+			assert_eq!(out.channel(0)[11_000], out.channel(0)[13_000]);
+			assert_eq!(out.channel(0)[27_000], 0.5);
+			let done = Rendered {
+				epoch: 0,
+				source: source.clone(),
+				op,
+				file,
+				extra_seconds,
+			};
+			let edited = exec(&p, swap_in(&p, &done).unwrap());
+			assert_eq!(
+				region(&edited, id).unwrap().gain_regions(),
+				source.gain_regions()
+			);
+		}
+	}
+
+	#[test]
+	fn stale_processing_cannot_erase_a_new_source_or_gain_edit_between_frames() {
+		let dir = tempfile::tempdir().unwrap();
+		let (p, clip) = gain_fixture(dir.path());
+		for edit in [
+			Command::SetClipGainRegions {
+				clip,
+				regions: vec![],
+			},
+			Command::UpdateAudioClip {
+				clip,
+				patch: AudioClipPatch {
+					file: Some(dir.path().join("other.wav")),
+					..Default::default()
+				},
+			},
+		] {
+			let mut state = crate::state::AppState::headless();
+			state.load_document(Document::new(p.clone()), None);
+			let done = Rendered {
+				epoch: state.session_key.0,
+				source: region(&p, clip).unwrap(),
+				op: Process::Reverse,
+				file: dir.path().join("stale.wav"),
+				extra_seconds: 0.0,
+			};
+			let changed = exec(&p, edit.clone());
+			state.session().document_mut().execute(edit).unwrap();
+			assert_eq!(state.project(), &p, "the UI snapshot is still old");
+			state.finish_audio_process(done);
+			assert_eq!(state.project(), &changed);
+			assert_eq!(state.document().history_labels().len(), 1);
+		}
+	}
+
+	#[cfg(feature = "stretch")]
+	#[test]
+	fn stretch_and_pitch_bake_regions_after_the_selection_into_the_moved_tail() {
+		let dir = tempfile::tempdir().unwrap();
+		let (p, id) = gain_fixture(dir.path());
+		let source = region(&p, id).unwrap();
+		for (op, shift) in [(Process::Stretch(1.5), 8000), (Process::Pitch(3.0), 0)] {
+			let file = dir.path().join(format!("{}.wav", op.name()));
+			let extra_seconds = render_processed(&source, &file, (1.0, 3.0), op).unwrap();
+			let out = cadenza_audio_io::decode_file(&file).unwrap();
+			assert_eq!(out.frames(), 48_000 + shift);
+			assert!(
+				(out.channel(0)[27_000 + shift] - 0.5 * cadenza_core::db_to_gain(-12.0)).abs()
+					< 1e-6
+			);
+			let done = Rendered {
+				epoch: 0,
+				source: source.clone(),
+				op,
+				file,
+				extra_seconds,
+			};
+			let mut doc = Document::new(p.clone());
+			doc.execute(swap_in(&p, &done).unwrap()).unwrap();
+			let edited = region(doc.project(), id).unwrap();
+			assert!(edited.gain_regions().is_empty());
+			assert_eq!(edited.duration, source.duration + extra_seconds);
+			doc.undo().unwrap();
+			assert_eq!(doc.project(), &p);
+		}
 	}
 }
 

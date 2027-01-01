@@ -1798,6 +1798,134 @@ fn routing_fields_persist_and_old_files_load() {
 }
 
 #[test]
+fn clip_gain_regions_round_trip_and_stay_in_source_seconds() {
+	let fx = fixture();
+	let clip = fx.vox;
+	let initial = round_trip(
+		&fx.project,
+		Command::SetClipFades {
+			clip,
+			fade_in: Some(ClipFade::new(0.01, FadeCurve::Linear)),
+			fade_out: None,
+		},
+	);
+	let old = initial.to_json_string().unwrap();
+	assert!(!old.contains("gain_regions"));
+	assert_eq!(Project::from_json_str(&old).unwrap(), initial);
+
+	// Adjacent regions may share a sample boundary. Preserve it exactly in JSON.
+	let boundary = 15_889.0 / 44_100.0;
+	let regions = vec![
+		ClipGainRegion {
+			start_seconds: 0.0,
+			end_seconds: boundary,
+			gain_db: -144.0,
+			ramp_seconds: 0.0,
+		},
+		ClipGainRegion {
+			start_seconds: boundary,
+			end_seconds: 1.0,
+			gain_db: 12.0,
+			ramp_seconds: (1.0 - boundary) / 2.0,
+		},
+	];
+	let set = |regions| Command::SetClipGainRegions { clip, regions };
+	let cmd = set(regions.clone());
+	assert_eq!(cmd.op(), "set_clip_gain_regions");
+	let encoded = serde_json::to_string(&cmd).unwrap();
+	assert_eq!(serde_json::from_str::<Command>(&encoded).unwrap(), cmd);
+	let after = round_trip(&initial, cmd);
+	assert_ne!(
+		initial.freeze_source(fx.audio),
+		after.freeze_source(fx.audio)
+	);
+	let saved = after.to_json_string().unwrap();
+	assert_eq!(Project::from_json_str(&saved).unwrap(), after);
+	let replaced = round_trip(&after, set(vec![regions[1]]));
+	assert_eq!(replaced, round_trip(&initial, set(vec![regions[1]])));
+	assert_eq!(
+		round_trip(&replaced, set(vec![])).to_json_string().unwrap(),
+		old
+	);
+
+	// A trim can hide a region. Changing the clip gain or tempo must not move it.
+	let trimmed = round_trip(
+		&after,
+		Command::UpdateAudioClip {
+			clip,
+			patch: AudioClipPatch {
+				offset_seconds: Some(0.5),
+				gain_db: Some(-3.0),
+				..Default::default()
+			},
+		},
+	);
+	let retimed = round_trip(
+		&trimmed,
+		Command::SetTempo {
+			tick: Tick::ZERO,
+			bpm: 130.0,
+		},
+	);
+	let (_, edited) = retimed.find_clip(clip).unwrap();
+	let ClipContent::Audio { gain_regions, .. } = &edited.content else {
+		panic!("expected audio");
+	};
+	assert_eq!(gain_regions, &regions);
+	assert_eq!(edited.fades(), initial.find_clip(clip).unwrap().1.fades());
+	assert_eq!(retimed.track(fx.audio).unwrap().clips.len(), 1);
+}
+
+#[test]
+fn invalid_clip_gain_regions_fail_atomically_and_on_load() {
+	let fx = fixture();
+	let region = |start_seconds, end_seconds, gain_db, ramp_seconds| ClipGainRegion {
+		start_seconds,
+		end_seconds,
+		gain_db,
+		ramp_seconds,
+	};
+	let valid = region(0.5, 1.0, -6.0, 0.01);
+	let set = |clip, regions| Command::SetClipGainRegions { clip, regions };
+	let p = round_trip(&fx.project, set(fx.vox, vec![valid]));
+	assert_eq!(
+		exec_err(&p, set(fx.riff, vec![valid])),
+		ModelError::NotAnAudioClip(fx.riff)
+	);
+	let missing = ClipId::new();
+	assert_eq!(
+		exec_err(&p, set(missing, vec![])),
+		ModelError::ClipNotFound(missing)
+	);
+	for invalid in [
+		vec![valid, region(0.9, 1.5, -6.0, 0.0)],
+		vec![valid, region(0.0, 0.2, -6.0, 0.0)],
+		vec![region(-0.2, 1.0, -6.0, 0.0)],
+		vec![region(1.0, 1.0, -6.0, 0.0)],
+		vec![region(1.1, 1.0, -6.0, 0.0)],
+		vec![region(0.5, 1.0, -6.0, -0.01)],
+		vec![region(0.5, 1.0, -6.0, 0.251)],
+		vec![region(0.5, 1.0, -145.0, 0.0)],
+		vec![region(0.5, 1.0, 12.1, 0.0)],
+		vec![region(f64::NAN, 1.0, -6.0, 0.0)],
+		vec![region(0.5, f64::INFINITY, -6.0, 0.0)],
+		vec![region(0.5, 1.0, f32::NAN, 0.0)],
+		vec![region(0.5, 1.0, -6.0, f64::NAN)],
+	] {
+		exec_err(&p, set(fx.vox, invalid.clone()));
+		let mut bad = p.clone();
+		let ClipContent::Audio { gain_regions, .. } =
+			&mut bad.find_clip_mut(fx.vox).unwrap().content
+		else {
+			unreachable!()
+		};
+		*gain_regions = invalid;
+		assert!(bad.validate().is_err());
+		assert!(Project::from_json_str(&bad.to_json_string().unwrap()).is_err());
+	}
+}
+
+#[test]
 fn clip_fades_round_trip_and_validate() {
 	let fx = fixture();
 	let fade = |s| Some(ClipFade::new(s, FadeCurve::EqualPower));
@@ -2885,6 +3013,98 @@ fn lfo_on(param: &str, depth: f32) -> Modulator {
 		depth,
 	});
 	m
+}
+
+#[test]
+fn plugin_modulation_uses_portable_parameter_ids_and_round_trips() {
+	let mut project = Project::new("Test");
+	let mut plugin = Device::builtin("unused", "Gain");
+	plugin.kind = DeviceKind::Clap {
+		plugin_id: "fixture.gain".into(),
+		path: "missing.clap".into(),
+	};
+	let id = plugin.id;
+	project.master.inserts.push(plugin);
+	let set = |param| Command::SetModulators {
+		track: None,
+		device: id,
+		modulators: vec![lfo_on(param, 0.125)],
+	};
+	let changed = round_trip(&project, set("0"));
+	let persisted: Project =
+		serde_json::from_slice(&serde_json::to_vec(&changed).unwrap()).unwrap();
+	assert_eq!(changed, persisted);
+	for param in ["Gain", "01", "-1", "4294967295"] {
+		assert!(
+			exec_err(&project, set(param))
+				.to_string()
+				.contains("decimal")
+		);
+	}
+}
+
+#[test]
+fn undo_restores_disconnected_modulation_without_allowing_a_new_unkeyed_assignment() {
+	let fx = fixture();
+	let track = Some(fx.lead);
+	let device = fx.eq;
+	let mut env = Modulator::envelope(cadenza_core::ModulatorId::new());
+	if let ModulatorKind::Envelope { source, .. } = &mut env.kind {
+		*source = EnvelopeSource::Sidechain;
+	}
+	env.targets.push(ModTarget {
+		param: "gain".into(),
+		depth: -0.1,
+	});
+	let set = |modulators| Command::SetModulators {
+		track,
+		device,
+		modulators,
+	};
+	let mut doc = Document::new(fx.project);
+	doc.execute(Command::SetSidechain {
+		track,
+		device,
+		source: Some(SidechainSource {
+			track: fx.drums,
+			pre_fader: false,
+		}),
+	})
+	.unwrap();
+	doc.execute(set(vec![env.clone()])).unwrap();
+	let connected = doc.project().clone();
+	doc.execute(Command::SetSidechain {
+		track,
+		device,
+		source: None,
+	})
+	.unwrap();
+	let disconnected = doc.project().clone();
+	for clear in [
+		set(vec![]),
+		Command::Batch {
+			label: "Recall".into(),
+			commands: vec![
+				Command::SetDeviceState {
+					track,
+					device,
+					state: None,
+					params: Some(Default::default()),
+				},
+				set(vec![]),
+			],
+		},
+	] {
+		doc.execute(clear).unwrap();
+		assert!(doc.execute(set(vec![env.clone()])).is_err());
+		doc.undo().unwrap();
+		assert_eq!(doc.project(), &disconnected);
+		doc.redo().unwrap();
+		doc.undo().unwrap();
+		assert_eq!(doc.project(), &disconnected);
+	}
+	doc.undo().unwrap();
+	assert_eq!(doc.project(), &connected);
 }
 
 #[test]

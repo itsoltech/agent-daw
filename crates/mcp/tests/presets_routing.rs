@@ -335,6 +335,36 @@ fn set_sidechain_keys_compressors_and_explains_mistakes() {
 }
 
 #[test]
+fn plugin_modulation_survives_user_recall_and_clears_on_factory_recall() {
+	let dir = tempfile::tempdir().unwrap();
+	let mut s = session(&dir, true);
+	let (id, _) = track(&mut s, "Input", "audio", None);
+	let fx = insert(&mut s, Some(id), DUCKER);
+	let preset = |name| json!({"track_id":id, "device_id":fx, "name":name});
+	cadenza_mcp::tools::modulation::set_modulators(
+		&mut s,
+		args(json!({"track_id":id, "device_id":fx, "modulators":[{
+			"type":"envelope", "targets":[{"param":"Key Level", "depth":-0.25}]
+		}]})),
+	)
+	.unwrap();
+	presets::save_preset(&mut s, args(preset("Follow Input"))).unwrap();
+	let factory = presets::load_preset(&mut s, args(preset("Quiet Key"))).unwrap();
+	assert!(factory.modulators.is_empty());
+	let device = |s: &Session| s.document().project().device(Some(id), fx).unwrap().clone();
+	let quiet = device(&s);
+	assert!(quiet.modulators.is_empty());
+	let recalled = presets::load_preset(&mut s, args(preset("Follow Input"))).unwrap();
+	assert_eq!(recalled.modulators.len(), 1);
+	let restored = device(&s);
+	assert_eq!(restored.modulators[0].targets[0].param, "0");
+	assert_eq!(restored.modulators[0].targets[0].depth, -0.25);
+	assert_eq!(restored.params["0"], 0.0);
+	project::undo(&mut s).unwrap();
+	assert_eq!(device(&s), quiet);
+}
+
+#[test]
 fn plugin_presets_state_capture_and_save() {
 	let dir = tempfile::tempdir().unwrap();
 	let mut s = session(&dir, true);

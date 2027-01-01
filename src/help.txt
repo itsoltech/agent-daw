@@ -19,6 +19,18 @@ Music production knowledge (offline, no project required)
   knowledge search --kind guide                     knowledge get T001
   Supply a query or a kind. Search returns 5 entries by default, up to 10.
 
+Production tools
+  tools NAME shows the JSON schema. Pass JSON as one argument to tool NAME.
+  tool analyze_alignment '{"reference_track_id":"@t1","track_id":"@t2"}'
+  tool locate_peaks '{"max_events":4}'              tools analyze_distortion
+  tool analyze_harmony '{"clip_id":"@c1","key":"C major"}'
+  tools locate_words                                tools edit_breaths
+  tools map_stress                                  tools set_modulators
+  tool print_mix '{"start_bar":1,"end_bar":4,"output_dir":"Audio"}'
+  tool analyze_album '{"paths":["one.wav","two.flac"]}'
+  tool preview_codec '{"path":"mix.wav"}'
+  Album and codec tools work without a project. See docs/production-tools.md.
+
 Compose
   audio import PATH --at 0                          track add Piano --type midi
   track add Synth --instrument builtin:poly_synth    track add Room --type bus

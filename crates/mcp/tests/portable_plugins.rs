@@ -71,7 +71,7 @@ fn catalog(root: &Path, installed: &[&PluginDescriptor]) -> PluginCatalog {
 	}
 	fs::write(
 		&path,
-		json!({"version": 2, "files": files, "blocked": {}}).to_string(),
+		json!({"version": PluginCatalog::CACHE_VERSION, "files": files, "blocked": {}}).to_string(),
 	)
 	.unwrap();
 	let catalog = PluginCatalog::load_or_default(path);

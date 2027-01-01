@@ -7,6 +7,7 @@ mod knowledge;
 mod listen;
 mod midi;
 mod mix;
+mod production;
 mod project;
 
 use crate::i18n::{self, tr, tr_str};
@@ -166,6 +167,7 @@ impl Card {
 			|| midi::fill(self, name, a, r)
 			|| audio::fill(self, name, a, r)
 			|| mix::fill(self, name, a, r)
+			|| production::fill(self, name, a, r)
 			|| project::fill(self, name, a, r)
 	}
 

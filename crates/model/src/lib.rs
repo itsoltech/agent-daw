@@ -36,11 +36,11 @@ pub use midi_map::{MapMode, MidiMapping, Takeover};
 pub use modulation::{EnvelopeSource, LfoShape, ModTarget, Modulator, ModulatorKind, Retrigger};
 pub use persist::{backup_path, write_atomic};
 pub use project::{
-	AutomationLane, AutomationPoint, Channel, Clip, ClipContent, ClipFade, Device, DeviceKind,
-	FORMAT_VERSION, FadeCurve, Freeze, MAX_NOTE_BEND, MAX_NOTE_BEND_POINTS, Marker, MonitorMode,
-	Note, NoteBendPoint, NoteExpression, NoteValuePoint, Output, OutputRoute, PointShape, Project,
-	ProjectMeta, Send, SidechainSource, Take, Track, TrackInput, TrackKind, automation_value,
-	stairs_steps,
+	AutomationLane, AutomationPoint, Channel, Clip, ClipContent, ClipFade, ClipGainRegion, Device,
+	DeviceKind, FORMAT_VERSION, FadeCurve, Freeze, MAX_NOTE_BEND, MAX_NOTE_BEND_POINTS, Marker,
+	MonitorMode, Note, NoteBendPoint, NoteExpression, NoteValuePoint, Output, OutputRoute,
+	PointShape, Project, ProjectMeta, Send, SidechainSource, Take, Track, TrackInput, TrackKind,
+	automation_value, stairs_steps,
 };
 pub use sample::{LoopMode, SampleRef, SampleZone, root_from_file_name};
 pub use summary::{

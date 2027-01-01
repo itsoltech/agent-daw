@@ -11,8 +11,8 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::modulation::Modulator;
 use crate::project::{
-	AutomationPoint, Clip, ClipFade, Device, Marker, Note, Output, OutputRoute, ProjectMeta, Send,
-	SidechainSource, Take, Track, TrackInput,
+	AutomationPoint, Clip, ClipFade, ClipGainRegion, Device, Marker, Note, Output, OutputRoute,
+	ProjectMeta, Send, SidechainSource, Take, Track, TrackInput,
 };
 use crate::sample::SampleZone;
 
@@ -101,7 +101,7 @@ pub enum Command {
 		device: DeviceId,
 		zones: Vec<SampleZone>,
 	},
-	/// Replaces the modulators (LFOs, envelope followers) of a built-in device; an empty
+	/// Replaces the modulators (LFOs, envelope followers) of a device. An empty
 	/// list removes them.
 	SetModulators {
 		#[serde(default)]
@@ -177,6 +177,11 @@ pub enum Command {
 		fade_in: Option<ClipFade>,
 		#[serde(default)]
 		fade_out: Option<ClipFade>,
+	},
+	/// Replace the audio clip's gain regions in source-file order. An empty list clears them.
+	SetClipGainRegions {
+		clip: ClipId,
+		regions: Vec<ClipGainRegion>,
 	},
 	/// Changes the source file, the start offset inside it (seconds) and/or the gain of an
 	/// audio clip (e.g. after rendering a processed copy of the file, or trimming its
@@ -427,6 +432,7 @@ impl Command {
 			Self::RemoveClip { .. } => "remove_clip",
 			Self::UpdateClip { .. } => "update_clip",
 			Self::SetClipFades { .. } => "set_clip_fades",
+			Self::SetClipGainRegions { .. } => "set_clip_gain_regions",
 			Self::UpdateAudioClip { .. } => "update_audio_clip",
 			Self::SetAudioNotes { .. } => "set_audio_notes",
 			Self::UpdateAudioNotes { .. } => "update_audio_notes",
@@ -567,6 +573,12 @@ impl Command {
 				..
 			} => "Remove clip fades".into(),
 			Self::SetClipFades { .. } => "Set clip fades".into(),
+			Self::SetClipGainRegions { regions, .. } if regions.is_empty() => {
+				"Clear clip gain regions".into()
+			}
+			Self::SetClipGainRegions { regions, .. } => {
+				plural("Set", regions.len(), "clip gain region")
+			}
 			Self::UpdateAudioClip { patch, .. } => {
 				match (&patch.file, patch.offset_seconds, patch.gain_db) {
 					(Some(_), _, _) => "Replace clip audio".into(),

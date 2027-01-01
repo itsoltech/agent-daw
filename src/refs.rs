@@ -694,6 +694,7 @@ impl Refs {
                 file,
                 offset_seconds,
                 gain_db,
+                gain_regions,
                 fade_in,
                 fade_out,
                 notes,
@@ -702,6 +703,9 @@ impl Refs {
                 out["file"] = json!(file.to_string_lossy());
                 out["offset_seconds"] = json!(offset_seconds);
                 out["gain_db"] = json!(gain_db);
+                if !gain_regions.is_empty() {
+                    out["gain_regions"] = json!(gain_regions);
+                }
                 out["fade_in"] = json!(fade_in);
                 out["fade_out"] = json!(fade_out);
                 if let Some(notes) = notes {

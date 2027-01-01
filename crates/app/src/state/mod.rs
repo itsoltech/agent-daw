@@ -3278,17 +3278,49 @@ impl AppState {
 			return;
 		}
 		let out = audio_edit::processed_path(self.path(), &r.file, op);
-		let source = r.file.clone();
+		let epoch = self.session_key.0;
 		self.notices.info(format!("{}…", op.label()));
 		self.jobs.process = Some(Job::spawn("audio-process", self.waker.clone(), move || {
-			let extra = audio_edit::render_processed(&source, &out, range, op)?;
+			let extra = audio_edit::render_processed(&r, &out, range, op)?;
 			Ok(audio_edit::Rendered {
-				clip,
+				epoch,
+				source: r,
 				op,
 				file: out,
 				extra_seconds: extra,
 			})
 		}));
+	}
+
+	fn finish_audio_process(&mut self, done: audio_edit::Rendered) {
+		// Check the source and execute under the same lock. An edit from another
+		// session owner may not be visible in the UI snapshot yet.
+		let applied = self.edit_session(|session| {
+			if session.change_key().0 != done.epoch {
+				return Ok(false);
+			}
+			let document = session.document_mut();
+			let Some(cmd) = audio_edit::swap_in(document.project(), &done) else {
+				return Ok(false);
+			};
+			document.execute(cmd)?;
+			Ok(true)
+		});
+		match applied {
+			Some(true) => self.notices.info(trf(
+				"{label}: wrote {done}",
+				&[("label", &done.op.label()), ("done", &done.file.display())],
+			)),
+			Some(false) if self.project().find_clip(done.source.clip.id).is_none() => self
+				.notices
+				.warn(tr("The clip was removed before the operation finished")),
+			Some(false) => {
+				let reason = format!("{} ≠ {}", tr("Clip"), tr("Original"));
+				self.notices
+					.warn(trf("Audio operation failed: {e}", &[("e", &reason)]));
+			}
+			None => {}
+		}
 	}
 
 	// --- Device editors ---------------------------------------------------------------
@@ -4782,22 +4814,14 @@ impl AppState {
 			let (action, _) = self.jobs.dialog.take().expect("dialog job");
 			self.finish_dialog(action, r.flatten());
 		}
-		if let Some(r) = self.jobs.process.as_ref().and_then(Job::poll) {
+		// Leave the result in its channel while the AI edits. A prebuilt command
+		// in the queue could outlive the source and erase a later gain edit.
+		if !self.ai.busy()
+			&& let Some(r) = self.jobs.process.as_ref().and_then(Job::poll)
+		{
 			self.jobs.process = None;
 			match r {
-				Some(Ok(done)) => match audio_edit::swap_in(self.project(), &done) {
-					Some(cmd) => {
-						if self.apply_or_queue(cmd) {
-							self.notices.info(trf(
-								"{label}: wrote {done}",
-								&[("label", &done.op.label()), ("done", &done.file.display())],
-							));
-						}
-					}
-					None => self
-						.notices
-						.warn(tr("The clip was removed before the operation finished")),
-				},
+				Some(Ok(done)) => self.finish_audio_process(done),
 				Some(Err(e)) => self
 					.notices
 					.error(trf("Audio operation failed: {e}", &[("e", &e)])),

@@ -458,6 +458,11 @@ pub fn factory_presets(id: &str) -> &'static [FactoryPreset] {
 		"saturator" => effects::SATURATOR,
 		"gain" => effects::GAIN,
 		"pitch_correct" => effects::PITCH_CORRECT,
+		"transient_shaper" => effects::TRANSIENT_SHAPER,
+		"rate_reducer" => effects::RATE_REDUCER,
+		"amp_cab" => effects::AMP_CAB,
+		"multiband_saturator" => effects::MULTIBAND_SATURATOR,
+		"resonant_saturator" => effects::RESONANT_SATURATOR,
 		_ => &[],
 	}
 }

@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use cadenza_audio_io::{AudioBuffer, AudioCache, ClipRegion, Fade, render_clip};
 use cadenza_model::{ClipFade, FadeCurve};
+use cadenza_notes::timemap::TimeMap;
 
 /// Loads `path` at `sample_rate` through the process-wide cache. Errors are
 /// human-readable (they become warnings).
@@ -49,6 +50,75 @@ pub(crate) fn fades(
 	(make(fin, fade_in), make(fout, fade_out))
 }
 
+/// Source-relative gains keep their position across tempo edits, trims and
+/// clip moves. Compile once per graph, in the resampled buffer's coordinates.
+#[derive(Debug, Clone)]
+pub(crate) struct SourceGain {
+	start: u64,
+	end: u64,
+	ramp: u64,
+	gain: f32,
+}
+
+impl SourceGain {
+	pub fn compile(
+		regions: &[cadenza_model::ClipGainRegion],
+		rate: f64,
+		map: &TimeMap,
+	) -> Vec<Self> {
+		let frame = |seconds: f64| (seconds * rate).round() as u64;
+		regions
+			.iter()
+			.filter_map(|region| {
+				let start = frame(map.to_output(region.start_seconds));
+				let end = frame(map.to_output(region.end_seconds));
+				(end > start).then(|| Self {
+					start,
+					end,
+					ramp: frame(region.ramp_seconds).min((end - start) / 2),
+					gain: cadenza_core::db_to_gain(region.gain_db),
+				})
+			})
+			.collect()
+	}
+
+	#[inline]
+	fn at(&self, frame: u64) -> f32 {
+		if frame < self.start {
+			return 1.0;
+		}
+		let edge = (frame - self.start).min(self.end - frame - 1);
+		if edge >= self.ramp {
+			self.gain
+		} else {
+			1.0 + (self.gain - 1.0) * (edge as f32 / self.ramp as f32)
+		}
+	}
+}
+
+/// Bake the editable source gains before rendering a processed copy that
+/// changes the positions of samples. Pass the full decoded file, then clear the
+/// regions when assigning the new file to avoid applying them twice.
+pub fn apply_clip_gains(buffer: &mut AudioBuffer, regions: &[cadenza_model::ClipGainRegion]) {
+	let frames = buffer.frames() as u64;
+	for gain in SourceGain::compile(
+		regions,
+		f64::from(buffer.sample_rate()),
+		&TimeMap::identity(),
+	) {
+		let start = gain.start.min(frames) as usize;
+		let end = gain.end.min(frames) as usize;
+		for channel in 0..buffer.num_channels() {
+			for (i, sample) in buffer.channel_mut(channel)[start..end]
+				.iter_mut()
+				.enumerate()
+			{
+				*sample *= gain.at((start + i) as u64);
+			}
+		}
+	}
+}
+
 /// One audio clip placed on the timeline (positions in engine samples).
 #[derive(Debug, Clone)]
 pub(crate) struct ClipPlayback {
@@ -56,6 +126,7 @@ pub(crate) struct ClipPlayback {
 	/// Timeline sample of the clip's first frame.
 	pub start: i64,
 	pub region: ClipRegion,
+	pub gains: Vec<SourceGain>,
 	/// The clip's fade-in is a crossfade from the clip before it (micro-fades skip it).
 	pub crossfaded_in: bool,
 	/// The clip is cut and faded out under the next one.
@@ -133,7 +204,33 @@ impl ClipPlayback {
 		if pos + n <= self.start || pos >= self.start + self.region.length as i64 {
 			return;
 		}
-		render_clip(&self.source, &self.region, pos - self.start, left, right);
+		let offset = pos - self.start;
+		if self.gains.is_empty() {
+			return render_clip(&self.source, &self.region, offset, left, right);
+		}
+		// Seek once per block. A gain must never affect material mixed by an
+		// earlier clip on the same lane, including automatic crossfades.
+		let first = self
+			.region
+			.source_offset
+			.saturating_add(offset.max(0) as u64);
+		let mut index = self.gains.partition_point(|g| g.end <= first);
+		cadenza_audio_io::clip::render_clip_with_gain(
+			&self.source,
+			&self.region,
+			offset,
+			left,
+			right,
+			|src| {
+				while let Some(gain) = self.gains.get(index) {
+					if src < gain.end {
+						return gain.at(src);
+					}
+					index += 1;
+				}
+				1.0
+			},
+		);
 	}
 
 	pub fn is_mono(&self) -> bool {
@@ -154,6 +251,7 @@ mod tests {
 		let source = Arc::new(AudioBuffer::from_planar(48_000, vec![vec![value; frames]]).unwrap());
 		ClipPlayback {
 			region: region(&source),
+			gains: Vec::new(),
 			source,
 			start,
 			crossfaded_in: false,
@@ -184,6 +282,41 @@ mod tests {
 		assert_eq!(l[120], 0.5);
 		assert_eq!(l[155], 0.0);
 		assert_eq!(l, r);
+	}
+
+	#[test]
+	fn source_gains_follow_trims_and_do_not_duck_other_clips() {
+		let mut c = clip(512, 1.0, 7, |source| ClipRegion {
+			source_offset: 32,
+			..ClipRegion::whole(source)
+		});
+		let region = |start: f64, end: f64| cadenza_model::ClipGainRegion {
+			start_seconds: start / 48000.,
+			end_seconds: end / 48000.,
+			ramp_seconds: 4. / 48000.,
+			gain_db: -12.,
+		};
+		let regions = [region(40., 58.), region(64., 110.), region(540., 572.)];
+		c.gains = SourceGain::compile(&regions, 48000., &TimeMap::identity());
+		let mut l = [0.25; 120];
+		let mut r = l;
+		c.mix(0, &mut l, &mut r);
+		assert_eq!(l, r);
+		assert_eq!(l[6], 0.25);
+		assert_eq!(l[15], 1.25);
+		assert_eq!(l[19], 0.25 + cadenza_core::db_to_gain(-12.));
+		assert_eq!(l[32], 1.25);
+		assert_eq!(l[36], 1.25);
+		assert_eq!(l[44], l[19]);
+		assert_eq!(l[86], 1.25);
+		let mut seek = [0.25; 48];
+		c.mix(42, &mut seek, &mut [0.25; 48]);
+		assert_eq!(seek, l[42..90]);
+		apply_clip_gains(Arc::get_mut(&mut c.source).unwrap(), &regions);
+		c.gains.clear();
+		let mut printed = [0.25; 120];
+		c.mix(0, &mut printed, &mut [0.25; 120]);
+		assert_eq!(printed, l);
 	}
 
 	#[test]
@@ -247,6 +380,7 @@ mod crossfade_tests {
 		let source = Arc::new(AudioBuffer::from_planar(48_000, vec![vec![1.0; frames]]).unwrap());
 		ClipPlayback {
 			region: ClipRegion::whole(&source),
+			gains: Vec::new(),
 			source,
 			start,
 			crossfaded_in: false,

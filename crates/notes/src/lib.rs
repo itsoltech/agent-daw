@@ -11,6 +11,7 @@
 
 pub mod analysis;
 pub mod baseline;
+pub mod breaths;
 pub mod clip;
 pub mod drums;
 pub mod edit;

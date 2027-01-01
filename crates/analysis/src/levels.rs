@@ -2,8 +2,8 @@
 
 use std::f64::consts::PI;
 
-const PHASES: usize = 4;
-const TAPS_PER_PHASE: usize = 16;
+pub(crate) const PHASES: usize = 4;
+pub(crate) const TAPS_PER_PHASE: usize = 16;
 
 /// Polyphase 4x interpolator used to estimate inter-sample (true) peaks, in the spirit of
 /// BS.1770-4 Annex 2: a 64-tap Kaiser-windowed sinc with each phase normalized to unity DC
@@ -68,19 +68,26 @@ impl TruePeak {
 
 	pub fn push(&mut self, left: &[f32], right: &[f32]) {
 		for (&l, &r) in left.iter().zip(right) {
-			self.pos = (self.pos + TAPS_PER_PHASE - 1) % TAPS_PER_PHASE;
-			for (h, x) in self.history.iter_mut().zip([l, r]) {
-				h[self.pos] = x;
-				h[self.pos + TAPS_PER_PHASE] = x;
-			}
-			for h in &self.history {
-				let window = &h[self.pos..self.pos + TAPS_PER_PHASE];
-				for phase in &self.kernel {
-					let acc: f32 = phase.iter().zip(window).map(|(c, x)| c * x).sum();
-					self.peak = self.peak.max(acc.abs());
-				}
+			for phase in self.interpolate([l, r]) {
+				self.peak = self.peak.max(phase[0].abs()).max(phase[1].abs());
 			}
 		}
+	}
+
+	/// Interpolated frames, in chronological order. Group delay in input
+	/// frames is (kernel length - 1) / (2 * PHASES).
+	pub(crate) fn interpolate(&mut self, frame: [f32; 2]) -> [[f32; 2]; PHASES] {
+		self.pos = (self.pos + TAPS_PER_PHASE - 1) % TAPS_PER_PHASE;
+		let mut out = [[0.0; 2]; PHASES];
+		for (ch, (h, sample)) in self.history.iter_mut().zip(frame).enumerate() {
+			h[self.pos] = sample;
+			h[self.pos + TAPS_PER_PHASE] = sample;
+			let window = &h[self.pos..self.pos + TAPS_PER_PHASE];
+			for (dst, phase) in out.iter_mut().zip(&self.kernel) {
+				dst[ch] = phase.iter().zip(window).map(|(c, x)| c * x).sum();
+			}
+		}
+		out
 	}
 
 	pub fn peak(&self) -> f32 {

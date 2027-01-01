@@ -5,8 +5,12 @@
 mod common;
 mod plugin_support;
 
+use cadenza_core::{ModulatorId, ParamAddress};
 use cadenza_engine::{RenderOptions, analyze_mix, compile_hosted, render_offline};
-use cadenza_model::{Device, DeviceKind, Track, TrackKind};
+use cadenza_model::{
+	AutomationLane, AutomationPoint, Clip, Device, DeviceKind, LfoShape, ModTarget, Modulator,
+	ModulatorKind, PointShape, Track, TrackKind,
+};
 use common::*;
 use plugin_support::{GAIN_ID, SINE_ID, catalog, plugin_path, sandboxed};
 
@@ -46,6 +50,135 @@ fn inverter() -> Device {
 	Device::builtin("gain", "Invert")
 		.with_param("invert_left", 1.0)
 		.with_param("invert_right", 1.0)
+}
+
+fn gain_modulation(mut source: Modulator, depth: f32) -> Modulator {
+	source.targets.push(ModTarget {
+		param: "0".into(),
+		depth,
+	});
+	source
+}
+
+fn test_tone(name: &str, amplitude: f64) -> Track {
+	let wav = write_sine_wav(
+		name,
+		48_000,
+		2,
+		(hound::SampleFormat::Float, 32),
+		750.,
+		amplitude,
+		2.,
+	);
+	let mut track = Track::new("Tone", TrackKind::Audio);
+	track
+		.clips
+		.push(Clip::audio("Tone", beats(0.), beats(4.), wav));
+	track
+}
+
+#[test]
+fn plugin_modulation_follows_changed_audio_in_the_live_graph_without_an_automation_lane() {
+	use cadenza_engine::{Player, PluginHosting};
+	use cadenza_model::{MonitorMode, TrackInput};
+
+	let mut gain = plugin_gain(Some(0.0));
+	gain.modulators.push(gain_modulation(
+		Modulator::envelope(ModulatorId::new()),
+		-0.25,
+	));
+	let mut track = Track::new("Live input", TrackKind::Audio);
+	track.input = Some(TrackInput {
+		monitor: MonitorMode::On,
+		..TrackInput::mono(0)
+	});
+	track.channel.inserts.push(gain);
+	// No clips or automation. Feed the input at two levels on a single player.
+	let p = project(vec![track]);
+	for hosting in [PluginHosting::in_process(), sandboxed()] {
+		let (mut player, mut dev) = Player::virtual_device(48_000, 1);
+		player.set_plugins(Some(catalog()));
+		player.set_hosting(hosting);
+		let warnings = player.load(&p).unwrap();
+		assert!(warnings.is_empty(), "{warnings:?}");
+		player.play().unwrap();
+		let [quiet, loud] = [0.005, 0.5].map(|level| {
+			let input: [f32; 256] =
+				std::array::from_fn(|i| level * (std::f32::consts::TAU * i as f32 / 64.).sin());
+			let mut output = [0.; 512];
+			for _ in 0..180 {
+				dev.process(&mut output, &input);
+			}
+			rms(&output)
+		});
+		// 40/60 of the detector range times 1/4 of the 72 dB parameter span.
+		let change = 20. * (loud / quiet).log10();
+		assert!((change - 28.).abs() < 0.25, "output change {change} dB");
+	}
+}
+
+#[test]
+fn plugin_modulation_uses_the_timeline_as_its_base_after_reload() {
+	let mut track = test_tone("modulation-base.wav", 0.25);
+	let dry = render_offline(&project(vec![track.clone()]), &opts(4.)).unwrap();
+	let mut gain = plugin_gain(Some(-30.));
+	let mut lfo = Modulator::lfo(ModulatorId::new());
+	if let ModulatorKind::Lfo { shape, .. } = &mut lfo.kind {
+		*shape = LfoShape::Square;
+	}
+	gain.modulators.push(gain_modulation(lfo, 0.1));
+	let address = ParamAddress::device(Some(track.id), gain.id, "0");
+	track.channel.inserts.push(gain);
+	let mut p = project(vec![track]);
+	p.automation.push(AutomationLane::new(
+		address,
+		vec![
+			AutomationPoint::new(beats(0.), -12.).with_shape(PointShape::Hold),
+			AutomationPoint::new(beats(2.), -6.),
+		],
+	));
+	let reloaded = serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
+	let wet = render_offline(&reloaded, &with_plugins(4.)).unwrap();
+	for (i, expected) in [-4.8, -19.2, 1.2, -13.2].into_iter().enumerate() {
+		let range = i * 24_000 + 4_800..i * 24_000 + 19_200;
+		let db = 20. * (rms(&wet.left[range.clone()]) / rms(&dry.left[range])).log10();
+		assert!((db - expected).abs() < 0.05, "window {i} got {db} dB");
+	}
+}
+
+#[test]
+fn plugin_modulation_skips_stale_targets_and_never_guesses_an_opaque_base() {
+	let mut gain = plugin_gain(None);
+	let mut data = b"CDZ1".to_vec();
+	data.extend_from_slice(&(-20.0f32).to_le_bytes());
+	gain.state = Some(cadenza_plugin_host::encode_state(&data));
+	let mut env = gain_modulation(Modulator::envelope(ModulatorId::new()), 0.2);
+	env.targets.push(ModTarget {
+		param: "99".into(),
+		depth: 0.25,
+	});
+	gain.modulators.push(env);
+	let mut track = test_tone("modulation-stale.wav", 0.5);
+	let dry = render_offline(&project(vec![track.clone()]), &opts(4.)).unwrap();
+	track.channel.inserts.push(gain);
+	let p = project(vec![track]);
+	let options = with_plugins(4.);
+	let result = analyze_mix(&p, &options).unwrap();
+	assert!(
+		result
+			.warnings
+			.iter()
+			.any(|w| w.contains("explicit parameter")),
+		"{:?}",
+		result.warnings
+	);
+	assert!(
+		result.warnings.iter().any(|w| w.contains("99")),
+		"{:?}",
+		result.warnings
+	);
+	let wet = render_offline(&p, &options).unwrap();
+	assert!((rms(&wet.left) / rms(&dry.left) - 0.1).abs() < 0.001);
 }
 
 #[test]

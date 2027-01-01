@@ -6,7 +6,7 @@ mod plugin_support;
 use cadenza_core::TrackId;
 use cadenza_mcp::McpError;
 use cadenza_mcp::Session;
-use cadenza_mcp::tools::{clips, devices, render, tracks};
+use cadenza_mcp::tools::{clips, devices, modulation, render, tracks};
 use cadenza_model::DeviceKind;
 use serde::de::DeserializeOwned;
 use serde_json::json;
@@ -116,6 +116,87 @@ fn synth_track(s: &mut Session) -> TrackId {
 	)
 	.unwrap()
 	.track_id
+}
+
+#[test]
+fn plugin_modulation_resolves_names_pins_the_base_and_rejects_invalid_edits_atomically() {
+	let mut s = session();
+	let track = synth_track(&mut s);
+	let id = tracks::insert_device(&mut s, args(json!({ "track_id": track, "device": GAIN })))
+		.unwrap()
+		.device_id;
+	let request = |target: &str| {
+		args(json!({
+			"track_id": track, "device_id": id,
+			"modulators": [
+				{"type": "envelope", "targets": [{"param":"Gain", "depth": -0.15}]},
+				{"type": "lfo", "sync_beats": 2, "targets": [{"param": target, "depth": 0.02}]}
+			]
+		}))
+	};
+	let before = s.document().project().clone();
+	let err = modulation::set_modulators(&mut s, request("missing")).unwrap_err();
+	assert!(matches!(err, McpError::UnknownParam { .. }));
+	assert_eq!(s.document().project(), &before);
+	modulation::set_modulators(&mut s, request("0")).unwrap();
+	let after = s.document().project().clone();
+	let d = after.device(Some(track), id).unwrap();
+	assert_eq!(d.params.get("0"), Some(&0.));
+	assert_eq!(d.modulators.len(), 2);
+	assert!(d.modulators.iter().all(|m| m.targets[0].param == "0"));
+	s.document_mut().undo().unwrap();
+	assert_eq!(s.document().project(), &before);
+	s.document_mut().redo().unwrap();
+	assert_eq!(s.document().project(), &after);
+
+	// Restoration without an explicit value must never overwrite a preset.
+	s.document_mut()
+		.execute(cadenza_model::Command::SetDeviceState {
+			track: Some(track),
+			device: id,
+			state: Some("AA==".into()),
+			params: Some(Default::default()),
+		})
+		.unwrap();
+	let err = modulation::set_modulators(&mut s, request("0")).unwrap_err();
+	assert!(err.to_string().contains("explicit parameter"), "{err}");
+
+	// Reset from the mixer or inspector pins the verified default even with a
+	// captured plugin state. The saved assignment remains usable after reload.
+	let catalog = s.plugins();
+	let plugin = s.document().project().device(Some(track), id).unwrap();
+	assert!(modulation::reset_param_command(plugin, Some(track), "0", None).is_err());
+	let reset = modulation::reset_param_command(plugin, Some(track), "0", Some(&catalog)).unwrap();
+	s.document_mut().execute(reset).unwrap();
+	let reloaded: cadenza_model::Project =
+		serde_json::from_slice(&serde_json::to_vec(s.document().project()).unwrap()).unwrap();
+	let plugin = reloaded.device(Some(track), id).unwrap();
+	assert_eq!(plugin.params.get("0"), Some(&0.));
+	assert!(plugin.state.is_some());
+	modulation::set_modulators(&mut s, request("0")).unwrap();
+
+	// A user can still remove a stale mapping after uninstalling the plugin.
+	s.set_plugins(std::sync::Arc::new(
+		cadenza_plugin_host::PluginCatalog::load_or_default(
+			std::env::temp_dir().join("unavailable-modulation-test.json"),
+		),
+	));
+	assert!(modulation::set_modulators(&mut s, request("0")).is_err());
+	modulation::set_modulators(
+		&mut s,
+		args(json!({
+			"track_id": track, "device_id": id, "modulators": []
+		})),
+	)
+	.unwrap();
+	assert!(
+		s.document()
+			.project()
+			.device(Some(track), id)
+			.unwrap()
+			.modulators
+			.is_empty()
+	);
 }
 
 #[test]

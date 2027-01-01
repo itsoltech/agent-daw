@@ -8,7 +8,8 @@ publish.workspace = true
 [dependencies]
 cadenza-core.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+# Keep source-file time boundaries exact even when the model is built on its own.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
 schemars.workspace = true
 thiserror.workspace = true
 uuid.workspace = true

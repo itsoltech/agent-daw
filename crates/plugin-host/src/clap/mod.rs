@@ -158,7 +158,9 @@ pub(crate) fn query_capabilities(instance: &mut PluginInstance<CadenzaHost>) -> 
 				min,
 				max,
 				default: info.default_value.clamp(min, max),
-				stepped: info.flags.contains(ParamInfoFlags::IS_STEPPED),
+				stepped: info
+					.flags
+					.intersects(ParamInfoFlags::IS_STEPPED | ParamInfoFlags::IS_ENUM),
 				automatable: info.flags.contains(ParamInfoFlags::IS_AUTOMATABLE),
 				bypass: info.flags.contains(ParamInfoFlags::IS_BYPASS),
 			});

@@ -12,6 +12,11 @@ mirrored halves, point-symmetric about the middle (+ = ease in/out); stairs = `s
 equal steps (2 at -1, 9 at 0, 16 at 1, `MIN_STAIRS`/`MAX_STAIRS`); hold/smooth ignore tension.
 `SetAutomation` refuses tension outside -1..=1 (or NaN).
 
+Audio clips store optional `gain_regions` in seconds from the start of the source file.
+`SetClipGainRegions` replaces the ordered list in one undoable command. Intervals must
+be finite, positive in length and disjoint. Ramps stay inside each interval and use at
+most half its duration. Trimming a clip can hide regions without erasing them.
+
 Sample zones (phase 13, `model::sample`): typed structured state of the sample-based built-ins
 (not the opaque `state`, which stays for plugins), all fields but sample/keys optional in JSON
 (format_version 1). Samples are absolute paths like audio clips; `SampleRef.name` keeps the

@@ -27,8 +27,9 @@ use crate::error::ServeError;
 use crate::player::PlayerHandle;
 use crate::session::{Session, SharedSession};
 use crate::tools::{
-	arrange, audio, clips, compose, controllers, devices, library, midi, mix, modulation, notes,
-	playback, portable, presets, project, render, samples, tracks, tuning, vocal,
+	arrange, audio, clips, compose, controllers, delivery, devices, diagnostics, library, midi,
+	mix, modulation, musical, notes, playback, portable, presets, print, project, render, samples,
+	tracks, tuning, vocal, vocal_regions,
 };
 
 const INSTRUCTIONS: &str = "\
@@ -494,7 +495,7 @@ impl CadenzaServer {
 	#[tool(
 		description = "Loads a preset (by name from list_presets) into a device in one undo \
 			step. It replaces the device's explicit params (built-ins: the preset's values, \
-			others at defaults) and modulators (built-ins), and for plugins its stored state. \
+			others at defaults), modulation assignments and any stored plugin state. \
 			Tweak afterwards with set_device_params. To create a device already on a factory \
 			preset, pass `preset` in create_track's instrument or insert_device instead."
 	)]
@@ -506,8 +507,8 @@ impl CadenzaServer {
 	}
 
 	#[tool(
-		description = "Saves a device's current settings (explicit params, plus the plugin's \
-			full state for plugins) as a user preset named `name`, reusable in any project \
+		description = "Saves a device's explicit params, modulation assignments and any plugin \
+			state as a user preset named `name`, reusable in any project \
 			with load_preset. Files live in the user preset folder (one JSON per preset)."
 	)]
 	fn save_preset(
@@ -570,7 +571,8 @@ impl CadenzaServer {
 	}
 
 	#[tool(
-		description = "Adds movement to a built-in device: LFOs and envelope followers that \
+		description = "Modulates a built-in device or a plugin's exposed writable, continuous \
+			automatable parameters. Use LFOs and envelope followers to \
 			move parameters around their set (or automated) value, e.g. a slow sine on a pad's \
 			filter_cutoff, a 1/8 tremolo (sync_beats 0.5) on gain, a kick-keyed envelope \
 			ducking an EQ band (envelope source sidechain + sidechain_track_id). Each target \
@@ -1376,6 +1378,149 @@ impl CadenzaServer {
 		Parameters(args): Parameters<portable::PackProjectArgs>,
 	) -> Result<Json<portable::PackOutput>, ErrorData> {
 		Ok(Json(portable::pack_current(&self.session(), args)?))
+	}
+
+	// -- vocals and harmony ----------------------------------------------------------
+
+	#[tool(
+		description = "Find a numbered occurrence of a word in each authorized vocal clip. Supply timed \
+			words or configure local speech recognition on the host. Review uncertain \
+			matches before editing.",
+		annotations(read_only_hint = true, open_world_hint = false)
+	)]
+	async fn locate_words(
+		&self,
+		Parameters(args): Parameters<vocal_regions::LocateWordsArgs>,
+	) -> Result<Json<serde_json::Value>, ErrorData> {
+		Ok(Json(
+			vocal_regions::locate_words(self.shared_session(), args).await?,
+		))
+	}
+
+	#[tool(
+		description = "Preview inhalations and their overlaps on isolated vocals. Check the regions by \
+			ear. After approval, repeat with apply=true and the preview_id to reduce the \
+			selected breaths in one undo step."
+	)]
+	async fn edit_breaths(
+		&self,
+		Parameters(args): Parameters<vocal_regions::EditBreathsArgs>,
+	) -> Result<Json<serde_json::Value>, ErrorData> {
+		let result = vocal_regions::edit_breaths(self.shared_session(), args).await?;
+		if result["applied"] == true {
+			self.sync_player_if_playing();
+		}
+		Ok(Json(result))
+	}
+
+	#[tool(
+		description = "Preview syllable stress on an existing MIDI phrase. Check the word mapping and \
+			override ambiguous stress. After approval, repeat with apply=true and the \
+			preview_id to edit accents in one undo step."
+	)]
+	fn map_stress(
+		&self,
+		Parameters(args): Parameters<musical::MapStressArgs>,
+	) -> Result<Json<serde_json::Value>, ErrorData> {
+		let result = musical::map_stress(&mut self.session(), args)?;
+		if result["applied"] == true {
+			self.sync_player_if_playing();
+		}
+		Ok(Json(result))
+	}
+
+	#[tool(
+		description = "Infer timed chord functions, alternatives and resolutions from MIDI or detected \
+			audio notes. Supply the intended key to disambiguate borrowed chords and applied \
+			dominants.",
+		annotations(read_only_hint = true, open_world_hint = false)
+	)]
+	fn analyze_harmony(
+		&self,
+		Parameters(args): Parameters<musical::HarmonyArgs>,
+	) -> Result<Json<serde_json::Value>, ErrorData> {
+		Ok(Json(musical::analyze_harmony(&self.session(), args)?))
+	}
+
+	// -- signal measurements ---------------------------------------------------------
+
+	#[tool(
+		description = "Estimate delay and polarity between rendered tracks. A positive lag means the \
+			target is late. An abstention is inconclusive. No edits.",
+		annotations(read_only_hint = true, open_world_hint = false)
+	)]
+	async fn analyze_alignment(
+		&self,
+		Parameters(args): Parameters<diagnostics::AlignmentArgs>,
+	) -> Result<Json<serde_json::Value>, ErrorData> {
+		let input = mix::AnalysisInput::from_session(&mut self.session());
+		Ok(Json(diagnostics::analyze_alignment(input, args).await?))
+	}
+
+	#[tool(
+		description = "Measure harmonic, intermodulation and predicted alias products of one or two \
+			known tones in a render. Supply a clean baseline track for comparison.",
+		annotations(read_only_hint = true, open_world_hint = false)
+	)]
+	async fn analyze_distortion(
+		&self,
+		Parameters(args): Parameters<diagnostics::DistortionArgs>,
+	) -> Result<Json<serde_json::Value>, ErrorData> {
+		let input = mix::AnalysisInput::from_session(&mut self.session());
+		Ok(Json(diagnostics::analyze_distortion(input, args).await?))
+	}
+
+	#[tool(
+		description = "Locate master peak events by frame and time, including separate intersample \
+			estimates and simultaneous track contributions. Avoid summing nested buses \
+			twice.",
+		annotations(read_only_hint = true, open_world_hint = false)
+	)]
+	async fn locate_peaks(
+		&self,
+		Parameters(args): Parameters<diagnostics::PeakArgs>,
+	) -> Result<Json<serde_json::Value>, ErrorData> {
+		let input = mix::AnalysisInput::from_session(&mut self.session());
+		Ok(Json(diagnostics::locate_peaks(input, args).await?))
+	}
+
+	// -- mix capture and delivery ----------------------------------------------------
+
+	#[tool(
+		description = "Print a range of the processed master to a new float WAV and add a muted, \
+			aligned audio track. One undo removes the track and keeps the file for redo."
+	)]
+	async fn print_mix(
+		&self,
+		Parameters(args): Parameters<print::PrintMixArgs>,
+	) -> Result<Json<serde_json::Value>, ErrorData> {
+		let result = print::print_mix(self.shared_session(), args).await?;
+		self.sync_player_if_playing();
+		Ok(Json(result))
+	}
+
+	#[tool(
+		description = "Measure local lossless masters in album order. Compare shared and individual \
+			gain respecting each true-peak ceiling. Optionally write leveled WAV files to a \
+			new directory."
+	)]
+	async fn analyze_album(
+		&self,
+		Parameters(args): Parameters<delivery::AlbumArgs>,
+	) -> Result<Json<serde_json::Value>, ErrorData> {
+		Ok(Json(delivery::analyze_album(args).await?))
+	}
+
+	#[tool(
+		description = "Encode and decode a lossless master locally with AAC and Vorbis. Compare decoded \
+			loudness, true peak and clipping with the source. Optional output_dir keeps the \
+			files."
+	)]
+	async fn preview_codec(
+		&self,
+		Parameters(args): Parameters<delivery::CodecArgs>,
+	) -> Result<Json<serde_json::Value>, ErrorData> {
+		Ok(Json(delivery::preview_codec(args).await?))
 	}
 
 	// -- rendering / analysis --------------------------------------------------------

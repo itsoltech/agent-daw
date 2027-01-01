@@ -24,6 +24,7 @@ use cadenza_notes::clip;
 use cadenza_notes::edit::Edits;
 use cadenza_notes::marks::{Marks, pitch_marks};
 use cadenza_notes::resynth::{self, Previous, Residual, VerifyOptions};
+use cadenza_notes::timemap::TimeMap;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -310,26 +311,37 @@ pub fn pending(project: &Project) -> Vec<PendingRender> {
 	out
 }
 
-/// The file an audio clip plays: its render when its edits change the audio (made now
-/// when `render_missing`), else the file itself. A missing render is a warning.
+/// The file an audio clip plays and its actual time map. Source gain regions must
+/// follow the playing render, including a previous edit while a new one is pending.
 pub(crate) fn playable(
 	file: &Path,
 	edits: Option<&NoteEdits>,
 	render_missing: bool,
 	owner: &str,
 	warnings: &mut Vec<String>,
-) -> PathBuf {
+) -> (PathBuf, TimeMap) {
+	let original = || (file.to_path_buf(), TimeMap::identity());
+	let edited = |path, edits: &NoteEdits| {
+		let map = if edits.notes.iter().any(|note| note.time.is_some()) {
+			// A successful render has already validated these same anchors.
+			cadenza_notes::edit::time_map(&clip::to_segmentation(edits), &clip::to_edits(edits))
+				.unwrap_or_default()
+		} else {
+			TimeMap::identity()
+		};
+		(path, map)
+	};
 	let Some(edits) = edits.filter(|e| e.is_edited()) else {
-		return file.to_path_buf();
+		return original();
 	};
 	if let Some(path) = ready(file, edits) {
-		return path;
+		return edited(path, edits);
 	}
 	if !render_missing {
 		// Meanwhile the closest earlier render (the clip one edit ago) is nearer to what
 		// was asked than the recording.
 		let most = (edits.notes.len() / 4).max(1);
-		if let Some((path, _, _)) = earlier(file, edits)
+		if let Some((path, side, _)) = earlier(file, edits)
 			.into_iter()
 			.next()
 			.filter(|e| e.2 <= most)
@@ -337,18 +349,18 @@ pub(crate) fn playable(
 			warnings.push(format!(
 				"{owner}: {PENDING_WARNING}; it plays the previous render until then"
 			));
-			return path;
+			return edited(path, &side.asked);
 		}
 		warnings.push(format!(
 			"{owner}: {PENDING_WARNING}; it plays as recorded until then"
 		));
-		return file.to_path_buf();
+		return original();
 	}
 	match render(file, edits) {
-		Ok(r) => r.path,
+		Ok(r) => edited(r.path, edits),
 		Err(e) => {
 			warnings.push(format!("{owner}: {e}; it plays as recorded"));
-			file.to_path_buf()
+			original()
 		}
 	}
 }

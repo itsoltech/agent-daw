@@ -1,12 +1,13 @@
 //! Catalogue of built-in devices and their factory.
 
 use crate::effects::{
-	chorus, compressor, delay, eq, gain, limiter, pitch_correct, reverb, saturator,
+	amp_cab, chorus, compressor, delay, eq, gain, limiter, multiband_saturator, pitch_correct,
+	rate_reducer, resonant_saturator, reverb, saturator, transient_shaper,
 };
 use crate::instruments::{drum_machine, drum_sampler, electric_piano, poly_synth, sampler};
 use crate::processor::{DeviceInfo, Processor};
 
-static REGISTRY: [&DeviceInfo; 14] = [
+static REGISTRY: [&DeviceInfo; 19] = [
 	&poly_synth::INFO,
 	&drum_machine::INFO,
 	&electric_piano::INFO,
@@ -21,6 +22,11 @@ static REGISTRY: [&DeviceInfo; 14] = [
 	&saturator::INFO,
 	&gain::INFO,
 	&pitch_correct::INFO,
+	&transient_shaper::INFO,
+	&rate_reducer::INFO,
+	&amp_cab::INFO,
+	&multiband_saturator::INFO,
+	&resonant_saturator::INFO,
 ];
 
 /// Every built-in device, instruments first.
@@ -65,6 +71,11 @@ pub fn create(id: &str) -> Option<Box<dyn Processor>> {
 		"saturator" => Box::new(saturator::Saturator::new()),
 		"gain" => Box::new(gain::Gain::new()),
 		"pitch_correct" => Box::new(pitch_correct::PitchCorrect::new()),
+		"transient_shaper" => Box::new(transient_shaper::TransientShaper::new()),
+		"rate_reducer" => Box::new(rate_reducer::RateReducer::new()),
+		"amp_cab" => Box::new(amp_cab::AmpCab::new()),
+		"multiband_saturator" => Box::new(multiband_saturator::MultibandSaturator::new()),
+		"resonant_saturator" => Box::new(resonant_saturator::ResonantSaturator::new()),
 		_ => return None,
 	})
 }

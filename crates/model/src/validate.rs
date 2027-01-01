@@ -8,8 +8,8 @@ use cadenza_core::{
 
 use crate::error::ModelError;
 use crate::project::{
-	AutomationPoint, Channel, Clip, ClipContent, Device, Note, Output, OutputRoute, Project,
-	ProjectMeta, SidechainSource, Track, TrackKind,
+	AutomationPoint, Channel, Clip, ClipContent, ClipGainRegion, Device, Note, Output, OutputRoute,
+	Project, ProjectMeta, SidechainSource, Track, TrackKind,
 };
 
 /// Highest extra output port an instrument route may use.
@@ -212,15 +212,8 @@ pub(crate) fn device(device: &Device) -> Result<(), ModelError> {
 		));
 	}
 	crate::sample::validate_zones(&device.zones)?;
-	if !device.modulators.is_empty() && device.is_plugin() {
-		return Err(ModelError::invalid(
-			format!("modulators of device {}", device.id),
-			format!("{} modulators", device.modulators.len()),
-			"only built-in devices can be modulated; automate plugin parameters instead",
-		));
-	}
 	// A sidechain removed later leaves an envelope follower silent, not the project invalid.
-	crate::modulation::validate_modulators(device.id, &device.modulators, true)
+	crate::modulation::validate_modulators(device, &device.modulators, true)
 }
 
 /// Explicit parameter values of device `id`.
@@ -435,6 +428,40 @@ pub(crate) fn clip(clip: &Clip) -> Result<(), ModelError> {
 	clip_within(clip, clip.length)
 }
 
+/// File positions stay valid even when a trim hides part of the recording.
+pub(crate) fn clip_gain_regions(regions: &[ClipGainRegion]) -> Result<(), ModelError> {
+	let mut previous_end = 0.0;
+	for (i, r) in regions.iter().enumerate() {
+		if !r.start_seconds.is_finite() || r.start_seconds < previous_end {
+			return Err(ModelError::invalid(
+				format!("gain region {} start_seconds", i + 1),
+				r.start_seconds,
+				format!(
+					"use a finite start at or after {previous_end} seconds in source-file order"
+				),
+			));
+		}
+		if !r.end_seconds.is_finite() || r.end_seconds <= r.start_seconds {
+			return Err(ModelError::invalid(
+				format!("gain region {} end_seconds", i + 1),
+				r.end_seconds,
+				"use a finite end after the start",
+			));
+		}
+		volume(r.gain_db)?;
+		let half = (r.end_seconds - r.start_seconds) * 0.5;
+		if !(0.0..=half).contains(&r.ramp_seconds) {
+			return Err(ModelError::invalid(
+				format!("gain region {} ramp_seconds", i + 1),
+				r.ramp_seconds,
+				format!("each ramp must fit within half the region, from 0 to {half} seconds"),
+			));
+		}
+		previous_end = r.end_seconds;
+	}
+	Ok(())
+}
+
 /// [`clip`] with notes checked against `span` (see [`content_span`]).
 pub(crate) fn clip_within(clip: &Clip, span: Tick) -> Result<(), ModelError> {
 	start("clip", clip.start)?;
@@ -472,10 +499,12 @@ pub(crate) fn clip_within(clip: &Clip, span: Tick) -> Result<(), ModelError> {
 			file,
 			offset_seconds,
 			gain_db,
+			gain_regions,
 			fade_in,
 			fade_out,
 			notes,
 		} => {
+			clip_gain_regions(gain_regions)?;
 			if let Some(n) = notes {
 				crate::audio_notes::validate(n)?;
 			}

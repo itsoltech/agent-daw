@@ -6,10 +6,12 @@
 
 pub mod chord;
 pub mod error;
+pub mod harmony;
 pub mod pattern;
 pub mod pitch;
 pub mod roman;
 pub mod scale;
+pub mod stress;
 pub mod voicing;
 
 pub use chord::Chord;

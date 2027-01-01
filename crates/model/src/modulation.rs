@@ -1,8 +1,8 @@
-//! Modulation sources of a built-in device: LFOs and envelope followers that move
+//! Device modulation sources. LFOs and envelope followers move
 //! parameters around their set (or automated) value. Stored on [`crate::Device`] and
 //! replaced as a whole by `Command::SetModulators`; the engine runs them per quantum.
 
-use cadenza_core::{DeviceId, ModulatorId};
+use cadenza_core::ModulatorId;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -151,7 +151,7 @@ pub enum EnvelopeSource {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ModTarget {
-	/// Parameter id of the device.
+	/// Parameter id of the device. Plugins store their stable decimal parameter id.
 	pub param: String,
 	/// -1..1 of the parameter's range (0.25 = a quarter of min..max at full modulation).
 	pub depth: f32,
@@ -277,10 +277,11 @@ fn range(what: String, value: f32, (lo, hi): (f32, f32), unit: &str) -> Result<(
 /// Structural checks of `device`'s modulators (param existence is checked by callers
 /// that know the device, like the MCP tools).
 pub(crate) fn validate_modulators(
-	device: DeviceId,
+	owner: &crate::Device,
 	modulators: &[Modulator],
 	has_sidechain: bool,
 ) -> Result<(), ModelError> {
+	let device = owner.id;
 	if modulators.len() > MAX_MODULATORS {
 		return Err(ModelError::invalid(
 			format!("modulators of device {device}"),
@@ -353,6 +354,21 @@ pub(crate) fn validate_modulators(
 			));
 		}
 		for (k, t) in m.targets.iter().enumerate() {
+			// A project must remain portable without a plugin catalog. Check the
+			// address here, then check capabilities against the installed descriptor
+			// when editing or binding the control.
+			if owner.is_plugin()
+				&& !t
+					.param
+					.parse::<u32>()
+					.is_ok_and(|id| id != u32::MAX && id.to_string() == t.param)
+			{
+				return Err(ModelError::invalid(
+					format!("target {k} of {at}"),
+					&t.param,
+					"plugin modulation requires a stable decimal parameter id",
+				));
+			}
 			if t.param.is_empty() || t.param.contains('/') {
 				return Err(ModelError::invalid(
 					format!("target {k} of {at}"),

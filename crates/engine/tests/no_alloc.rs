@@ -1,6 +1,7 @@
 //! The graph's process path (shared by offline and realtime) never touches the heap.
 
 mod common;
+mod plugin_support;
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -68,6 +69,51 @@ unsafe impl GlobalAlloc for CountingAlloc {
 
 #[global_allocator]
 static GLOBAL: CountingAlloc = CountingAlloc;
+
+#[test]
+fn plugin_modulation_delivers_live_values_without_host_allocations() {
+	use cadenza_core::ModulatorId;
+	use cadenza_engine::{PluginHosting, compile_hosted};
+	use cadenza_model::{Device, DeviceKind, ModTarget, Modulator};
+	use plugin_support::{GAIN_ID, catalog, plugin_path};
+
+	let mut p = mini_song();
+	let mut gain = Device::builtin("unused", "Gain").with_param("0", -6.0);
+	gain.kind = DeviceKind::Clap {
+		plugin_id: GAIN_ID.into(),
+		path: plugin_path(GAIN_ID),
+	};
+	for mut source in [
+		Modulator::envelope(ModulatorId::new()),
+		Modulator::lfo(ModulatorId::new()),
+	] {
+		source.targets.push(ModTarget {
+			param: "0".into(),
+			depth: -0.1,
+		});
+		gain.modulators.push(source);
+	}
+	p.master.inserts.push(gain);
+	let mut graph = compile_hosted(
+		&p,
+		48_000,
+		512,
+		Some(&catalog()),
+		&PluginHosting::in_process(),
+	)
+	.unwrap();
+	assert!(graph.warnings().is_empty(), "{:?}", graph.warnings());
+	let (mut left, mut right) = ([0.; 512], [0.; 512]);
+	graph.play();
+	TRACKING.with(|t| t.set(true));
+	for block in [1, 37, 512].into_iter().cycle().take(120) {
+		graph.process(&mut left[..block], &mut right[..block]);
+	}
+	graph.seek(beats(1.0));
+	graph.process(&mut left, &mut right);
+	TRACKING.with(|t| t.set(false));
+	assert_no_allocations();
+}
 
 #[test]
 fn graph_process_does_not_allocate() {

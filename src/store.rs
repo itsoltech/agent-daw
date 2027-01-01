@@ -137,6 +137,7 @@ pub async fn execute(home: &Path, r: &Request, position: &mut (u64, u64)) -> Res
     let cmd = args.first().context("missing command")?.as_str();
     let sub = args.get(1).map_or("", String::as_str);
     let knowledge_lookup = cmd == "tool" && matches!(sub, "knowledge_search" | "knowledge_get");
+    let delivery = cmd == "tool" && matches!(sub, "analyze_album" | "preview_codec");
     let mut conn = connect(home)?;
     // Take the writer slot BEFORE reading a revision to edit. Pure queries can
     // still observe the last committed version while a render/record is running.
@@ -180,6 +181,7 @@ pub async fn execute(home: &Path, r: &Request, position: &mut (u64, u64)) -> Res
     let fresh = cmd == "project" && matches!(sub, "new" | "open" | "restore");
     let available_without_project = matches!(cmd, "devices" | "tools")
         || knowledge_lookup
+        || delivery
         || (cmd == "plugin" && matches!(sub, "scan" | "list"))
         || (cmd == "project" && sub == "list")
         || (cmd == "humanize" && sub == "profiles");

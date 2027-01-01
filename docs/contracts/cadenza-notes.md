@@ -3,6 +3,11 @@
 Moved from CLAUDE.md (kept in sync with the code: update it when the contract changes).
 Scope: (NE-0..NE-9l, plan closed; plan `docs/design/note-editing-plan.md`, research `note-editing-research.md`)
 
+`breaths::detect` accepts mono 16 kHz audio and returns scored inhalation candidates in
+seconds. The [vocal tools](../production-tools.md#vocals-stress-and-harmony) map them to
+source gain regions only after preview. Word timestamps come from a supplied transcript
+or an optional local recognizer.
+
 Pure, offline. Times in seconds of the analyzed audio, pitches fractional MIDI. `Note { onset,
 offset, center }`; `NoteDetector { name, detect(samples, rate) }`, registry `detector(id)` /
 `DETECTORS`. `yin::track` = FFT-autocorrelation YIN per 5 ms frame (pitch, aperiodicity, rms).

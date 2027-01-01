@@ -165,6 +165,21 @@ pub const PARAM_NAMES: &[&str] = &[
 	mark("Tolerance"),
 	mark("Formant"),
 	mark("Live"),
+	mark("Sustain"),
+	mark("Attack hold"),
+	mark("Transition"),
+	mark("Trigger rise"),
+	mark("Sample rate"),
+	mark("Pre-filter"),
+	mark("Amplifier"),
+	mark("Sag"),
+	mark("Cabinet"),
+	mark("Low Drive"),
+	mark("Mid Drive"),
+	mark("High Drive"),
+	mark("Low Crossover"),
+	mark("High Crossover"),
+	mark("Frequency"),
 ];
 
 /// `cadenza_dsp::PRESET_CATEGORIES`.

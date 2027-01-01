@@ -25,6 +25,16 @@ fn tool_definitions_cover_the_router_sorted_with_object_schemas() {
 		"write_chord_progression",
 		"knowledge_search",
 		"knowledge_get",
+		"analyze_alignment",
+		"analyze_distortion",
+		"locate_peaks",
+		"locate_words",
+		"edit_breaths",
+		"map_stress",
+		"analyze_harmony",
+		"print_mix",
+		"analyze_album",
+		"preview_codec",
 	] {
 		assert!(names.contains(&name), "missing {name}");
 	}

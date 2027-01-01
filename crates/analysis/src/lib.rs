@@ -10,14 +10,17 @@
 //!
 //! All dB values are finite: silence is reported as [`FLOOR_DB`] (-144).
 
+pub mod alignment;
 pub mod bands;
 pub mod detail;
+pub mod distortion;
 pub mod issues;
 pub mod levels;
 pub mod loudness;
 pub mod masking;
 pub mod match_eq;
 pub mod moves;
+pub mod peaks;
 pub mod reference;
 pub mod roles;
 pub mod short;

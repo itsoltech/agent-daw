@@ -1,4 +1,4 @@
-//! Modulators of a built-in device (LFOs, envelope followers; `cadenza_model::modulation`)
+//! Device modulators (LFOs and envelope followers from `cadenza_model::modulation`)
 //! running on the audio thread.
 //!
 //! Every quantum ([`QUANTUM`] samples) each modulator produces one value (LFO: -1..1 at
@@ -10,7 +10,8 @@
 //! Zipper / smoothing: no extra smoothing here. A quantum is 32 samples (0.7 ms at
 //! 48 kHz, a 1.5 kHz control rate), far above LFO rates, and the built-ins already
 //! smooth their parameters toward each new value, so the per-quantum steps are inaudible.
-//! Square and random shapes step on purpose and get softened by that same smoothing.
+//! Plugins receive plain values via their existing automation queues. Their own
+//! smoothing determines how square and random waveforms sound.
 //!
 //! Everything is allocated at compile time; [`Modulation::apply`] and
 //! [`Modulation::follow`] are allocation and lock free. Rate / depth edits recompile
@@ -19,7 +20,8 @@
 
 use cadenza_dsp::{DeviceInfo, MidiEvent, Processor, Transport};
 use cadenza_model::modulation::MAX_MODULATORS;
-use cadenza_model::{EnvelopeSource, LfoShape, Modulator, ModulatorKind, Retrigger};
+use cadenza_model::{Device, EnvelopeSource, LfoShape, ModulatorKind, Retrigger};
+use cadenza_plugin_host::PluginDescriptor;
 
 use crate::QUANTUM;
 
@@ -116,20 +118,20 @@ pub(crate) struct Modulation {
 }
 
 impl Modulation {
-	/// Off the audio thread. `params` are the device's explicit values (bases); unknown
-	/// target params are skipped and reported through `warn`.
+	/// Bind once off the audio thread. A portable project can outlive the scanned
+	/// plugin version, so recheck every saved target before creating its links.
 	pub fn new(
-		modulators: &[Modulator],
+		model: &Device,
 		info: &'static DeviceInfo,
-		params: &std::collections::BTreeMap<String, f32>,
+		plugin: Option<&PluginDescriptor>,
 		sample_rate: f64,
 		instrument: bool,
-		mut warn: impl FnMut(&str),
+		mut warn: impl FnMut(&str, &str),
 	) -> Option<Self> {
 		let mut states = Vec::new();
 		let mut targets: Vec<Target> = Vec::new();
 		let mut needs_key = false;
-		for m in modulators.iter().take(MAX_MODULATORS) {
+		for m in model.modulators.iter().take(MAX_MODULATORS) {
 			let mi = states.len();
 			let kind = match &m.kind {
 				ModulatorKind::Lfo {
@@ -170,18 +172,31 @@ impl Modulation {
 					.param_index(&t.param)
 					.filter(|_| info.can_automate(&t.param))
 				else {
-					warn(&t.param);
+					warn(&t.param, "unknown or unavailable control");
 					continue;
 				};
 				match targets.iter_mut().find(|x| x.index == index) {
 					Some(x) => x.links.push((mi, t.depth)),
 					None => {
 						let p = &info.params[index];
+						let value = model.params.get(&t.param).copied();
+						let base = match plugin {
+							Some(desc) => {
+								match desc.modulation_base(&t.param, value, model.state.is_some()) {
+									Ok(v) => v,
+									Err(reason) => {
+										warn(&t.param, reason);
+										continue;
+									}
+								}
+							}
+							None => value.unwrap_or(p.default),
+						};
 						targets.push(Target {
 							index,
 							min: p.min,
 							max: p.max,
-							base: params.get(&t.param).copied().unwrap_or(p.default),
+							base,
 							last: f32::NAN,
 							links: {
 								let mut v = Vec::with_capacity(MAX_MODULATORS);
@@ -206,12 +221,20 @@ impl Modulation {
 		self.needs_key
 	}
 
+	/// Resolved targets only. Saved links to unavailable controls are excluded.
+	pub fn target_indices(&self) -> impl Iterator<Item = usize> + '_ {
+		self.targets.iter().map(|t| t.index)
+	}
+
 	/// A write to parameter `index`: moves its base when modulated. Returns false when
 	/// the parameter is not modulated (the caller sets it directly).
 	pub fn set_base(&mut self, index: usize, value: f32) -> bool {
 		match self.targets.iter_mut().find(|t| t.index == index) {
 			Some(t) => {
 				t.base = value;
+				// A native editor can overwrite the audible value even when the new
+				// modulated result is unchanged (for example at a range limit).
+				t.last = f32::NAN;
 				true
 			}
 			None => false,

@@ -245,7 +245,7 @@ pub struct Device {
 	/// play. Replaced as a whole by `Command::SetSampleZones`.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub zones: Vec<SampleZone>,
-	/// Built-ins only: LFOs / envelope followers moving params around their values.
+	/// LFOs and envelope followers moving exposed parameters around their base values.
 	/// Replaced as a whole by `Command::SetModulators`.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub modulators: Vec<Modulator>,
@@ -331,6 +331,9 @@ pub enum ClipContent {
 		file: PathBuf,
 		offset_seconds: f64,
 		gain_db: f32,
+		/// Ordered, non-overlapping gain changes anchored to the source file.
+		#[serde(default, skip_serializing_if = "Vec::is_empty")]
+		gain_regions: Vec<ClipGainRegion>,
 		/// Fade at the clip start (missing = none).
 		#[serde(default, skip_serializing_if = "Option::is_none")]
 		fade_in: Option<ClipFade>,
@@ -341,6 +344,20 @@ pub enum ClipContent {
 		#[serde(default, skip_serializing_if = "Option::is_none")]
 		notes: Option<Box<crate::audio_notes::NoteEdits>>,
 	},
+}
+
+/// A gain adjustment on a half-open interval of the original audio file.
+/// Trimming a clip can hide regions without deleting them or moving their boundaries.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ClipGainRegion {
+	/// Inclusive start in seconds from the beginning of the file.
+	pub start_seconds: f64,
+	/// Exclusive end in file seconds, strictly after the start.
+	pub end_seconds: f64,
+	/// Gain relative to the clip level, from -144 to +12 dB. Zero leaves it unchanged.
+	pub gain_db: f32,
+	/// Duration of each ramp inside the region, from zero to half its length.
+	pub ramp_seconds: f64,
 }
 
 /// A clip fade. Its length is in seconds, not beats: like `offset_seconds` it shapes the
@@ -892,6 +909,7 @@ impl Clip {
 				file: file.into(),
 				offset_seconds: 0.0,
 				gain_db: 0.0,
+				gain_regions: Vec::new(),
 				fade_in: None,
 				fade_out: None,
 				notes: None,

@@ -62,6 +62,20 @@ fn scanner_describes_the_vst3_gain() {
 }
 
 #[test]
+fn modulation_binds_gain_and_rejects_the_switch_meter_and_program() {
+	let d = descriptor();
+	assert_eq!(d.modulation_base("0", Some(-6.), true), Ok(-6.));
+	assert!(
+		d.modulation_base("1", None, false)
+			.unwrap_err()
+			.contains("stepped")
+	);
+	for hidden in ["2", "3"] {
+		assert!(d.modulation_base(hidden, None, false).is_err());
+	}
+}
+
+#[test]
 fn processes_sets_params_and_round_trips_state() {
 	let d = descriptor();
 	let mut p = instantiate(&d, SR, BLOCK, None).unwrap();

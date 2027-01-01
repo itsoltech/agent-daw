@@ -1,5 +1,7 @@
 # Music production capability audit
 
+> **Historical baseline.** The following counts describe the build under review. The [production tools guide](../production-tools.md) maps N01–N16 to the current implementation, dependencies and limits. The CSV preserves the original acceptance criteria.
+
 **16 native music operations are missing in the reviewed build.** The [planning register](production-gaps.csv) has 75 rows, including limited modes, access gaps and infrastructure work. The original research did not count software defects. This is a separate engineering assessment dated 2027-01-01.
 
 The assessment compares the original music research on `4cb7bc0` with the working tree based on `386e12a`, including the English knowledge tools. The Linux build used `desktop,stretch,mp3`. Recheck a row against the target release before scheduling it.

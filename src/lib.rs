@@ -126,7 +126,9 @@ async fn apply(ctx: &mut Context, args: &[String]) -> Result<Value> {
                 ("gain" | "pan" | "send" | "mute" | "solo" | "route", _) => {
                     words.insert(0, "mix".into())
                 }
-                ("mix", "suggest" | "apply") | ("midi", "export") => {
+                ("mix", "suggest" | "apply")
+                | ("midi", "export")
+                | ("tool", "print_mix" | "preview_codec" | "analyze_album") => {
                     bail!("operation cannot be batched")
                 }
                 (

@@ -49,6 +49,13 @@ const READ_ONLY_TOOLS: &[&str] = &[
 	"scale_info",
 	"analyze_mix",
 	"analyze_track",
+	"analyze_alignment",
+	"analyze_distortion",
+	"locate_peaks",
+	"locate_words",
+	"analyze_harmony",
+	"analyze_album",
+	"preview_codec",
 	"compare_to_reference",
 	"mix_targets",
 	"analyze_vocal",
@@ -239,6 +246,22 @@ impl PathPolicy {
 		self.create_inside(&joined)
 	}
 
+	/// Reserve the final component for the delivery writer's exclusive create.
+	fn new_output_dir(&self, raw: &str) -> Result<PathBuf, String> {
+		let path = Path::new(raw.trim());
+		if escapes(path) {
+			return Err("output_dir must be inside the session folder".into());
+		}
+		let leaf = path.file_name().ok_or("choose a new output directory")?;
+		let path = self.root.join(path);
+		let parent = self.create_inside(path.parent().ok_or("missing output parent")?)?;
+		let output = parent.join(leaf);
+		if output.is_symlink() || output.exists() {
+			return Err("choose a new output directory".into());
+		}
+		Ok(output)
+	}
+
 	/// Lets the session read `path` although it lies outside the root (a reference track
 	/// the user chose). Ignored when it does not exist.
 	pub fn allow_read(&mut self, path: &Path) {
@@ -423,6 +446,7 @@ impl ToolBridge {
 						path,
 					},
 					_ if READ_ONLY_TOOLS.contains(&name) => Effect::None,
+					("map_stress" | "edit_breaths", _) if value["applied"] == false => Effect::None,
 					_ => Effect::Mutated,
 				};
 				let content = compact(&value);
@@ -511,10 +535,15 @@ impl ToolBridge {
 			| "freeze_track"
 			| "analyze_mix"
 			| "analyze_track"
+			| "print_mix"
+			| "analyze_alignment"
+			| "analyze_distortion"
+			| "locate_peaks"
 			| "compare_to_reference"
 			| "match_eq" => cadenza_mcp::session::uses_plugins(session().document().project()),
 			"list_presets" | "load_preset" | "save_preset" | "remove_device"
-			| "set_device_params" | "set_bypass" | "set_sidechain" | "set_midi_input" => {
+			| "set_device_params" | "set_bypass" | "set_sidechain" | "set_midi_input"
+			| "set_modulators" => {
 				let track = serde_json::from_value(args["track_id"].clone())
 					.map_err(|_| "invalid 'track_id'")?;
 				let device = serde_json::from_value(args["device_id"].clone())
@@ -606,6 +635,39 @@ impl ToolBridge {
 					return Err("render output is a symbolic link".into());
 				}
 				obj.insert("path".into(), path_value(&path));
+			}
+			"print_mix" => {
+				// Explicit even on unsaved projects. Never fall back to a project path
+				// that may differ from this isolated session's root.
+				let raw = match obj.get("output_dir") {
+					None | Some(Value::Null) => "Audio",
+					Some(value) => value.as_str().ok_or("invalid output_dir")?,
+				};
+				let dir = self.policy.resolve_dir_create(raw)?;
+				obj.insert("output_dir".into(), path_value(&dir));
+			}
+			"preview_codec" | "analyze_album" => {
+				let resolve = |value: &mut Value| -> Result<(), String> {
+					let raw = value.as_str().ok_or("expected an audio file path")?;
+					let path = self.policy.resolve_read(raw, &["wav", "flac"])?;
+					*value = path_value(&path);
+					Ok(())
+				};
+				if name == "analyze_album" {
+					let paths = obj
+						.get_mut("paths")
+						.and_then(Value::as_array_mut)
+						.ok_or("missing album paths")?;
+					for path in paths {
+						resolve(path)?;
+					}
+				} else {
+					resolve(obj.get_mut("path").ok_or("missing 'path'")?)?;
+				}
+				if let Some(raw) = obj.get("output_dir").and_then(Value::as_str) {
+					let dir = self.policy.new_output_dir(raw)?;
+					obj.insert("output_dir".into(), path_value(&dir));
+				}
 			}
 			// Audio/MIDI files are read from and written to the session folder only.
 			"import_audio" | "import_midi" | "export_midi" | "get_audio_info" => {
@@ -707,7 +769,7 @@ fn describe(name: &str, description: String) -> String {
 	match name {
 		"save_project" | "open_project" | "render" | "import_audio" | "import_midi"
 		| "export_midi" | "get_audio_info" | "relink_files" | "pack_project" | "export_stems"
-		| "audio_to_midi" => format!(
+		| "audio_to_midi" | "print_mix" | "analyze_album" | "preview_codec" => format!(
 			"{description} Paths are file names relative to the session folder; locations \
 			 outside it are rejected."
 		),
@@ -987,6 +1049,73 @@ mod tests {
 	}
 
 	#[test]
+	fn delivery_confines_all_inputs_and_leaves_output_creation_to_the_writer() {
+		let (policy, dir) = policy();
+		let root = real_path(dir.path()).unwrap();
+		let bridge = ToolBridge::new(CadenzaServer::new(), policy, false, 10_000);
+		let album = bridge
+			.apply_policy(
+				"analyze_album",
+				json!({
+					"paths": ["one.wav", "two.flac"], "output_dir": "masters/album"
+				}),
+			)
+			.unwrap();
+		assert_eq!(
+			album["paths"],
+			json!([root.join("one.wav"), root.join("two.flac")])
+		);
+		assert_eq!(album["output_dir"], json!(root.join("masters/album")));
+		assert!(!root.join("masters/album").exists());
+		let preview = bridge
+			.apply_policy("preview_codec", json!({"path":"one.wav"}))
+			.unwrap();
+		assert_eq!(preview["path"], json!(root.join("one.wav")));
+		assert!(preview.get("output_dir").is_none());
+		let print = bridge.apply_policy("print_mix", json!({})).unwrap();
+		assert_eq!(print["output_dir"], json!(root.join("Audio")));
+		for (tool, args) in [
+			("analyze_album", json!({"paths":["one.wav","../two.flac"]})),
+			("analyze_album", json!({"paths":["one.wav",null]})),
+			("preview_codec", json!({"path":"one.mp3"})),
+			(
+				"preview_codec",
+				json!({"path":"one.wav","output_dir":"masters"}),
+			),
+			(
+				"preview_codec",
+				json!({"path":"one.wav","output_dir":"../other"}),
+			),
+			("print_mix", json!({"output_dir":"../outside"})),
+		] {
+			assert!(bridge.apply_policy(tool, args).is_err(), "{tool}");
+		}
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn generated_audio_paths_do_not_follow_links_outside_the_session() {
+		let (policy, dir) = policy();
+		let outside = tempfile::tempdir().unwrap();
+		std::os::unix::fs::symlink(outside.path(), dir.path().join("Audio")).unwrap();
+		let bridge = ToolBridge::new(CadenzaServer::new(), policy, false, 10_000);
+		for (tool, args) in [
+			("print_mix", json!({})),
+			(
+				"preview_codec",
+				json!({"path":"one.wav","output_dir":"Audio/new/codec"}),
+			),
+			(
+				"analyze_album",
+				json!({"paths":["one.wav","Audio/two.wav"]}),
+			),
+		] {
+			assert!(bridge.apply_policy(tool, args).is_err(), "{tool}");
+		}
+		assert!(!outside.path().join("new").exists());
+	}
+
+	#[test]
 	fn file_tools_are_confined_and_typed() {
 		let (policy, dir) = policy();
 		let root = real_path(dir.path()).unwrap();
@@ -1204,6 +1333,10 @@ mod tests {
 		};
 		for name in [
 			"render",
+			"print_mix",
+			"analyze_alignment",
+			"analyze_distortion",
+			"locate_peaks",
 			"analyze_mix",
 			"analyze_track",
 			"compare_to_reference",
@@ -1218,6 +1351,7 @@ mod tests {
 			"save_preset",
 			"load_preset",
 			"set_device_params",
+			"set_modulators",
 			"set_bypass",
 		] {
 			blocked(name, json!({"device_id": id}));

@@ -1206,6 +1206,8 @@ struct Editors {
 	dirty: std::collections::HashSet<DeviceId>,
 	/// Last plain value each editor reported per parameter, to skip echoing it back.
 	reported: HashMap<(DeviceId, String), f32>,
+	/// Latest modulation base per target if the live command queue filled up.
+	pending_bases: HashMap<(DeviceId, usize), f32>,
 	/// Updates produced outside a poll (by a load), returned by the next poll.
 	pending: Vec<EditorUpdate>,
 	/// States captured from live instances, for the caller to store.
@@ -1964,8 +1966,8 @@ impl Player {
 		else {
 			return Ok(false);
 		};
-		// The plugin's editor reported this very value: it already has it (sending it
-		// back could make the editor's control jump through a rounding error).
+		// The native editor already set this control. For modulated parameters
+		// poll_editors also sent the new base to the graph before recording it.
 		if self
 			.editors
 			.reported
@@ -1974,9 +1976,9 @@ impl Player {
 		{
 			return Ok(true);
 		}
-		self.control
-			.send(Cmd::Param(device, index as u32, value))
-			.map(|()| true)
+		self.control.send(Cmd::Param(device, index as u32, value))?;
+		self.editors.pending_bases.remove(&(device, index));
+		Ok(true)
 	}
 
 	/// Sets a send's level (dB) in the running graph, ramped and without recompiling.
@@ -2095,6 +2097,7 @@ impl Player {
 			slots.into_iter().map(|s| (s.device_id, s)).collect(),
 		);
 		self.editors.reported.clear();
+		self.editors.pending_bases.clear();
 		let open: Vec<(DeviceId, String)> = self.editors.open.drain().collect();
 		for (device, title) in open {
 			if let Some(slot) = old.get(&device) {
@@ -2183,11 +2186,47 @@ impl Player {
 		self.editors.open.keys().copied().collect()
 	}
 
+	/// A native edit directly overwrites the plugin value. Move a modulated
+	/// control's graph base now, including gestures ending at the original
+	/// base (the app emits no command in that case).
+	fn editor_base(&mut self, device: DeviceId, param: &str, value: f32) -> bool {
+		let Some(index) = self
+			.resolver
+			.as_ref()
+			.filter(|r| !r.modulated.is_empty())
+			.and_then(|r| {
+				r.param_index(device, param)
+					.filter(|i| r.modulated.contains(&(device, *i)))
+			})
+		else {
+			return true;
+		};
+		let key = (device, index);
+		if self
+			.control
+			.send(Cmd::Param(device, index as u32, value))
+			.is_err()
+		{
+			self.editors.pending_bases.insert(key, value);
+			return false;
+		}
+		self.editors.pending_bases.remove(&key);
+		true
+	}
+
 	/// What happened in the open editors since the last call: parameter gestures and
 	/// values (plain, by param id), state changes and closed windows (also when a
 	/// device disappeared or its sandbox crashed). Call it regularly (e.g. every 30 ms)
 	/// from the control thread while editors are open.
 	pub fn poll_editors(&mut self) -> Vec<EditorUpdate> {
+		// Retry on the control thread, without waiting for queue space.
+		self.editors
+			.pending_bases
+			.retain(|&(device, index), value| {
+				self.control
+					.send(Cmd::Param(device, index as u32, *value))
+					.is_err()
+			});
 		let mut out = std::mem::take(&mut self.editors.pending);
 		let open: Vec<DeviceId> = self.editors.open.keys().copied().collect();
 		for device in open {
@@ -2197,9 +2236,14 @@ impl Player {
 			for event in slot.editor.poll() {
 				match &event {
 					EditorEvent::Value { param, value } => {
-						self.editors
-							.reported
-							.insert((device, param.clone()), *value as f32);
+						let value = *value as f32;
+						let key = (device, param.clone());
+						if value.is_finite() && self.editor_base(device, param, value) {
+							self.editors.reported.insert(key, value);
+						} else {
+							// If the queue was full, let the app's commit retry.
+							self.editors.reported.remove(&key);
+						}
 					}
 					EditorEvent::StateChanged => {
 						self.editors.dirty.insert(device);

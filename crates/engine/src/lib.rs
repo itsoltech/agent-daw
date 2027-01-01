@@ -34,6 +34,7 @@ mod schedule;
 pub mod snippet;
 
 pub use analysis::{BandEnergy, LevelStats, MixReport, TrackLevel};
+pub use audio_clip::apply_clip_gains;
 pub use audio_host::{
 	AUDIO_HOST_ENV, available_audio_hosts, default_audio_host, selected_audio_host,
 };

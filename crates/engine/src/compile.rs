@@ -17,7 +17,8 @@ use cadenza_core::{DeviceId, TempoMap, TrackId};
 use cadenza_dsp::{DeviceRole, Processor};
 use cadenza_model::{ClipContent, DeviceKind, Output, Project, Track, TrackKind};
 use cadenza_plugin_host::{
-	HostingMode, PluginCatalog, PluginError, PluginFormat, ProcessMode, SandboxMonitor,
+	HostingMode, PluginCatalog, PluginDescriptor, PluginError, PluginFormat, ProcessMode,
+	SandboxMonitor,
 };
 
 use crate::audio_clip::{self, ClipPlayback};
@@ -219,11 +220,13 @@ impl<'a> Compiler<'a> {
 		device: &cadenza_model::Device,
 		role: DeviceRole,
 		owner: &str,
-	) -> Option<Box<dyn Processor>> {
+	) -> Option<Device> {
 		if device.bypass {
 			return None;
 		}
-		let (mut processor, id) = match &device.kind {
+		// Retain the exact verified descriptor used to instantiate the host.
+		// DeviceInfo alone does not carry the plugin's automation capabilities.
+		let (mut processor, plugin) = match &device.kind {
 			DeviceKind::Builtin { id } => {
 				let Some(processor) = cadenza_dsp::create(id) else {
 					self.warnings.push(format!(
@@ -232,18 +235,19 @@ impl<'a> Compiler<'a> {
 					));
 					return None;
 				};
-				(processor, id.as_str())
+				(processor, None)
 			}
-			DeviceKind::Clap { plugin_id, path } => (
-				self.plugin(device, PluginFormat::Clap, plugin_id, path, owner)?,
-				plugin_id.as_str(),
-			),
-			DeviceKind::Vst3 { class_id, path } => (
-				self.plugin(device, PluginFormat::Vst3, class_id, path, owner)?,
-				class_id.as_str(),
-			),
+			DeviceKind::Clap { plugin_id, path } => {
+				let (p, desc) = self.plugin(device, PluginFormat::Clap, plugin_id, path, owner)?;
+				(p, Some(desc))
+			}
+			DeviceKind::Vst3 { class_id, path } => {
+				let (p, desc) = self.plugin(device, PluginFormat::Vst3, class_id, path, owner)?;
+				(p, Some(desc))
+			}
 		};
 		let info = processor.info();
+		let id = info.id;
 		if info.role != role {
 			self.warnings.push(format!(
 				"{owner}: '{id}' is {} and cannot be used as {}; skipped",
@@ -275,7 +279,13 @@ impl<'a> Compiler<'a> {
 		// Snap internal smoothers to the configured values.
 		processor.reset();
 		self.tail = self.tail.max(processor.tail_seconds());
-		Some(processor)
+		Some(self.device(
+			device,
+			processor,
+			plugin,
+			role == DeviceRole::Instrument,
+			owner,
+		))
 	}
 
 	/// Loads a third-party plugin from the catalog, restoring `device.state`. Explicit
@@ -288,7 +298,7 @@ impl<'a> Compiler<'a> {
 		plugin_id: &str,
 		path: &std::path::Path,
 		owner: &str,
-	) -> Option<Box<dyn Processor>> {
+	) -> Option<(Box<dyn Processor>, &'a PluginDescriptor)> {
 		let label = format!(
 			"{owner}: {} plugin '{plugin_id}' ('{}')",
 			format.as_str(),
@@ -341,7 +351,7 @@ impl<'a> Compiler<'a> {
 					track_id: self.current_track,
 					editor: created.editor,
 				});
-				Some(created.processor)
+				Some((created.processor, desc))
 			}
 			Err(e) => {
 				self.warnings
@@ -398,20 +408,21 @@ impl<'a> Compiler<'a> {
 		&mut self,
 		model: &cadenza_model::Device,
 		processor: Box<dyn Processor>,
+		plugin: Option<&PluginDescriptor>,
 		instrument: bool,
 		owner: &str,
 	) -> Device {
 		let info = processor.info();
 		let warnings = &mut self.warnings;
 		let modulation = Modulation::new(
-			&model.modulators,
+			model,
 			info,
-			&model.params,
+			plugin,
 			self.sample_rate as f64,
 			instrument,
-			|param| {
+			|param, reason| {
 				warnings.push(format!(
-					"{owner}: device '{}' has no modulatable parameter '{param}'; that target is ignored",
+					"{owner}: device '{}' has no modulatable parameter '{param}' ({reason}), that target is ignored",
 					model.name
 				))
 			},
@@ -451,10 +462,7 @@ impl<'a> Compiler<'a> {
 	fn inserts(&mut self, devices: &[cadenza_model::Device], owner: &str) -> Vec<Device> {
 		devices
 			.iter()
-			.filter_map(|d| {
-				self.instantiate(d, DeviceRole::Effect, owner)
-					.map(|processor| self.device(d, processor, false, owner))
-			})
+			.filter_map(|d| self.instantiate(d, DeviceRole::Effect, owner))
 			.collect()
 	}
 
@@ -529,6 +537,7 @@ impl<'a> Compiler<'a> {
 				source,
 				start: 0,
 				region,
+				gains: Vec::new(),
 				crossfaded_in: false,
 				crossfaded_out: false,
 			}],
@@ -540,10 +549,10 @@ impl<'a> Compiler<'a> {
 		let sr = self.sample_rate as f64;
 		match track.kind {
 			TrackKind::Instrument => {
-				let device = track.instrument.as_ref().and_then(|d| {
-					self.instantiate(d, DeviceRole::Instrument, owner)
-						.map(|processor| self.device(d, processor, true, owner))
-				});
+				let device = track
+					.instrument
+					.as_ref()
+					.and_then(|d| self.instantiate(d, DeviceRole::Instrument, owner));
 				if track.instrument.is_none() && track.clips.iter().any(|c| !c.notes().is_empty()) {
 					self.warnings.push(format!(
 						"{owner} has MIDI notes but no instrument; it is silent"
@@ -574,6 +583,7 @@ impl<'a> Compiler<'a> {
 						file,
 						offset_seconds,
 						gain_db,
+						gain_regions,
 						fade_in,
 						fade_out,
 						notes,
@@ -581,14 +591,14 @@ impl<'a> Compiler<'a> {
 					else {
 						continue;
 					};
-					let file = &crate::note_render::playable(
+					let (file, map) = crate::note_render::playable(
 						file,
 						notes.as_deref(),
 						self.mode == ProcessMode::Offline,
 						&format!("clip '{}' on {owner}", clip.name),
 						&mut self.warnings,
 					);
-					let Some(source) = self.audio(file, owner) else {
+					let Some(source) = self.audio(&file, owner) else {
 						continue;
 					};
 					let tempo = &self.project.tempo;
@@ -598,6 +608,7 @@ impl<'a> Compiler<'a> {
 					clips.push(ClipPlayback {
 						source,
 						start: start as i64,
+						gains: audio_clip::SourceGain::compile(gain_regions, sr, &map),
 						region: ClipRegion {
 							source_offset: (offset_seconds.max(0.0) * sr).round() as u64,
 							length,
@@ -1175,6 +1186,9 @@ fn resolver(nodes: &[Node], master: &Master, tempo: &TempoMap, sample_rate: f64)
 		..Resolver::default()
 	};
 	let mut add = |node: Option<usize>, slot: DeviceSlot, d: &Device| {
+		if let Some(m) = &d.modulation {
+			r.modulated.extend(m.target_indices().map(|i| (d.id, i)));
+		}
 		r.devices.insert(
 			d.id,
 			DeviceEntry {

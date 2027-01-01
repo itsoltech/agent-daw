@@ -20,6 +20,7 @@ use crate::state::windows::WindowItem;
 use crate::theme;
 use crate::ui::activity::{self, Target};
 use crate::ui::device_kit::{self, ReadoutLook, ReadoutState, ValueFmt};
+use crate::ui::devices::modulation;
 use crate::ui::widgets::{self, Gesture};
 
 /// One editable device parameter (plain values).
@@ -30,6 +31,7 @@ struct ParamRow {
 	max: f32,
 	default: f32,
 	unit: String,
+	plugin_modulation: bool,
 }
 
 /// Plugin parameters shown before "Show all" (plugins can expose thousands).
@@ -1314,6 +1316,7 @@ fn device(ui: &mut Ui, state: &mut AppState, r: DeviceRef) {
 	let Some(d) = state.device(r).cloned() else {
 		return;
 	};
+	let mut plugin_info = None;
 	let params: Vec<ParamRow> = match &d.kind {
 		DeviceKind::Builtin { id } => cadenza_dsp::device_info(id)
 			.map(|info| {
@@ -1326,6 +1329,7 @@ fn device(ui: &mut Ui, state: &mut AppState, r: DeviceRef) {
 						max: p.max,
 						default: p.default,
 						unit: p.unit.to_owned(),
+						plugin_modulation: false,
 					})
 					.collect()
 			})
@@ -1339,6 +1343,7 @@ fn device(ui: &mut Ui, state: &mut AppState, r: DeviceRef) {
 			catalog
 				.find_at(plugin_id, path)
 				.map(|desc| {
+					plugin_info = Some(desc.device_info());
 					desc.params
 						.iter()
 						.filter(|p| p.automatable && !p.bypass)
@@ -1349,6 +1354,7 @@ fn device(ui: &mut Ui, state: &mut AppState, r: DeviceRef) {
 							max: p.max as f32,
 							default: p.default as f32,
 							unit: String::new(),
+							plugin_modulation: p.check_modulation().is_ok(),
 						})
 						.collect()
 				})
@@ -1395,6 +1401,19 @@ fn device(ui: &mut Ui, state: &mut AppState, r: DeviceRef) {
 	ui.add_space(6.0);
 	if device_body(ui, state, r) {
 		return;
+	}
+	if let Some(info) = plugin_info
+		&& (!d.modulators.is_empty() || params.iter().any(|p| p.plugin_modulation))
+	{
+		let height = modulation::height(ui.ctx(), &d, f32::INFINITY);
+		let (rect, _) =
+			ui.allocate_exact_size(vec2(ui.available_width() - 8.0, height), Sense::hover());
+		modulation::section(ui, state, r, info, rect);
+		ui.label(
+			RichText::new(tr("Right-click a continuous slider to assign modulation."))
+				.font(theme::small())
+				.color(theme::TEXT_DIM),
+		);
 	}
 	generic_params(ui, state, r, params);
 }
@@ -1457,8 +1476,10 @@ fn generic_params(ui: &mut Ui, state: &mut AppState, r: DeviceRef, params: Vec<P
 		max,
 		default,
 		unit,
+		plugin_modulation,
 	} in params
 	{
+		let rings = crate::state::modulation::rings(&d, &pid);
 		ui.horizontal(|ui| {
 			ui.add_sized(
 				[label_w, 18.0],
@@ -1488,11 +1509,28 @@ fn generic_params(ui: &mut Ui, state: &mut AppState, r: DeviceRef, params: Vec<P
 			if state.is_automated(&address) {
 				crate::ui::automation::automated_badge(ui, resp.rect);
 			}
-			resp.context_menu(|ui| crate::ui::automation::automate_item(ui, state, address));
+			if plugin_modulation {
+				modulation::knob_gestures(state, r, &pid, &resp, None);
+			}
+			resp.context_menu(|ui| {
+				crate::ui::automation::automate_item(ui, state, address);
+				if plugin_modulation {
+					modulation::modulate_menu(ui, state, r, &pid);
+				}
+			});
 			if resp.double_clicked() {
-				state.apply(Command::ResetParam {
-					address: ParamAddress::device(r.track, d.id, pid.clone()),
-				});
+				let catalog = (d.is_plugin() && !rings.is_empty()).then(|| state.catalog());
+				match cadenza_mcp::tools::modulation::reset_param_command(
+					&d,
+					r.track,
+					&pid,
+					catalog.as_deref(),
+				) {
+					Ok(command) => {
+						state.apply(command);
+					}
+					Err(e) => state.notices.error(e.to_string()),
+				}
 			} else {
 				match g {
 					Gesture::Preview(v) => state.preview_param(d.id, &pid, v),
@@ -1501,6 +1539,43 @@ fn generic_params(ui: &mut Ui, state: &mut AppState, r: DeviceRef, params: Vec<P
 				}
 			}
 		});
+		if plugin_modulation {
+			for ring in rings {
+				let index = ring.modulator;
+				let id = Id::new((
+					"plugin-modulation-depth",
+					d.id,
+					d.modulators[index].id,
+					&pid,
+				));
+				ui.horizontal(|ui| {
+					let name = modulation::label(&d, index);
+					ui.add_sized(
+						[label_w, 18.0],
+						egui::Label::new(
+							RichText::new(name)
+								.font(theme::small())
+								.color(theme::MOD_TEXT),
+						),
+					);
+					ui.spacing_mut().slider_width = (ui.available_width() - 62.0).max(40.0);
+					let (gesture, _) =
+						widgets::edit_value(ui, id, ring.depth * 100.0, |ui, value| {
+							ui.add(
+								egui::Slider::new(value, -100.0..=100.0)
+									.suffix("%")
+									.max_decimals(1),
+							)
+						});
+					if let Gesture::Commit(percent) = gesture
+						&& let Some(cmd) =
+							crate::state::modulation::set_depth(&d, r, index, &pid, percent / 100.0)
+					{
+						state.apply(cmd);
+					}
+				});
+			}
+		}
 	}
 }
 

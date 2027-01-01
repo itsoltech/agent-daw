@@ -1,8 +1,11 @@
 """Integration with the official Python SDK. Tested with mcp==1.30.0."""
 import asyncio
 from contextlib import asynccontextmanager
+import json
 import os
 from pathlib import Path
+import random
+import struct
 import tempfile
 import wave
 
@@ -46,6 +49,33 @@ async def command(client, *argv, code=0, **kwargs):
     return await call(client, "daw_command", {"argv": list(map(str, argv)), **kwargs}, code)
 
 
+async def production(client, folder):
+    async def tool(name, **args):
+        return await command(client, "tool", name, json.dumps(args))
+
+    await command(client, "project", "new", "Timing check", "--tempo", 120)
+    rng = random.Random(37)
+    samples = [rng.randrange(-8192, 8192) for _ in range(48000)]
+    delayed = [0] * 37 + [-x for x in samples[:-37]]
+    for name, frames in [("dry.wav", samples), ("late.wav", delayed)]:
+        with wave.open(str(folder / name), "wb") as file:
+            file.setparams((1, 2, 48000, 0, "NONE", ""))
+            file.writeframes(struct.pack(f"<{len(frames)}h", *frames))
+        await tool("import_audio", path=name)
+    aligned = await tool("analyze_alignment", reference_track_id="@t1", track_id="@t2")
+    check(not aligned["changed"] and aligned["data"]["lag_samples"] == 37
+          and aligned["data"]["inverted"] is True, aligned)
+    peaks = await tool("locate_peaks", max_events=2)
+    check(len(peaks["data"]["events"]) == 2 and peaks["rev"] == aligned["rev"], peaks)
+    printed = await tool("print_mix", output_dir="prints", start_beat=0, end_beat=2)
+    check(printed["changed"] and printed["data"]["frames"] == 48000
+          and printed["data"]["muted"], printed)
+    await command(client, "undo")
+    album = await tool("analyze_album", paths=["dry.wav", printed["data"]["path"]])
+    check(len(album["data"]["tracks"]) == 2 and not album["changed"], album)
+    print("Sample alignment, polarity, peak events, print, undo and album analysis passed")
+
+
 async def run(folder):
     async with connect(folder) as c:
         check("midi" in (await call(c, "daw_help"))["data"]["text"], "incomplete help")
@@ -57,7 +87,10 @@ async def run(folder):
         await call(c, "daw_snapshot", code=10)
         await command(c, "project", "new", "Łódź łyżwiarzy", "--tempo", 100)
         engine = (await command(c, "tools"))["data"]
-        check({"add_notes", "knowledge_search", "knowledge_get"} <= set(engine)
+        check({"add_notes", "knowledge_search", "knowledge_get", "analyze_alignment",
+               "analyze_distortion", "locate_peaks", "locate_words", "edit_breaths",
+               "map_stress", "analyze_harmony", "print_mix", "analyze_album",
+               "preview_codec", "set_modulators"} <= set(engine)
               and "render" not in engine, engine)
         print("Engine adapter", len(engine), "operations")
         ops = ["track add Keys --instrument builtin:electric_piano",
@@ -133,6 +166,7 @@ async def run(folder):
         check(abs(master["lufs_integrated"] + 16) < 0.2 and master["true_peak_db"] <= -1
               and not master["clipped_samples"], master)
         print("SMF export, save/open, stale epoch, WAV, no overwrite, stems and FLAC passed")
+        await production(c, folder)
 
 
 if __name__ == "__main__":

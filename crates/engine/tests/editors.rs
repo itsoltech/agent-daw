@@ -83,6 +83,83 @@ fn editor_edits_reach_the_host_while_stopped_and_playing_sandboxed() {
 	scripted_edit(&mut g, &fx, true);
 }
 
+#[test]
+fn native_editor_updates_the_modulation_base_and_reapplies_the_offset() {
+	use cadenza_core::ModulatorId;
+	use cadenza_engine::Player;
+	use cadenza_model::{
+		LfoShape, ModTarget, Modulator, ModulatorKind, MonitorMode, Track, TrackInput, TrackKind,
+	};
+
+	// A scripted editor sets gain to -6 dB. The square wave holds an offset of
+	// +9 dB over the gesture. Repeating the previous base must restore it too.
+	for (base, busy) in [(0.0, false), (-6.0, false), (-6.0, true)] {
+		let (_, mut fx) = gui_project();
+		let mut lfo = Modulator::lfo(ModulatorId::new());
+		if let ModulatorKind::Lfo { shape, rate_hz, .. } = &mut lfo.kind {
+			*shape = LfoShape::Square;
+			*rate_hz = 0.01;
+		}
+		lfo.targets.push(ModTarget {
+			param: "0".into(),
+			depth: 0.125,
+		});
+		fx.modulators.push(lfo);
+		let id = fx.id;
+		let mut track = Track::new("Input", TrackKind::Audio);
+		track.input = Some(TrackInput {
+			monitor: MonitorMode::On,
+			..TrackInput::mono(0)
+		});
+		track.channel.inserts.push(fx.with_param("0", base));
+		let (mut player, mut dev) = Player::virtual_device(SR, 1);
+		player.set_hosting(PluginHosting::in_process());
+		player.set_plugins(Some(gui_catalog()));
+		assert!(player.load(&project(vec![track])).unwrap().is_empty());
+		player.play().unwrap();
+		let mut out = [0.; 512];
+		let input = [0.125; 256];
+		for _ in 0..24 {
+			dev.process(&mut out, &input);
+		}
+		let before = rms(&out);
+		player.open_editor(id, "Gain").unwrap();
+		let start = Instant::now();
+		loop {
+			dev.process(&mut out, &input);
+			// Simulate other live controls filling the bounded queue between
+			// the input callback and the editor poll.
+			if busy {
+				while player.set_live_pan(None, 0.).is_ok() {}
+			}
+			if player
+				.poll_editors()
+				.iter()
+				.any(|e| matches!(e.event, EditorEvent::Value { value: -6.0, .. }))
+			{
+				break;
+			}
+			assert!(start.elapsed() < Duration::from_secs(10));
+			std::thread::sleep(Duration::from_millis(5));
+		}
+		// The app only commits if the gesture changed the project value.
+		if base != -6.0 {
+			assert!(player.set_live_param(id, "0", -6.).unwrap());
+		}
+		dev.process(&mut out, &input);
+		player.poll_editors();
+		for _ in 0..16 {
+			dev.process(&mut out, &input);
+		}
+		let change = 20. * (rms(&out) / before).log10();
+		assert!(
+			(change + 6. + f64::from(base)).abs() < 0.05,
+			"{base} -> -6 gave {change} dB"
+		);
+		player.close_editor(id).unwrap();
+	}
+}
+
 /// The `Player` side: open, edits while stopped, editors kept across reloads, closed
 /// when their device goes away. Skips without an audio output (the transport stays
 /// stopped: nothing is heard).

@@ -27,6 +27,14 @@ use crate::validate::{self, location};
 
 /// Applies `cmd` and returns the commands that undo it, to be applied in order.
 pub(crate) fn apply(project: &mut Project, cmd: &Command) -> Result<Vec<Command>, ModelError> {
+	apply_one(project, cmd, false)
+}
+
+fn apply_one(
+	project: &mut Project,
+	cmd: &Command,
+	restoring: bool,
+) -> Result<Vec<Command>, ModelError> {
 	match cmd {
 		Command::AddTrack { track, index } => {
 			validate::new_track_ids(project, track)?;
@@ -427,14 +435,13 @@ pub(crate) fn apply(project: &mut Project, cmd: &Command) -> Result<Vec<Command>
 			modulators,
 		} => {
 			let d = existing_device_mut(project, *track, *device)?;
-			if d.is_plugin() && !modulators.is_empty() {
-				return Err(ModelError::invalid(
-					format!("modulators of device {device}"),
-					format!("{} modulators", modulators.len()),
-					"only built-in devices can be modulated; automate plugin parameters instead",
-				));
-			}
-			crate::modulation::validate_modulators(*device, modulators, d.sidechain.is_some())?;
+			// A disconnected follower is a valid, silent saved state. Only our
+			// own inverse can restore one without a currently connected key.
+			crate::modulation::validate_modulators(
+				d,
+				modulators,
+				restoring || d.sidechain.is_some(),
+			)?;
 			let old = std::mem::replace(&mut d.modulators, modulators.clone());
 			Ok(vec![Command::SetModulators {
 				track: *track,
@@ -736,6 +743,21 @@ pub(crate) fn apply(project: &mut Project, cmd: &Command) -> Result<Vec<Command>
 				clip: *clip,
 				fade_in: old_in,
 				fade_out: old_out,
+			}])
+		}
+
+		Command::SetClipGainRegions { clip, regions } => {
+			let target = project
+				.find_clip_mut(*clip)
+				.ok_or(ModelError::ClipNotFound(*clip))?;
+			let ClipContent::Audio { gain_regions, .. } = &mut target.content else {
+				return Err(ModelError::NotAnAudioClip(*clip));
+			};
+			validate::clip_gain_regions(regions)?;
+			let previous = std::mem::replace(gain_regions, regions.clone());
+			Ok(vec![Command::SetClipGainRegions {
+				clip: *clip,
+				regions: previous,
 			}])
 		}
 
@@ -1278,19 +1300,19 @@ pub(crate) fn apply(project: &mut Project, cmd: &Command) -> Result<Vec<Command>
 	}
 }
 
-/// Applies a sequence of commands atomically (used for undo).
+/// Only for undo. Batches produce flattened inverses, never user commands.
 pub(crate) fn apply_all(
 	project: &mut Project,
 	commands: &[Command],
 ) -> Result<Vec<Command>, ModelError> {
 	match commands {
 		[] => Ok(Vec::new()),
-		[single] => apply(project, single),
+		[single] => apply_one(project, single, true),
 		_ => {
 			let mut scratch = project.clone();
 			let mut inverses = Vec::with_capacity(commands.len());
 			for cmd in commands {
-				inverses.push(apply(&mut scratch, cmd)?);
+				inverses.push(apply_one(&mut scratch, cmd, true)?);
 			}
 			*project = scratch;
 			Ok(inverses.into_iter().rev().flatten().collect())

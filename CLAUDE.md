@@ -188,7 +188,7 @@ pub struct Device { id: DeviceId, kind: DeviceKind, name: String, bypass: bool,
 	midi_input: Option<TrackId> /* effects only: an instrument track's MIDI notes (NE-9e), optional */,
 	aux_outputs: Vec<OutputRoute { port: u32 /* 1-based extra output */, bus: Option<TrackId> /* None = own track */ }>,
 	zones: Vec<SampleZone> /* built-in sampler / drum_sampler only */,
-	modulators: Vec<Modulator> /* built-ins only, optional in JSON */ }
+	modulators: Vec<Modulator> /* built-ins and scanned plugins, optional in JSON */ }
 pub struct Modulator { id: ModulatorId, kind /* flattened, tag "type" */: Lfo { shape: sine|triangle|saw|square|random,
 	rate_hz, sync_beats: Option<f32> /* quarter notes */, phase: 0..1, retrigger: free|note|transport }
 	| Envelope { source: own_input|sidechain, attack_ms, release_ms, gain_db }, targets: Vec<ModTarget { param, depth: -1..1 of the range }> }
@@ -206,7 +206,9 @@ pub struct Clip { id: ClipId, name: String, start: Tick, length: Tick, content: 
 	link: Option<LinkId> /* linked MIDI copies (FL pattern instances), optional */ }
 pub enum ClipContent { Midi { notes: Vec<Note>, controllers: Vec<ControllerLane { controller: Controller /* "cc0".."cc127" | "pitch_bend" | "channel_pressure" */,
 	points: Vec<ControllerPoint { tick /* clip-relative */, value: f32 /* CC/pressure 0..1, bend -1..1 */ }> }> /* optional */ }, Audio { file: PathBuf, offset_seconds: f64, gain_db: f32,
+	gain_regions: Vec<ClipGainRegion> /* optional, sorted by source time */,
 	fade_in: Option<ClipFade>, fade_out: Option<ClipFade>, notes: Option<Box<NoteEdits>> /* NE-5, model::audio_notes */ } }
+pub struct ClipGainRegion { start_seconds: f64, end_seconds: f64, gain_db: f32, ramp_seconds: f64 }
 pub struct ClipFade { seconds: f64, curve: FadeCurve /* linear (default) | equal_power | exponential | s_curve */ }
 pub struct Note { id: NoteId, pitch: u8, velocity: f32 /* 0..1 */, start: Tick /* relative to clip */, length: Tick,
 	bend: Vec<NoteBendPoint { tick /* from the note start */, semitones }> /* per-note bend (NE-9h), optional */,
@@ -230,11 +232,12 @@ one controller per target and one target per controller+channel; removing a targ
 mappings like its automation lanes, undo restores; stale ones dropped on load), SetTrackFreeze { track, freeze: Option<Freeze> } (instrument/audio only), SetTrackFolder { track, folder: Option }, SetControllerLane { clip, controller, points } (replace; empty removes), SetAutomation (replace lane; empty points removes it), AddMarker, RemoveMarker,
 SetDeviceState { track, device, state, params: Option<map> /* Some = replace all params */ },
 SetSampleZones { track, device, zones } (replaces the zone map; built-ins only),
-SetModulators { track, device, modulators } (replace; built-ins only; <= 8 modulators, <= 16 targets,
+SetModulators { track, device, modulators } (built-in keys or stable decimal plugin parameter IDs, <= 8 modulators, <= 16 targets,
 unique ids/params, ranges in `model::modulation`, sidechain source needs `Device.sidechain`; param
 existence is the caller's check like SetParam; summary `modulators: ["LFO sine 1/8 -> filter_cutoff +0.30"]`),
 SetSidechain { track, device, source: Option<SidechainSource> }, SetMidiInput { track, device, source: Option<TrackId> } (effects only, instrument-track source; removing the source track disconnects it), SetOutputRoutes { track, routes }
 (instrument only), SetClipFades { clip, fade_in, fade_out } (replaces both; audio clips only),
+SetClipGainRegions { clip, regions } (replaces all source gain regions on one audio clip),
 UpdateAudioClip { clip, file?, offset_seconds?, gain_db? } (audio clips; swaps in processed copies),
 SetAudioNotes { clip, notes: Option<Box<NoteEdits>> } (replace the detected notes + edits of an audio clip),
 UpdateAudioNotes { clip, patches: [AudioNotePatch { id, pitch?? , drift?, modulation?, formant_cents?, gain_db?, time?? }], sibilant_gain_db? },

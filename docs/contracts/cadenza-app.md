@@ -576,6 +576,8 @@ the CLI so the CLI stays free of GPU/windowing deps). egui 0.36 / eframe with th
   the ring sets the selected modulator's depth (200 px = 1), Alt+click on the ring removes it;
   control menu "Modulate with ▸" (toggle per modulator, New LFO / New envelope). One
   `SetModulators` per gesture; depth drags preview only the ring (heard after release).
+  The plugin inspector also exposes modulation for continuous, writable, automatable
+  parameters. Assignments use the scanned descriptor and preserve an explicit base value.
 - Device kit (redesign D0, `ui::device_kit` + pure `state::device`: `parse_value` with units/
   shorthand/note names, `format_value`, `KnobSpec`): display surface `theme::DISPLAY_BG`, 8
   `BAND_COLORS`, automation violet / GR coral / L-R teal-orange, glow strokes; `Knob` S/M/L/XL

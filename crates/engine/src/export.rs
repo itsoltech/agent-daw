@@ -233,21 +233,24 @@ fn wav_err(path: &Path) -> impl Fn(hound::Error) -> EngineError + '_ {
 	}
 }
 
-fn float_writer(
-	path: &Path,
-	sample_rate: u32,
-) -> Result<hound::WavWriter<std::io::BufWriter<std::fs::File>>, EngineError> {
-	let spec = hound::WavSpec {
+fn float_spec(sample_rate: u32) -> hound::WavSpec {
+	hound::WavSpec {
 		channels: 2,
 		sample_rate,
 		bits_per_sample: 32,
 		sample_format: hound::SampleFormat::Float,
-	};
-	hound::WavWriter::create(path, spec).map_err(wav_err(path))
+	}
 }
 
-fn write_frames(
-	writer: &mut hound::WavWriter<std::io::BufWriter<std::fs::File>>,
+fn float_writer(
+	path: &Path,
+	sample_rate: u32,
+) -> Result<hound::WavWriter<std::io::BufWriter<std::fs::File>>, EngineError> {
+	hound::WavWriter::create(path, float_spec(sample_rate)).map_err(wav_err(path))
+}
+
+fn write_frames<W: std::io::Write + std::io::Seek>(
+	writer: &mut hound::WavWriter<W>,
 	l: &[f32],
 	r: &[f32],
 	path: &Path,
@@ -257,6 +260,85 @@ fn write_frames(
 		writer.write_sample(b).map_err(wav_err(path))?;
 	}
 	Ok(())
+}
+
+/// Print a timeline range of the processed master to an empty, caller-owned file.
+/// Run from song start so held notes, effect memory and automation match the
+/// corresponding slice of a full render. Only the selected frames reach disk.
+/// The caller publishes the file only on success. The path is for diagnostics.
+pub fn print_master(
+	project: &Project,
+	opts: &RenderOptions,
+	file: &std::fs::File,
+	path: &Path,
+) -> Result<u64, EngineError> {
+	let end = opts.end.unwrap_or_else(|| project.end_tick());
+	let rate = f64::from(opts.sample_rate);
+	let sample = |tick| project.tempo.tick_to_sample(tick, rate);
+	let first = sample(opts.start);
+	let last = sample(end);
+	if opts.start < Tick::ZERO || end <= opts.start || last <= first {
+		return Err(EngineError::InvalidOptions(
+			"Select a nonempty print range.".into(),
+		));
+	}
+	// A stereo float frame uses eight bytes in a WAV with 32-bit chunk sizes.
+	if last - first > (u64::from(u32::MAX) - 128) / 8 || last > isize::MAX as u64 {
+		return Err(EngineError::InvalidOptions(
+			"Print range exceeds WAV or timeline capacity.".into(),
+		));
+	}
+	let max_tail = (rate * f64::from(crate::MAX_TAIL_SECONDS)).ceil() as u64;
+	if first > sample(project.end_tick()).saturating_add(max_tail) {
+		return Err(EngineError::InvalidOptions(
+			"Print starts beyond the song and its effect tails.".into(),
+		));
+	}
+	if file.metadata().map_err(|e| wav_err(path)(e.into()))?.len() != 0 {
+		return Err(EngineError::InvalidOptions(
+			"Print needs an empty file.".into(),
+		));
+	}
+	let from_zero = RenderOptions {
+		start: Tick::ZERO,
+		end: Some(end),
+		..opts.clone()
+	};
+	let (mut graph, len) = prepare_range(project, &from_zero, false)?;
+	let check = |warnings: &[String]| {
+		if warnings.is_empty() {
+			Ok(())
+		} else {
+			Err(EngineError::Audio(format!(
+				"Incomplete mix print. {}",
+				warnings.join(" | ")
+			)))
+		}
+	};
+	check(graph.warnings())?;
+	let mut writer =
+		hound::WavWriter::new(std::io::BufWriter::new(file), float_spec(opts.sample_rate))
+			.map_err(wav_err(path))?;
+	// Graph::process compensates latency. Skip the per-channel analyzers here
+	// so a long pre-roll retains only the graph state and one output block.
+	let mut left = [0.0; 4096];
+	let mut right = [0.0; 4096];
+	for offset in (0..len).step_by(left.len()) {
+		let n = left.len().min(len - offset);
+		graph.process(&mut left[..n], &mut right[..n]);
+		graph.note_plugin_crashes();
+		let from = (first as usize).saturating_sub(offset).min(n);
+		let (l, r) = (&left[from..n], &right[from..n]);
+		if l.iter().chain(r).any(|s| !s.is_finite()) {
+			return Err(EngineError::Audio(
+				"Non-finite master sample during mix print.".into(),
+			));
+		}
+		write_frames(&mut writer, l, r, path)?;
+	}
+	check(&graph.crash_warnings())?;
+	writer.finalize().map_err(wav_err(path))?;
+	Ok(last - first)
 }
 
 /// The normalization gain for audio measured as `stats`, plus a note when the

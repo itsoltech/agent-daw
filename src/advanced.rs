@@ -59,6 +59,16 @@ fn available(name: &str) -> bool {
             | "set_vocal_tune"
             | "move_audio_notes"
             | "analyze_vocal"
+            | "analyze_alignment"
+            | "analyze_distortion"
+            | "locate_peaks"
+            | "locate_words"
+            | "edit_breaths"
+            | "map_stress"
+            | "analyze_harmony"
+            | "print_mix"
+            | "analyze_album"
+            | "preview_codec"
             | "get_audio_notes"
             | "tune_audio_notes"
             | "edit_audio_notes"
@@ -90,6 +100,69 @@ fn available(name: &str) -> bool {
     )
 }
 
+// Expand only reference fields in the CLI adapter. Bare UUIDs and the native
+// tool schema stay usable. Never rewrite words, transcripts or file paths.
+fn production_refs(ctx: &Context, name: &str, payload: &mut Value) -> Result<()> {
+    let expand = |v: &mut Value, kind: &str| -> Result<()> {
+        if let Some(id) = v.as_str().filter(|s| s.starts_with('@')) {
+            *v = match kind {
+                "clip" => json!(ctx.refs.clip(id)?),
+                "device" => json!(ctx.refs.device(id)?),
+                _ => json!(ctx.refs.track(id)?),
+            };
+        }
+        Ok(())
+    };
+    match name {
+        "analyze_alignment" | "analyze_distortion" | "set_modulators" => {
+            for key in [
+                "track_id",
+                "reference_track_id",
+                "baseline_track_id",
+                "sidechain_track_id",
+            ] {
+                if let Some(v) = payload.get_mut(key) {
+                    expand(v, "track")?;
+                }
+            }
+            if let Some(v) = payload.get_mut("device_id") {
+                expand(v, "device")?;
+            }
+        }
+        "analyze_harmony" | "map_stress" | "locate_words" | "edit_breaths" => {
+            if let Some(v) = payload.get_mut("clip_id") {
+                expand(v, "clip")?;
+            }
+            if let Some(ids) = payload.get_mut("clip_ids").and_then(Value::as_array_mut) {
+                for id in ids {
+                    expand(id, "clip")?;
+                }
+            }
+            if let Some(rows) = payload.get_mut("transcripts").and_then(Value::as_array_mut) {
+                for row in rows {
+                    if let Some(id) = row.get_mut("clip_id") {
+                        expand(id, "clip")?;
+                    }
+                }
+            }
+            if name == "map_stress"
+                && let Some(clip) = payload["clip_id"].as_str()
+            {
+                let clip = ctx.refs.clip(clip)?;
+                if let Some(notes) = payload.get_mut("note_ids").and_then(Value::as_array_mut) {
+                    for note in notes {
+                        if let Some(id) = note.as_str() {
+                            *note = json!(ctx.refs.note(clip, id)?);
+                        }
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 pub async fn run(ctx: &mut Context, argv: &[String]) -> Result<Value> {
     let name = argv.get(1).map_or("", String::as_str);
     if argv[0] == "tools" {
@@ -118,9 +191,19 @@ pub async fn run(ctx: &mut Context, argv: &[String]) -> Result<Value> {
         available(name) && argv.len() <= 3,
         "usage: tool NAME [JSON], see tools for available names"
     );
-    let payload: Value = serde_json::from_str(argv.get(2).map_or("{}", String::as_str))?;
+    let mut payload: Value = serde_json::from_str(argv.get(2).map_or("{}", String::as_str))?;
     ensure!(payload.is_object(), "tool arguments must be a JSON object");
-    if matches!(name, "match_eq" | "compare_to_reference") {
+    production_refs(ctx, name, &mut payload)?;
+    let renders_project = matches!(
+        name,
+        "match_eq"
+            | "compare_to_reference"
+            | "print_mix"
+            | "analyze_alignment"
+            | "analyze_distortion"
+            | "locate_peaks"
+    );
+    if renders_project {
         crate::export::validate(ctx)?;
     }
     let shared = std::mem::take(&mut ctx.session).into_shared();
@@ -132,7 +215,7 @@ pub async fn run(ctx: &mut Context, argv: &[String]) -> Result<Value> {
             .map_err(|_| anyhow::anyhow!("session poisoned"))?,
     );
     let value = result.map_err(anyhow::Error::msg)?;
-    if matches!(name, "match_eq" | "compare_to_reference")
+    if renders_project
         && value
             .get("warnings")
             .and_then(Value::as_array)

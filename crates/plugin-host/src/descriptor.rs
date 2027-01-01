@@ -74,6 +74,35 @@ pub struct PluginParam {
 	pub bypass: bool,
 }
 
+impl PluginParam {
+	/// Check that per-quantum plain value writes are safe. The scanner omits
+	/// hidden and read-only controls. Automation alone can also address switches.
+	pub fn check_modulation(&self) -> Result<(), &'static str> {
+		if self.bypass {
+			return Err("bypass switches cannot be modulated");
+		}
+		if !self.automatable {
+			return Err("the plugin does not allow automation of this control");
+		}
+		if self.stepped {
+			return Err("modulation needs a continuous parameter, not a stepped control");
+		}
+		if !self
+			.id
+			.parse::<u32>()
+			.is_ok_and(|n| n != u32::MAX && n.to_string() == self.id)
+		{
+			return Err("the plugin has an invalid parameter id");
+		}
+		// The DSP graph stores plain values and parameter spans as f32.
+		let (lo, hi) = (self.min as f32, self.max as f32);
+		if !(lo < hi && (hi - lo).is_finite() && (self.min..=self.max).contains(&self.default)) {
+			return Err("the parameter has no usable finite range or default");
+		}
+		Ok(())
+	}
+}
+
 /// Everything Cadenza knows about one installed plugin without loading it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct PluginDescriptor {
@@ -222,6 +251,32 @@ impl PluginDescriptor {
 		self.params.iter().position(|p| p.id == id)
 	}
 
+	/// Resolve the base on the control thread, before binding a real-time
+	/// assignment. A saved opaque preset can differ from the scanner defaults.
+	pub fn modulation_base(
+		&self,
+		id: &str,
+		explicit: Option<f32>,
+		has_state: bool,
+	) -> Result<f32, &'static str> {
+		let mut matching = self.params.iter().filter(|p| p.id == id);
+		let p = matching
+			.next()
+			.ok_or("parameter is not exposed by the plugin")?;
+		if matching.next().is_some() {
+			return Err("duplicate plugin parameter id");
+		}
+		p.check_modulation()?;
+		match explicit {
+			Some(v) if (p.min as f32..=p.max as f32).contains(&v) => Ok(v),
+			Some(_) => Err("base value is outside the current parameter range"),
+			None if has_state => {
+				Err("set an explicit parameter value before modulating a restored plugin state")
+			}
+			None => Ok(p.default as f32),
+		}
+	}
+
 	/// A `cadenza_dsp::DeviceInfo` view of this descriptor, as returned by the
 	/// plugin's `Processor::info()`.
 	///
@@ -331,6 +386,38 @@ mod tests {
 			latency_samples: 0,
 			sidechain_channels: 0,
 			aux_outputs: Vec::new(),
+		}
+	}
+
+	#[test]
+	fn modulation_only_binds_unique_writable_continuous_controls_with_a_known_base() {
+		let d = sample();
+		assert_eq!(d.modulation_base("7", None, false), Ok(0.5));
+		assert_eq!(d.modulation_base("7", Some(0.2), true), Ok(0.2));
+		assert!(d.modulation_base("7", None, true).is_err());
+		assert!(d.modulation_base("7", Some(2.0), false).is_err());
+		assert!(d.modulation_base("9", None, false).is_err());
+		let mut duplicate = d.clone();
+		duplicate.params.push(d.params[0].clone());
+		assert!(duplicate.modulation_base("7", None, false).is_err());
+		for change in [
+			(|p: &mut PluginParam| p.automatable = false) as fn(&mut PluginParam),
+			|p| p.stepped = true,
+			|p| p.bypass = true,
+			|p| p.min = p.max,
+			|p| p.max = f64::INFINITY,
+			|p| p.default = f64::NAN,
+			|p| p.max = f64::MAX,
+			|p| p.id = "name".into(),
+			|p| p.id = u32::MAX.to_string(),
+		] {
+			let mut invalid = d.clone();
+			change(&mut invalid.params[0]);
+			let id = &invalid.params[0].id;
+			assert!(
+				invalid.modulation_base(id, None, false).is_err(),
+				"{invalid:?}"
+			);
 		}
 	}
 

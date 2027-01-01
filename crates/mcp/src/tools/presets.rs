@@ -4,7 +4,7 @@
 //!   grouped in categories ([`cadenza_dsp::factory_presets`]); plugins expose theirs (CLAP preset discovery),
 //!   loaded into a fresh instance whose resulting state is stored in the project.
 //! - User presets: JSON files `<preset dir>/<device id>/<name>.json` holding the device's
-//!   explicit params, modulators (built-ins) and (plugins) its captured state; the preset dir is
+//!   explicit params, modulators and any captured plugin state. The preset directory is
 //!   `$CADENZA_PRESET_DIR`, else `$XDG_DATA_HOME/cadenza/presets` (see [`default_preset_dir`]).
 //! - State capture: a plugin's opaque state is captured from a freshly loaded instance
 //!   configured exactly like the project's device (stored state + explicit params) and
@@ -56,7 +56,7 @@ pub struct UserPreset {
 	/// Sample zones (sampler / drum_sampler), with absolute sample paths.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub zones: Vec<cadenza_model::SampleZone>,
-	/// Modulators (built-in devices).
+	/// Modulators with built-in parameter keys or stable plugin parameter IDs.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub modulators: Vec<Modulator>,
 }
@@ -356,7 +356,6 @@ pub fn load_preset(
 			device.name
 		))
 	};
-	let builtin = device.builtin_id().is_some();
 	let (name, state, params, zones, modulators) = match source {
 		PresetSource::Factory => {
 			let preset = factory.ok_or_else(not_found)?;
@@ -434,6 +433,25 @@ pub fn load_preset(
 			(preset.name, preset.state, preset.params, zones, modulators)
 		}
 	};
+	// Validate against the incoming patch. A plugin's current explicit bases
+	// may differ from those stored with the preset or be absent altogether.
+	let modulator_lines: Vec<String> = modulators.iter().map(Modulator::describe).collect();
+	let modulation = if modulators.is_empty() && device.modulators.is_empty() {
+		None
+	} else {
+		let catalog = (device.is_plugin() && !modulators.is_empty()).then(|| session.plugins());
+		let incoming = Device {
+			params: params.clone(),
+			state: state.clone(),
+			..device
+		};
+		Some(super::modulation::modulation_command(
+			&incoming,
+			args.track_id,
+			modulators,
+			catalog.as_deref(),
+		)?)
+	};
 	let has_state = state.is_some();
 	let set_state = Command::SetDeviceState {
 		track: args.track_id,
@@ -442,7 +460,6 @@ pub fn load_preset(
 		params: Some(params.clone()),
 	};
 	let zone_count = zones.as_ref().map(Vec::len);
-	let modulator_lines: Vec<String> = modulators.iter().map(Modulator::describe).collect();
 	let mut commands = vec![set_state];
 	if let Some(zones) = zones {
 		commands.push(Command::SetSampleZones {
@@ -451,13 +468,8 @@ pub fn load_preset(
 			zones,
 		});
 	}
-	// A built-in preset is the whole patch: its modulators replace the device's.
-	if builtin && !(modulators.is_empty() && device.modulators.is_empty()) {
-		commands.push(Command::SetModulators {
-			track: args.track_id,
-			device: args.device_id,
-			modulators,
-		});
+	if let Some(command) = modulation {
+		commands.push(command);
 	}
 	let command = if commands.len() == 1 {
 		commands.remove(0)
@@ -510,6 +522,27 @@ pub fn save_preset(
 	}
 	let state = if device.is_plugin() {
 		let catalog = session.plugins();
+		// Presets capture opaque state. A modulated parameter must have a
+		// separate, valid base value for recall to reproduce the same motion.
+		if !device.modulators.is_empty() {
+			let descriptor = crate::convert::plugin_ref_of(&device, &catalog).ok_or_else(|| {
+				McpError::Invalid("Scan or relink this plugin before saving its modulation.".into())
+			})?;
+			for target in device.modulators.iter().flat_map(|m| &m.targets) {
+				descriptor
+					.modulation_base(
+						&target.param,
+						device.params.get(&target.param).copied(),
+						true,
+					)
+					.map_err(|reason| {
+						McpError::Invalid(format!(
+							"Cannot save modulation of '{}': {reason}",
+							target.param
+						))
+					})?;
+			}
+		}
 		let hosting = session.plugin_hosting().clone();
 		cadenza_engine::capture_state(&device, Some(&catalog), &hosting)?.or(device.state.clone())
 	} else {

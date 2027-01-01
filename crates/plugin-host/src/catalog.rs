@@ -12,10 +12,6 @@ use crate::discovery::{find_plugin_files, plugin_format};
 use crate::error::PluginError;
 use crate::scanner::{DEFAULT_SCAN_TIMEOUT, ScanFailure, scan_in_subprocess};
 
-/// Version 2 added sidechain inputs and extra outputs to descriptors; older
-/// caches are discarded so the next scan records them.
-const CACHE_VERSION: u32 = 2;
-
 /// Identity of a plugin file on disk; a change means it must be rescanned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct FileStamp {
@@ -168,18 +164,22 @@ pub fn default_cache_path() -> PathBuf {
 }
 
 impl PluginCatalog {
+	/// Version 3 recognizes enum, list and program controls as discrete.
+	/// A previous scan cannot tell if a target is safe to modulate.
+	pub const CACHE_VERSION: u32 = 3;
+
 	/// Loads the catalog cached at `cache_path`, or starts empty if the file is
-	/// missing, unreadable or from an incompatible version.
+	/// missing or unreadable. Keep crash blocks when invalidating descriptors.
 	pub fn load_or_default(cache_path: impl Into<PathBuf>) -> Self {
 		let cache_path = cache_path.into();
-		let data = std::fs::read(&cache_path)
+		let mut data = std::fs::read(&cache_path)
 			.ok()
 			.and_then(|b| serde_json::from_slice::<CacheFile>(&b).ok())
-			.filter(|c| c.version == CACHE_VERSION)
-			.unwrap_or_else(|| CacheFile {
-				version: CACHE_VERSION,
-				..Default::default()
-			});
+			.unwrap_or_default();
+		if data.version != Self::CACHE_VERSION {
+			data.files.clear();
+			data.version = Self::CACHE_VERSION;
+		}
 		Self {
 			cache_path,
 			data,
@@ -426,6 +426,43 @@ mod tests {
 		assert!(path.is_file());
 		let again = PluginCatalog::load_or_default(&path);
 		assert_eq!(again.blocked().count(), 0);
+	}
+
+	#[test]
+	fn old_scans_are_invalidated_without_retrying_blocked_files() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("plugins.json");
+		let plugin = dir.path().join("old.clap");
+		let blocked = dir.path().join("blocked.clap");
+		std::fs::write(&plugin, b"old").unwrap();
+		std::fs::write(&blocked, b"blocked").unwrap();
+		let mut old = CacheFile {
+			version: 2,
+			..CacheFile::default()
+		};
+		old.files.insert(
+			plugin.clone(),
+			ScannedFile {
+				stamp: FileStamp::of(&plugin).unwrap(),
+				plugins: vec![],
+			},
+		);
+		old.blocked.insert(
+			blocked.clone(),
+			BlockedPlugin {
+				path: blocked.clone(),
+				reason: "crash".into(),
+				stamp: FileStamp::of(&blocked).unwrap(),
+			},
+		);
+		std::fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
+		let current = PluginCatalog::load_or_default(&path);
+		assert!(current.data.files.is_empty());
+		assert_eq!(current.data.blocked, old.blocked);
+		current.save().unwrap();
+		let persisted: CacheFile = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+		assert_eq!(persisted.version, PluginCatalog::CACHE_VERSION);
+		assert_eq!(persisted.blocked, old.blocked);
 	}
 
 	#[test]

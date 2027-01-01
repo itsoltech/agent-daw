@@ -1,7 +1,10 @@
-//! `set_modulators`: LFOs and envelope followers on built-in device parameters.
+//! `set_modulators`: LFOs and envelope followers on device parameters.
 
-use cadenza_core::{DeviceId, ModulatorId, TrackId};
-use cadenza_model::{Command, ModTarget, Modulator, ModulatorKind, SidechainSource};
+use std::collections::BTreeMap;
+
+use cadenza_core::{DeviceId, ModulatorId, ParamAddress, TrackId};
+use cadenza_model::{Command, Device, ModTarget, Modulator, ModulatorKind, SidechainSource};
+use cadenza_plugin_host::{PluginCatalog, PluginDescriptor, PluginParam};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -19,7 +22,10 @@ pub struct ModulatorArg {
 	/// own_input|sidechain, attack_ms, release_ms, gain_db).
 	#[serde(flatten)]
 	pub kind: ModulatorKind,
-	/// Parameters it moves: `{param, depth}` with depth -1..1 of the param's range.
+	/// Moves each parameter by a depth of -1..1 times its plain value range.
+	/// Use a built-in id or an exposed continuous automatable plugin control
+	/// (decimal id, unique name or module/name). For a restored plugin state
+	/// set the target base explicitly with set_param before assigning it.
 	#[serde(default)]
 	pub targets: Vec<ModTarget>,
 }
@@ -29,7 +35,7 @@ pub struct SetModulatorsArgs {
 	/// Track holding the device; omit for a master insert.
 	#[serde(default)]
 	pub track_id: Option<TrackId>,
-	/// A built-in device (instrument or insert).
+	/// Instrument or insert, either built-in or a scanned plugin.
 	pub device_id: DeviceId,
 	/// Every modulator of the device (replaces the previous ones); [] removes them.
 	pub modulators: Vec<ModulatorArg>,
@@ -43,6 +49,167 @@ pub struct SetModulatorsArgs {
 pub struct SetModulatorsOutput {
 	/// The device's modulators now, one line each.
 	pub modulators: Vec<String>,
+}
+
+fn verified_plugin<'a>(
+	device: &Device,
+	catalog: Option<&'a PluginCatalog>,
+) -> Result<&'a PluginDescriptor, McpError> {
+	catalog
+		.and_then(|catalog| crate::convert::plugin_ref_of(device, catalog))
+		.ok_or_else(|| {
+			McpError::Invalid(format!(
+				"cannot verify plugin '{}', scan or relink it before assigning modulation",
+				device.name
+			))
+		})
+}
+
+fn plugin_target<'a>(desc: &'a PluginDescriptor, key: &str) -> Result<&'a PluginParam, McpError> {
+	let key = key.trim();
+	let p = crate::convert::resolve_plugin_param(desc, key)?;
+	// A stale saved id must never silently become another control's display name.
+	if key.bytes().all(|c| c.is_ascii_digit()) && key != p.id {
+		return Err(McpError::Invalid(format!(
+			"plugin parameter id '{key}' is unavailable"
+		)));
+	}
+	if key.contains('/') {
+		let path = key.to_lowercase();
+		let matches: Vec<_> = desc
+			.params
+			.iter()
+			.filter(|other| {
+				format!("{}/{}", crate::convert::module_path(other), other.name).to_lowercase()
+					== path
+			})
+			.take(8)
+			.map(|p| p.id.as_str())
+			.collect();
+		if matches.len() > 1 {
+			return Err(McpError::AmbiguousParam {
+				device: crate::convert::plugin_device_id(desc),
+				param: key.to_owned(),
+				candidates: matches.join(", "),
+			});
+		}
+	}
+	Ok(p)
+}
+
+/// Reset one canonical parameter. Preserve a modulated plugin's explicit base
+/// even after a state capture, where removing it would expose an unknown value.
+pub fn reset_param_command(
+	device: &Device,
+	track: Option<TrackId>,
+	param: &str,
+	catalog: Option<&PluginCatalog>,
+) -> Result<Command, McpError> {
+	let address = ParamAddress::device(track, device.id, param);
+	if device.is_plugin()
+		&& device
+			.modulators
+			.iter()
+			.flat_map(|m| &m.targets)
+			.any(|t| t.param == param)
+	{
+		let value = verified_plugin(device, catalog)?
+			.modulation_base(param, None, false)
+			.map_err(|reason| {
+				McpError::Invalid(format!(
+					"cannot reset '{param}' on '{}': {reason}",
+					device.name
+				))
+			})?;
+		Ok(Command::SetParam { address, value })
+	} else {
+		Ok(Command::ResetParam { address })
+	}
+}
+
+/// Resolve target names and validate the whole assignment before mutating
+/// anything. Shared with the parameter inspector and preset recall. Pin the
+/// initial base of a fresh plugin in the same undo step so subsequent opaque
+/// state captures cannot change it to a transient modulated value.
+pub fn modulation_command(
+	device: &Device,
+	track: Option<TrackId>,
+	mut modulators: Vec<Modulator>,
+	catalog: Option<&PluginCatalog>,
+) -> Result<Command, McpError> {
+	let mut defaults = BTreeMap::new();
+	if let Some(builtin) = device.builtin_id() {
+		let info = cadenza_dsp::device_info(builtin).ok_or_else(|| McpError::UnknownDevice {
+			id: builtin.to_string(),
+			role: "device",
+			available: cadenza_dsp::registry()
+				.iter()
+				.map(|d| d.id)
+				.collect::<Vec<_>>()
+				.join(", "),
+		})?;
+		for (i, m) in modulators.iter().enumerate() {
+			for t in &m.targets {
+				if !info.can_automate(&t.param) {
+					return Err(McpError::Invalid(format!(
+						"{} changes processing latency and cannot be modulated",
+						t.param
+					)));
+				}
+				if info.param_index(&t.param).is_none() {
+					return Err(McpError::UnknownParam {
+						device: format!("{} (modulator {i})", device.name),
+						param: t.param.clone(),
+						available: info
+							.params
+							.iter()
+							.map(|p| p.id)
+							.collect::<Vec<_>>()
+							.join(", "),
+					});
+				}
+			}
+		}
+	} else if !modulators.is_empty() {
+		// A missing plugin may still have its assignments cleared.
+		let desc = verified_plugin(device, catalog)?;
+		for t in modulators.iter_mut().flat_map(|m| &mut m.targets) {
+			let p = plugin_target(desc, &t.param)?;
+			let explicit = device.params.get(&p.id).copied();
+			let base = desc
+				.modulation_base(&p.id, explicit, device.state.is_some())
+				.map_err(|reason| {
+					McpError::Invalid(format!(
+						"cannot modulate '{}' (id {}) on '{}': {reason}",
+						p.name, p.id, device.name
+					))
+				})?;
+			t.param.clone_from(&p.id);
+			if explicit.is_none() {
+				defaults.insert(p.id.clone(), base);
+			}
+		}
+	}
+	let set = Command::SetModulators {
+		track,
+		device: device.id,
+		modulators,
+	};
+	if defaults.is_empty() {
+		return Ok(set);
+	}
+	let mut commands: Vec<_> = defaults
+		.into_iter()
+		.map(|(id, value)| Command::SetParam {
+			address: ParamAddress::device(track, device.id, id),
+			value,
+		})
+		.collect();
+	commands.push(set);
+	Ok(Command::Batch {
+		label: "Edit modulation".into(),
+		commands,
+	})
 }
 
 pub fn set_modulators(
@@ -62,58 +229,21 @@ pub fn set_modulators(
 					.map_or_else(|| "the master".to_string(), |t| format!("track {t}"))
 			))
 		})?;
-	let Some(builtin) = device.builtin_id() else {
-		return Err(McpError::Invalid(format!(
-			"device '{}' is a plugin; only built-in devices can be modulated (automate plugin \
-			 parameters with set_automation instead)",
-			device.name
-		)));
-	};
-	let info = cadenza_dsp::device_info(builtin).ok_or_else(|| McpError::UnknownDevice {
-		id: builtin.to_string(),
-		role: "device",
-		available: cadenza_dsp::registry()
-			.iter()
-			.map(|d| d.id)
-			.collect::<Vec<_>>()
-			.join(", "),
-	})?;
-	let mut modulators = Vec::with_capacity(args.modulators.len());
-	for (i, m) in args.modulators.into_iter().enumerate() {
-		for t in &m.targets {
-			if !info.can_automate(&t.param) {
-				return Err(McpError::Invalid(format!(
-					"{} changes processing latency and cannot be modulated",
-					t.param
-				)));
-			}
-			if info.param_index(&t.param).is_none() {
-				return Err(McpError::UnknownParam {
-					device: format!("{} (modulator {i})", device.name),
-					param: t.param.clone(),
-					available: info
-						.params
-						.iter()
-						.map(|p| p.id)
-						.collect::<Vec<_>>()
-						.join(", "),
-				});
-			}
-		}
-		let id =
-			m.id.or_else(|| device.modulators.get(i).map(|old| old.id))
-				.unwrap_or_default();
-		modulators.push(Modulator {
-			id,
+	let catalog = (device.is_plugin() && !args.modulators.is_empty()).then(|| session.plugins());
+	let modulators = args
+		.modulators
+		.into_iter()
+		.enumerate()
+		.map(|(i, m)| Modulator {
+			id: m
+				.id
+				.or_else(|| device.modulators.get(i).map(|old| old.id))
+				.unwrap_or_default(),
 			kind: m.kind,
 			targets: m.targets,
-		});
-	}
-	let set = Command::SetModulators {
-		track: args.track_id,
-		device: args.device_id,
-		modulators,
-	};
+		})
+		.collect();
+	let set = modulation_command(&device, args.track_id, modulators, catalog.as_deref())?;
 	let command = match args.sidechain_track_id {
 		Some(track) => Command::Batch {
 			label: "Edit modulation".into(),
@@ -145,6 +275,29 @@ pub fn set_modulators(
 mod tests {
 	use super::*;
 	use cadenza_model::{Device, Track, TrackKind};
+
+	#[test]
+	fn modulation_does_not_retarget_stale_ids_or_ambiguous_paths() {
+		let mut desc: PluginDescriptor = serde_json::from_value(serde_json::json!({
+			"format":"clap", "id":"fixture", "name":"Gain", "vendor":"", "version":"1",
+			"path":"gain.clap", "role":"effect", "description":"", "features":[],
+			"audio_inputs":2, "audio_outputs":2, "note_input":false, "latency_samples":0,
+			"params":[{"id":"7", "name":"Gain", "module":"Mix", "min":0, "max":1,
+				"default":0.5, "stepped":false, "automatable":true}]
+		}))
+		.unwrap();
+		assert_eq!(plugin_target(&desc, "mix/gain").unwrap().id, "7");
+		let mut second = desc.params[0].clone();
+		second.id = "8".into();
+		desc.params.push(second);
+		assert!(matches!(
+			plugin_target(&desc, "Mix/Gain"),
+			Err(McpError::AmbiguousParam { .. })
+		));
+		desc.params[1].name = "9".into();
+		assert!(plugin_target(&desc, "9").is_err());
+		assert_eq!(plugin_target(&desc, "8").unwrap().name, "9");
+	}
 
 	#[test]
 	fn set_modulators_validates_params_and_reports_compactly() {

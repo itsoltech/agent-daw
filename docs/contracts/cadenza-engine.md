@@ -74,7 +74,7 @@ in the app's Audio settings status). Surge XT stress test:
 Plugin state is captured explicitly (MCP `capture_plugin_state`, automatically on `save_project`,
 and after loading a plugin preset) from a fresh instance, then stored with `SetDeviceState`.
 MCP preset tools: `list_presets { category, query }` (the tool, `list_presets_tool`, drops descriptions
-from long unfiltered lists)/`load_preset` (Batch with `SetModulators` for built-ins; reports `modulators`)/
+from long unfiltered lists)/`load_preset` (restores compatible user modulation for built-ins and plugins)/
 `save_preset` (user presets keep modulators; `DeviceSpec.preset` starts a built-in on a factory preset in
 create_track/insert_device, `convert::find_factory_preset` suggests close names; `get_device_info`
 groups names per category) (user presets in
@@ -84,7 +84,7 @@ VST3 `IUnitInfo` program lists (phase 19a, `Vst3Plugin::program_lists`: each lis
 `kIsProgramChange` parameter of the unit using it; keys `vst3-program:<param>:<i>:<count>`,
 category = list name; loading sets the controller's parameter and sends it to the processor
 in a zero-sample process call; lists no parameter selects are skipped). Descriptors carry `sidechain_channels` and `aux_outputs` (catalog
-cache v2: older caches are rescanned).
+cache v3 clears older descriptors for rescan and keeps the crash blocklist).
 Plugin editors (phase 11, `cadenza_plugin_host::editor`): the GUI lives in the process that owns
 the instance, on its `cadenza-plugin-main` thread, which is also the plugins' event loop (poll on
 a wake-up pipe + the X11 connection + plugin fds; CLAP timer-support/posix-fd-support, VST3
@@ -223,8 +223,16 @@ extra smoothing (32-sample steps, the built-ins smooth params). Modulator edits 
 `DeviceProbe::modulation()` publishes each modulator's value for each probed device. Tests:
 `tests/modulation.rs` (LFO in an offline render, follower level, offline == realtime), `no_alloc`.
 MCP `set_modulators { track_id, device_id, modulators: [{type, ..., targets}], sidechain_track_id? }`
-(`tools::modulation`: params checked against the registry, ids kept by position, optional
+(`tools::modulation` checks the registry or scanned plugin descriptor, keeps IDs by position, optional
 sidechain in the same Batch) -> `{modulators: [lines]}`.
+Plugin modulation requires continuous, writable, automatable controls with stable IDs.
+An opaque state needs an explicit base value. Native edits and automation update that base.
+
+Audio gain regions follow the source through trims and the time map of the playing note render.
+`apply_clip_gains` bakes the gains before reverse, pitch or stretch operations create a new file.
+`export::print_master` processes the lead-in before writing the selected frames. The MCP
+`print_mix` tool attaches the resulting WAV to a muted track in one undo step.
+
 MCP controllers (`tools::controllers`): `set_controller_events { clip_id, controller, events:
 [{beat, value}], replace? }`, `draw_controller_curve { clip_id, controller, start_beat, end_beat,
 from, to, shape: linear|exponential|logarithmic|sine, cycles?, resolution_beats? }` (replaces

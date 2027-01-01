@@ -1,4 +1,4 @@
-//! The MOD section of a built-in device's editor (LFOs and envelope followers) and the
+//! The MOD section of a device's editor (LFOs and envelope followers) and the
 //! glue that lets every kit knob take modulation: drop a modulator's handle on a knob
 //! (or right-click it → "Modulate with ▸"), drag the teal ring to set the depth,
 //! Alt+click the ring to remove it. Every gesture is one `SetModulators` step
@@ -9,7 +9,7 @@ use cadenza_dsp::{DeviceInfo, ParamInfo};
 use cadenza_model::modulation::{
 	ATTACK_MS_RANGE, GAIN_DB_RANGE, MAX_MODULATORS, RATE_HZ_RANGE, RELEASE_MS_RANGE, SYNC_STEPS,
 };
-use cadenza_model::{Device, EnvelopeSource, LfoShape, ModulatorKind, Retrigger};
+use cadenza_model::{Command, Device, EnvelopeSource, LfoShape, ModulatorKind, Retrigger};
 use egui::{
 	Align2, CornerRadius, Id, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui,
 	UiBuilder, pos2, vec2,
@@ -129,6 +129,32 @@ pub fn knob_ring(
 	Some(ModRingPaint { lo, hi, now, hot })
 }
 
+/// Assigning a plugin target must capture the same stable base as set_modulators.
+/// Removing stale assignments remains possible without a new scan.
+fn apply_assignment(state: &mut AppState, r: DeviceRef, cmd: Command) {
+	if state.device(r).is_some_and(Device::is_plugin)
+		&& let Command::SetModulators { modulators, .. } = cmd
+	{
+		let catalog = state.catalog();
+		let Some(device) = state.device(r) else {
+			return;
+		};
+		match cadenza_mcp::tools::modulation::modulation_command(
+			device,
+			r.track,
+			modulators,
+			Some(&catalog),
+		) {
+			Ok(command) => {
+				state.apply(command);
+			}
+			Err(e) => state.notices.error(e.to_string()),
+		}
+	} else {
+		state.apply(cmd);
+	}
+}
+
 /// Acts on a knob's modulation gestures: a modulator dropped on the dial, the ring
 /// dragged (depth of the selected modulator, else the first one on it) or Alt+clicked
 /// (removes it).
@@ -146,7 +172,7 @@ pub fn knob_gestures(
 			.and_then(|d| m::assign(d, r, p.index, param))
 	{
 		select(&dial.ctx, r.device, p.index);
-		state.apply(cmd);
+		apply_assignment(state, r, cmd);
 	}
 	let Some(ring) = ring else {
 		return;
@@ -217,7 +243,11 @@ pub fn modulate_menu(ui: &mut Ui, state: &mut AppState, r: DeviceRef, param: &st
 				};
 				if let Some(cmd) = cmd {
 					select(ui.ctx(), r.device, i);
-					state.apply(cmd);
+					if on {
+						state.apply(cmd);
+					} else {
+						apply_assignment(state, r, cmd);
+					}
 				}
 				ui.close();
 			}
@@ -238,7 +268,7 @@ pub fn modulate_menu(ui: &mut Ui, state: &mut AppState, r: DeviceRef, param: &st
 						select(ui.ctx(), r.device, index);
 						ui.ctx()
 							.data_mut(|x| x.insert_temp(open_id(r.device), true));
-						state.apply(cmd);
+						apply_assignment(state, r, cmd);
 					}
 				}
 				ui.close();
@@ -311,17 +341,19 @@ pub fn section(ui: &mut Ui, state: &mut AppState, r: DeviceRef, info: &DeviceInf
 	} else {
 		tr("Drag a handle onto a knob · drag the teal ring for depth · Alt+click removes")
 	};
-	p.text(
-		pos2(header.right() - 10.0, header.center().y),
-		Align2::RIGHT_CENTER,
-		hint,
-		theme::small(),
-		if dragging {
-			theme::MOD_TEXT
-		} else {
-			theme::TEXT_FAINT
-		},
-	);
+	if !device.is_plugin() {
+		p.text(
+			pos2(header.right() - 10.0, header.center().y),
+			Align2::RIGHT_CENTER,
+			hint,
+			theme::small(),
+			if dragging {
+				theme::MOD_TEXT
+			} else {
+				theme::TEXT_FAINT
+			},
+		);
+	}
 	if rect.height() <= HEADER_H + 1.0 || !is_open(&ctx, &device) {
 		return;
 	}
@@ -386,7 +418,11 @@ fn card(
 		if handle.clicked() || handle.drag_started() {
 			select(&ctx, r.device, index);
 		}
-		handle.on_hover_text(tr("Drag onto a knob to modulate it"));
+		handle.on_hover_text(if device.is_plugin() {
+			tr("Drag onto a continuous parameter to modulate it")
+		} else {
+			tr("Drag onto a knob to modulate it")
+		});
 		value_bar(ui, modulator.is_lfo(), value);
 		ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
 			if ui

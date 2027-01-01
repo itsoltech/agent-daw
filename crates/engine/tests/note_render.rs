@@ -71,6 +71,7 @@ fn edited_clips_play_their_render_offline_and_live() {
 	direct.content = ClipContent::Audio {
 		file: path,
 		offset_seconds: 0.0,
+		gain_regions: vec![],
 		gain_db: 0.0,
 		fade_in: None,
 		fade_out: None,
@@ -161,4 +162,38 @@ fn edited_clips_play_their_render_offline_and_live() {
 		.push(Clip::audio("voice", beats(0.0), beats(end), &wav));
 	let as_recorded = cadenza_engine::render_offline(&project(vec![t]), &opts(end)).unwrap();
 	assert_eq!(max_diff(&original, &as_recorded), 0.0);
+
+	// A later timing edit moves a previously applied source gain with the
+	// recording. Check both edges against the same resynthesis without gain.
+	let mut moved = p.clone();
+	let ClipContent::Audio { notes: Some(e), .. } = &mut moved.tracks[0].clips[0].content else {
+		unreachable!()
+	};
+	for n in &mut e.notes {
+		n.time = Some(cadenza_model::NoteSpan {
+			start: n.start + 0.125,
+			end: n.end + 0.125,
+		});
+	}
+	let start = e.notes[0].core_start;
+	let dry = cadenza_engine::render_offline(&moved, &opts(end)).unwrap();
+	assert!(note_render::pending(&moved).is_empty());
+	let ClipContent::Audio { gain_regions, .. } = &mut moved.tracks[0].clips[0].content else {
+		unreachable!()
+	};
+	gain_regions.push(cadenza_model::ClipGainRegion {
+		start_seconds: start,
+		end_seconds: start + 0.06,
+		gain_db: -12.0,
+		ramp_seconds: 0.0,
+	});
+	let wet = cadenza_engine::render_offline(&moved, &opts(end)).unwrap();
+	let from = ((start + 0.125) * f64::from(SR)).round() as usize;
+	let to = from + 2880;
+	assert!(peak(&dry.left[from..to]) > 0.001);
+	assert_eq!(dry.left[..from], wet.left[..from]);
+	assert_eq!(dry.left[to..], wet.left[to..]);
+	for i in from..to {
+		assert!((wet.left[i] - dry.left[i] * cadenza_core::db_to_gain(-12.)).abs() < 1e-6);
+	}
 }
