@@ -429,6 +429,48 @@ async fn edits_stream_and_share_a_thread_until_clear() {
 }
 
 #[tokio::test]
+async fn arrangement_advice_reads_the_matching_guide_without_an_edit() {
+	if !in_fixture("arrangement_advice_reads_the_matching_guide_without_an_edit").await {
+		return;
+	}
+	let (mut agent, session, ctx) = fixture("arrangement");
+	let mut project = Project::new("Verse");
+	let mut track = Track::new("Pulse", TrackKind::Instrument);
+	track.clips.push(
+		Clip::midi("Beat", Tick::ZERO, Tick::from_beats(4.0)).with_notes([Note::new(
+			36,
+			Tick::ZERO,
+			Tick::from_beats(0.5),
+			0.8,
+		)]),
+	);
+	project.tracks.push(track);
+	session
+		.lock()
+		.unwrap()
+		.reset(Document::new(project.clone()), None);
+	for (intent, guide) in [
+		("The whole verse feels like one long loop.", "G040"),
+		("The keys are drowning out the vocal.", "G041"),
+		("Where could the beat drop out before the hook?", "G042"),
+		("What could answer the lead between lines?", "G043"),
+		("The second hook needs a change.", "G044"),
+		("How does the reference build energy into the hook?", "G045"),
+	] {
+		let result = agent
+			.run_request(intent, &ctx, &NullObserver, &CancelToken::new())
+			.await
+			.unwrap();
+		assert_eq!(result.status, RequestStatus::Completed);
+		assert_eq!(result.final_message.as_deref(), Some(guide));
+		assert!(!result.edited);
+		let session = session.lock().unwrap();
+		assert_eq!(session.document().project(), &project);
+		assert!(session.document().history_labels().is_empty());
+	}
+}
+
+#[tokio::test]
 async fn explain_allows_inspection_and_rejects_edits() {
 	if !in_fixture("explain_allows_inspection_and_rejects_edits").await {
 		return;

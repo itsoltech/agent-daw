@@ -71,6 +71,40 @@ fn production_questions_surface_a_relevant_technique_or_decision_guide() {
 }
 
 #[test]
+fn vocal_arrangement_queries_find_the_guide_and_its_exercise() {
+	for (query, guide, exercise) in [
+		("monotonous rap verse", "G040", "P109"),
+		("hip hop arrangement", "G040", "P109"),
+		("rap vocal pocket", "G041", "P110"),
+		("beat dropout before hook", "G042", "P111"),
+		("call and response ad libs", "G043", "P112"),
+		("second hook variation", "G044", "P113"),
+		("reference energy contrast", "G045", "P114"),
+	] {
+		for (kind, expected) in [
+			(None, guide),
+			(Some(Kind::Guide), guide),
+			(Some(Kind::Prompt), exercise),
+		] {
+			let hits = top_three(query, kind);
+			assert!(
+				hits.iter().any(|id| id == expected),
+				"{query:?} {kind:?}: expected {expected}, got {hits:?}"
+			);
+		}
+		let card = get(GetArgs {
+			id: exercise.into(),
+		})
+		.unwrap();
+		assert!(
+			card["review"].as_str().unwrap().contains(guide),
+			"{exercise}"
+		);
+		assert!(card.get("round").is_none());
+	}
+}
+
+#[test]
 fn filtered_search_leads_to_usable_examples_and_guidance() {
 	for (kind, query, expected) in [
 		(Kind::Prompt, "producer chat song sketch", "P108"),

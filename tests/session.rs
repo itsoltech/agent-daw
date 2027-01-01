@@ -357,6 +357,66 @@ fn knowledge_cli_and_stdio_work_without_opening_a_session() {
 }
 
 #[test]
+fn knowledge_cli_and_stdio_read_the_verse_guide_without_editing_the_project() {
+    let s = Studio::new();
+    s.ok(&[
+        "project", "new", "Verse", "--tempo", "120", "--meter", "4/4",
+    ]);
+    s.ok(&[
+        "apply",
+        "--atomic",
+        "--op",
+        "track add Pulse --type midi",
+        "--op",
+        "midi clip add @t1 --length 4 --note 48,0,1,90 --note 48,2,0.5,75",
+    ]);
+    let project = || (s.ok(&["snapshot"]), s.ok(&["inspect", "@c1", "--notes"]));
+    let before = project();
+
+    let query = "monotonous rap verse";
+    let search = s.ok(&["knowledge", "search", query, "--kind=guide", "--limit=3"]);
+    assert_eq!(search["changed"], false);
+    let results = search["data"]["results"].as_array().unwrap();
+    assert!(results.len() <= 3);
+    assert!(results.iter().all(|hit| hit["kind"] == "guide"));
+    let index = results
+        .iter()
+        .position(|hit| hit["id"] == "G040")
+        .expect("expected G040 among the top three guides");
+    let hit = &results[index];
+    assert!(hit.get("body").is_none());
+    let entry = s.ok(&["knowledge", "get", hit["id"].as_str().unwrap()]);
+    assert_eq!(entry["changed"], false);
+    let data = &entry["data"];
+    assert_eq!(data["id"], hit["id"]);
+    assert!(data["body"].is_string());
+    assert!(data.get("round").is_none());
+    assert_eq!(project(), before);
+
+    with_mcp(&s, |rpc| {
+        let found = rpc(
+            2,
+            "tools/call",
+            json!({
+                "name":"daw_knowledge_search",
+                "arguments":{"query":query,"kind":"guide","limit":3}
+            }),
+        );
+        assert_ne!(found["isError"], true);
+        assert_eq!(found["structuredContent"], search);
+        let id = &found["structuredContent"]["data"]["results"][index]["id"];
+        let fetched = rpc(
+            3,
+            "tools/call",
+            json!({"name":"daw_knowledge_get","arguments":{"id":id}}),
+        );
+        assert_ne!(fetched["isError"], true);
+        assert_eq!(fetched["structuredContent"], entry);
+    });
+    assert_eq!(project(), before);
+}
+
+#[test]
 fn knowledge_terminal_reads_the_full_entry_only_on_get() {
     let s = Studio::new();
     let home = s.0.path().join("unused");
