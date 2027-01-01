@@ -53,8 +53,7 @@ jobs:
           if len(incomplete) != 1:
               raise SystemExit(0)
           job = incomplete[0]
-          allowed = {"macOS (clippy, test; x86_64 check)", "build (macos-15, macos)",
-                     "sign-macos", "verify (macos-15, macos, target)"}
+          allowed = {"macOS (clippy, test; x86_64 check)", "build (macos-15, macos)", "sign-macos"}
           if (job["name"] not in allowed or job["labels"] != ["macos-15"]
                   or job["conclusion"] != "cancelled" or job["runner_id"] or job["steps"]):
               raise SystemExit(0)

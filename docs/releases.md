@@ -1,6 +1,6 @@
 # Wydania Agent DAW
 
-[Workflow Release](../.github/workflows/release.yml) przygotowuje paczki tylko raz. Ręczne uruchomienie `signed` tworzy i podpisuje gotowe pliki. Tag uruchamia na Linuksie sprawdzenie i publikację tych samych plików. **Przed zatwierdzeniem środowisk sprawdź SHA i wykonywane skrypty.** Chroń zmiany workflow na `main` i ogranicz tworzenie, przenoszenie oraz usuwanie tagów `agent-daw-v*` do osób wydających program.
+[Workflow Release](../.github/workflows/release.yml) kompiluje program raz na każdą architekturę. Ręczne uruchomienie `signed` tworzy i podpisuje gotowe pliki. Tag uruchamia na Linuksie sprawdzenie i publikację tych samych plików. **Przed zatwierdzeniem środowisk sprawdź SHA i wykonywane skrypty.** Chroń zmiany workflow na `main` i ogranicz tworzenie, przenoszenie oraz usuwanie tagów `agent-daw-v*` do osób wydających program.
 
 | Uruchomienie Release | Podpisy | Wynik |
 | --- | --- | --- |
@@ -11,9 +11,15 @@
 ## Kolejne wydanie
 
 1. Ustaw nową wersję w sekcji `[package]` głównego `Cargo.toml`, zaktualizuj `Cargo.lock` i przygotuj opis w `docs/releases/<wersja>.md`. Po scaleniu do `main` od razu wybierz **Actions → Release → Run workflow → main → signed**. Z terminala użyj `gh workflow run release.yml -R itsoltech/agent-daw --ref main -f mode=signed`.
-2. Kompilacja paczek może trwać równolegle z CI. Zadanie `check-ci` czeka do 90 minut na udany przebieg CI wywołany przez push na ten sam commit. Po nim zatwierdź `release-windows` i `release-macos`, a po testach gotowych paczek zatwierdź `release-updates`. Poświadczenia są dostępne tylko w osobnych zadaniach podpisywania.
+2. Kompilacja i testy paczek mogą trwać równolegle z CI. Zadanie `check-ci` czeka do 90 minut na udany przebieg CI wywołany przez push na ten sam commit. Po nim zatwierdź `release-windows` i `release-macos`. Gdy oba zadania sprawdzą podpisane paczki, `checksums` przygotuje manifest. Zatwierdź wtedy `release-updates`.
 3. Po sukcesie sprawdź artefakty `agent-daw-*` z tego przebiegu. Są to pliki przeznaczone do publikacji. Artefakty publicznego repozytorium mogą pobierać zalogowani użytkownicy. Pośrednie `inputs-*` są przechowywane przez jeden dzień.
 4. Upewnij się, że `main` nadal wskazuje sprawdzony commit. Utwórz na nim i wypchnij tylko nowy tag, np. `agent-daw-v1.2.3` dla wersji `1.2.3`. Tagi `v0.1.0` i `v0.2.0` należą do historii projektu Cadenza. Nie przesuwaj opublikowanych tagów.
+
+## Testy podczas kompilacji
+
+Zadanie `build` uruchamia CLI i edytor z rozpakowanych archiwów Linuksa i Windows oraz z obrazu DMG podpisanego ad hoc. Testy odbywają się na maszynach kompilujących, bez dostępu do certyfikatów. Błąd zatrzymuje wydanie przed podpisywaniem.
+
+W trybie `preview` testowane paczki trafiają bezpośrednio do artefaktów. W trybie `signed` Windows i macOS przekazują do podpisania wyłącznie oryginalne pliki wykonywalne. Zadania podpisujące sprawdzają docelowe paczki przed wysłaniem. Program nie jest ponownie uruchamiany po podpisaniu. Dzięki temu wydanie nie czeka na kolejne maszyny Windows i macOS.
 
 ## Pierwsze uruchomienie
 
@@ -55,7 +61,7 @@ python3 packaging/apple-signing-input.py "/ścieżka/Developer ID.p12" "/ścież
 
 Skrypt wymaga Pythona 3.9 lub nowszego i OpenSSL. Sprawdza format plików i prosi o hasło w terminalu. Nadpisuje tylko `MACOS_CERTIFICATE_P12_BASE64`, `MACOS_CERTIFICATE_PASSWORD` i `APPLE_API_KEY_P8_BASE64` bezpośrednio przez `gh secret set`. GitHub CLI szyfruje wartości lokalnie. Sprawdź kompletność wszystkich sześciu nazw po zakończeniu, zwłaszcza jeśli operacja została przerwana. Dopiero podpisana próba sprawdza zgodność z identyfikatorami Apple.
 
-Zadanie macOS importuje certyfikat do tymczasowego pęku kluczy. Podpisuje oba programy z hardened runtime, znacznikiem czasu i uprawnieniami do wejścia audio oraz ładowania zewnętrznych wtyczek. Apple sprawdza aplikację i DMG oddzielnie. Po akceptacji każdego zgłoszenia workflow dołącza potwierdzenie i weryfikuje je. Na koniec sprawdza Gatekeeper i obie architektury. Każda próba używa nowego runnera. Testy uruchamiają binaria na innych maszynach, bez dostępu do danych podpisujących.
+Zadanie macOS importuje certyfikat do tymczasowego pęku kluczy. Podpisuje oba programy z hardened runtime, znacznikiem czasu i uprawnieniami do wejścia audio oraz ładowania zewnętrznych wtyczek. Apple sprawdza aplikację i DMG oddzielnie. Po akceptacji każdego zgłoszenia workflow dołącza potwierdzenie i weryfikuje je. Na koniec sprawdza Gatekeeper i obie architektury.
 
 ## Podpis aktualizacji
 

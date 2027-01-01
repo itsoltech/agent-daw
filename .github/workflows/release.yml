@@ -108,13 +108,32 @@ jobs:
           for arch in aarch64 x86_64; do
             cargo build --release --locked --bins -p agent-daw --features desktop,stretch,mp3 --target "$arch-apple-darwin"
           done
-      - if: runner.os == 'Linux'
+      # Exercise packaged binaries here, on runners without signing access.
+      # For signed releases only the original compiler outputs go to the signers.
+      - name: Package and test Windows ZIP before signing
+        if: runner.os == 'Windows'
+        run: |
+          ./packaging/windows/package.ps1 -Version $env:VERSION -BinDir target/x86_64-pc-windows-msvc/release -OutDir dist
+          $name = "agent-daw-$env:VERSION-windows-x86_64"
+          Expand-Archive -LiteralPath "dist/$name.zip" -DestinationPath $env:RUNNER_TEMP
+          ./tests/platform/windows.ps1 -Folder "$env:RUNNER_TEMP/$name"
+      - name: Test the ad hoc macOS disk image before signing
+        if: runner.os == 'macOS'
+        run: |
+          bash packaging/macos/package.sh "$VERSION" dist
+          mount="$RUNNER_TEMP/agent-daw-dmg"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" dist/*.dmg
+          trap 'hdiutil detach "$mount"' EXIT
+          codesign --verify --deep --strict "$mount/Agent DAW.app"
+          python tests/platform/smoke.py --bin "$mount/Agent DAW.app/Contents/MacOS/agent-daw"
+          python tests/platform/gui.py --bin "$mount/Agent DAW.app/Contents/MacOS/agent-daw"
+      - if: runner.os == 'Linux' || needs.plan.outputs.signed == 'false'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: agent-daw-linux
+          name: agent-daw-${{ matrix.platform }}
           path: dist/agent-daw-*
           if-no-files-found: error
-      - if: runner.os == 'Windows'
+      - if: runner.os == 'Windows' && needs.plan.outputs.signed == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: inputs-windows
@@ -123,7 +142,7 @@ jobs:
             target/x86_64-pc-windows-msvc/release/agent-daw.exe
             target/x86_64-pc-windows-msvc/release/agent-daw-gui.exe
           if-no-files-found: error
-      - if: runner.os == 'macOS'
+      - if: runner.os == 'macOS' && needs.plan.outputs.signed == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: inputs-macos
@@ -258,75 +277,14 @@ jobs:
           path: dist/agent-daw-*
           if-no-files-found: error
 
-  # Only run the packaged applications on clean machines without signing access.
-  verify:
+  # Previews come directly from build. Production consumes the two signed
+  # packages and the tested Linux build, never an unsigned preview.
+  checksums:
     needs: [plan, build, sign-windows, sign-macos]
     if: >-
       !cancelled() && needs.build.result == 'success' &&
       ((needs.plan.outputs.signed == 'true' && needs.sign-windows.result == 'success' && needs.sign-macos.result == 'success') ||
        (needs.plan.outputs.signed == 'false' && needs.sign-windows.result == 'skipped' && needs.sign-macos.result == 'skipped'))
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-2022
-            platform: windows
-            destination: target/release
-          - os: macos-15
-            platform: macos
-            destination: target
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    env:
-      VERSION: ${{ needs.plan.outputs.version }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-      - if: needs.plan.outputs.signed == 'true'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: agent-daw-${{ matrix.platform }}
-          path: dist
-      - if: needs.plan.outputs.signed == 'false'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: inputs-${{ matrix.platform }}
-          path: ${{ matrix.destination }}
-      - name: Package Windows preview
-        if: runner.os == 'Windows' && needs.plan.outputs.signed == 'false'
-        run: ./packaging/windows/package.ps1 -Version $env:VERSION -BinDir target/release -OutDir dist
-      - name: Package macOS preview
-        if: runner.os == 'macOS' && needs.plan.outputs.signed == 'false'
-        run: bash packaging/macos/package.sh "$VERSION" dist
-      - name: Test Windows ZIP
-        if: runner.os == 'Windows'
-        run: |
-          $name = "agent-daw-$env:VERSION-windows-x86_64"
-          Expand-Archive -LiteralPath "dist/$name.zip" -DestinationPath $env:RUNNER_TEMP
-          ./tests/platform/windows.ps1 -Folder "$env:RUNNER_TEMP/$name"
-      - name: Test the mounted application
-        if: runner.os == 'macOS'
-        run: |
-          mount="$RUNNER_TEMP/agent-daw-dmg"
-          hdiutil attach -nobrowse -readonly -mountpoint "$mount" dist/*.dmg
-          trap 'hdiutil detach "$mount"' EXIT
-          codesign --verify --deep --strict "$mount/Agent DAW.app"
-          python tests/platform/smoke.py --bin "$mount/Agent DAW.app/Contents/MacOS/agent-daw"
-          python tests/platform/gui.py --bin "$mount/Agent DAW.app/Contents/MacOS/agent-daw"
-      - if: needs.plan.outputs.signed == 'false'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: agent-daw-${{ matrix.platform }}
-          path: dist/agent-daw-*
-          if-no-files-found: error
-
-  checksums:
-    needs: [plan, verify]
-    if: "!cancelled() && needs.verify.result == 'success'"
     runs-on: ubuntu-24.04
     env:
       VERSION: ${{ needs.plan.outputs.version }}
