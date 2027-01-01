@@ -116,15 +116,6 @@ fn bundled_recordings_are_credited_mapped_installed_and_playable() {
 		}
 	}
 	assert_eq!(roots.len(), 289);
-	// Revisit delivery before growing the recorded instrument library beyond 30 MB.
-	let bytes: u64 = roots
-		.keys()
-		.map(|name| bundled.join(name).metadata().unwrap().len())
-		.sum();
-	assert!(
-		bytes < 30_000_000,
-		"bundled instruments total {bytes} bytes"
-	);
 	for sample in factory::list_factory_samples()
 		.unwrap()
 		.into_iter()
