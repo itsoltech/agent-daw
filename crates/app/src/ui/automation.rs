@@ -18,6 +18,7 @@ use crate::state::AppState;
 use crate::state::automation as auto;
 use crate::state::timeline::format_bbt;
 use crate::theme;
+use crate::ui::activity::{self, Target};
 
 /// Pointer distance (px) that grabs a point.
 const GRAB: f32 = 6.0;
@@ -287,6 +288,10 @@ impl AutoUi {
 			let project = state.project().clone();
 			state.view.automation.toggle(&project, None);
 		}
+		let visible = rect.intersect(p.clip_rect());
+		if visible.is_positive() {
+			activity::paint(&p, state, Target::Track(None), visible);
+		}
 	}
 
 	/// The curve and points of one lane, with point editing.
@@ -304,7 +309,7 @@ impl AutoUi {
 		let tl = state.view.timeline;
 		let x_of = |t: Tick| area.left() + tl.tick_to_x(t);
 		let tick_at = |x: f32| tl.x_to_tick(x - area.left());
-		let model = auto::points(state.project(), address);
+		let model = auto::points(activity::displayed(state), address);
 		let selected = state.view.automation.selected_in(address);
 		// Points as drawn this frame (with a running drag applied).
 		let (shown, shown_sel): (Vec<AutomationPoint>, Vec<bool>) =
@@ -724,6 +729,10 @@ impl AutoUi {
 		} else {
 			resp.context_menu(|ui| lane_menu(ui, state, address));
 		}
+		// Dragging keeps an off-screen lane alive for input.
+		if p.clip_rect().is_positive() {
+			activity::automation(&p, state, address, p.clip_rect());
+		}
 	}
 
 	/// The tempo lane (step curve of the tempo map) with its header.
@@ -767,6 +776,9 @@ impl AutoUi {
 			theme::small(),
 			theme::TEXT_FAINT,
 		);
+		if hp.clip_rect().is_positive() {
+			activity::paint(&hp, state, Target::Tempo, hp.clip_rect());
+		}
 
 		let p = ui.painter_at(rect);
 		p.rect_filled(rect, 0.0, theme::AUTO_LANE);
@@ -957,6 +969,9 @@ impl AutoUi {
 			theme::small(),
 			theme::TEXT_FAINT,
 		);
+		if hp.clip_rect().is_positive() {
+			activity::paint(&hp, state, Target::Meter, hp.clip_rect());
+		}
 
 		let p = ui.painter_at(rect);
 		p.rect_filled(rect, 0.0, theme::AUTO_LANE);

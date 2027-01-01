@@ -8,28 +8,46 @@ use egui::{
 	vec2,
 };
 
-use super::composer;
+use super::composer::{self, Icon};
 use crate::i18n::{tr, trf};
+use crate::state::ai::settings::ProviderKind;
 use crate::state::{AppState, ai::checkpoint::Checkpoint, start};
 use crate::theme;
 
 pub(super) fn bar(ui: &mut Ui, state: &mut AppState) {
 	let toolbar = Frame::new()
-		.inner_margin(Margin::symmetric(super::GUTTER, 0))
+		.inner_margin(Margin::symmetric(super::GUTTER, 4))
 		.show(ui, |ui| {
-			ui.spacing_mut().item_spacing = vec2(4., 4.);
+			ui.spacing_mut().item_spacing = vec2(2., 4.);
 			ui.spacing_mut().button_padding = vec2(6., 3.);
 			// A conversation change must also dismiss any pending restore or editor.
 			ui.push_id(("producer-work", state.ai.conversation_id()), |ui| {
-				ui.horizontal_wrapped(|ui| controls(ui, state));
-				if state.ai.work.paused && !state.ai.busy() {
-					paused(ui, state);
+				ui.allocate_ui_with_layout(
+					vec2(ui.available_width(), SIZE),
+					egui::Layout::left_to_right(egui::Align::Center),
+					|ui| controls(ui, state),
+				);
+				// Warnings must remain readable even when the request is paused.
+				if state.ai.work.paused && !state.ai.busy() && state.ai.work.changed {
+					ui.add(
+						Label::new(
+							RichText::new(tr("The project changed since you paused."))
+								.color(theme::WARNING),
+						)
+						.wrap(),
+					);
 				}
 				if let Some(notice) = &state.ai.work.notice {
 					ui.add(Label::new(super::meta(notice).color(theme::WARNING)).wrap());
 				}
 			});
 		});
+	let rect = toolbar.response.rect;
+	ui.painter().hline(
+		rect.x_range(),
+		rect.bottom(),
+		Stroke::new(1., theme::BORDER),
+	);
 	// The composer is laid out first. Only now do we know the space between
 	// its plan strip and the controls (including Pause and Stop) above history.
 	if !state.ai.work.plan.is_empty()
@@ -39,39 +57,224 @@ pub(super) fn bar(ui: &mut Ui, state: &mut AppState) {
 	}
 }
 
+const SIZE: f32 = 28.;
+
 fn controls(ui: &mut Ui, state: &mut AppState) {
-	popup(ui, "chats", tr("Chats"), |ui, list| {
-		conversations(ui, state, list)
-	});
-	popup(ui, "memory", tr("Memory"), |ui, draft| {
-		memory(ui, state, draft)
-	});
-	popup(ui, "checkpoints", tr("Checkpoints"), |ui, shelf| {
-		checkpoints(ui, state, shelf)
-	});
+	// Pick the compact variant by drawer width alone. A new task or queue
+	// entry must never move any of the project tools.
+	let chats = tr("Chats");
+	// Reserve room for two tools, the queue, a long clock and two controls.
+	let compact = ui.available_width() < 288. + composer::width(ui, chats, theme::medium(12.5));
+	popup(
+		ui,
+		"chats",
+		chats,
+		if compact {
+			Tool::Icon(Icon::Chats)
+		} else {
+			Tool::Chats
+		},
+		|ui, list| conversations(ui, state, list),
+	);
+	popup(
+		ui,
+		"memory",
+		tr("Memory"),
+		Tool::Icon(Icon::Notebook),
+		|ui, draft| memory(ui, state, draft),
+	);
+	popup(
+		ui,
+		"checkpoints",
+		tr("Checkpoints"),
+		Tool::Icon(Icon::History),
+		|ui, shelf| checkpoints(ui, state, shelf),
+	);
 	let count = state.ai.work.queue.len();
 	if count > 0 {
 		let label = trf("Queue {n}", &[("n", &count)]);
-		popup(ui, "queue", &label, |ui, ()| queue(ui, state));
+		popup(ui, "queue", &label, Tool::Queue(count), |ui, ()| {
+			queue(ui, state)
+		});
+	}
+	ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+		transport(ui, state);
+	});
+}
+
+fn clock(seconds: u64) -> String {
+	let minutes = seconds / 60;
+	let seconds = seconds % 60;
+	if minutes < 60 {
+		format!("{minutes}:{seconds:02}")
+	} else {
+		format!("{}:{:02}:{seconds:02}", minutes / 60, minutes % 60)
 	}
 }
 
-fn paused(ui: &mut Ui, state: &mut AppState) {
-	ui.horizontal(|ui| {
-		ui.label(RichText::new(tr("Paused")).color(theme::WARNING));
-		ui.add(Label::new(super::meta(&state.ai.work.request)).truncate());
+fn transport(ui: &mut Ui, state: &mut AppState) {
+	let paused = state.ai.work.paused && !state.ai.busy();
+	let (label, detail, color, disabled) = if let Some(run) = &state.ai.running {
+		let action = super::running_action(state).unwrap_or_default();
+		let time = clock(run.started.elapsed().as_secs());
+		let cost = (run.provider != ProviderKind::Codex)
+			.then(|| super::request_cost(run.cost_usd, run.estimated));
+		let mut detail = format!("{action}\n{time}");
+		let mut label = time;
+		if let Some(cost) = cost {
+			detail.push_str(&format!("\n{cost}"));
+			let both = format!("{cost}  {label}");
+			// Keep the clock visible. A clipped cost can hide the estimate
+			// qualifier, so only show it inline when the whole string fits.
+			if composer::width(ui, &both, theme::mono_medium(12.)) + 2. * SIZE + 10.
+				<= ui.available_width()
+			{
+				label = both;
+			}
+		}
+		ui.ctx().request_repaint_after(Duration::from_secs(1));
+		if run.stopping {
+			(action.to_owned(), detail, theme::TEXT_DIM, true)
+		} else {
+			(label, detail, theme::ACCENT_TEXT, false)
+		}
+	} else if paused {
+		(
+			tr("Paused").to_owned(),
+			state.ai.work.request.clone(),
+			theme::WARNING,
+			false,
+		)
+	} else {
+		return;
+	};
+	let (end, end_icon, toggle, toggle_icon) = if paused {
+		(
+			tr("Discard task"),
+			Icon::Discard,
+			tr("Resume"),
+			Icon::Resume,
+		)
+	} else {
+		(tr("Stop"), Icon::Stop, tr("Pause"), Icon::Pause)
+	};
+	let action = |ui: &mut Ui, icon: Icon, name: &str, color: Option<egui::Color32>| {
+		// Never carry a mouse press across the Pause -> Resume change.
+		ui.push_id(name, |ui| {
+			ui.add_enabled(!disabled, |ui: &mut Ui| {
+				let button = composer::target(ui, SIZE, SIZE, name);
+				let ink = composer::surface(ui, &button, false);
+				icon.paint(ui.painter(), button.rect.center(), color.unwrap_or(ink));
+				button
+			})
+		})
+		.inner
+	};
+	let finish = action(ui, end_icon, end, Some(theme::ERROR)).on_hover_text(if paused {
+		end.to_owned()
+	} else {
+		format!(
+			"{end}\n{}",
+			tr("Stop at the next step; edits so far stay as one undo step")
+		)
 	});
-	if state.ai.work.changed {
-		ui.label(RichText::new(tr("The project changed since you paused.")).color(theme::WARNING));
+	let change = action(
+		ui,
+		toggle_icon,
+		toggle,
+		paused.then_some(theme::ACCENT_TEXT),
+	)
+	.on_hover_text(toggle);
+	ui.add_space(4.);
+	let font = if paused || disabled {
+		theme::medium(12.)
+	} else {
+		theme::mono_medium(12.)
+	};
+	let status = ui.add(Label::new(RichText::new(label).font(font).color(color)).truncate());
+	if !paused && !disabled {
+		status.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &detail));
+	} else {
+		ui.ctx()
+			.accesskit_node_builder(status.id, |node| node.set_description(detail.as_str()));
 	}
-	ui.horizontal_wrapped(|ui| {
-		if theme::primary_button(ui, tr("Resume")).clicked() {
-			state.producer_resume();
-		}
-		if ui.button(tr("Discard task")).clicked() {
+	status.on_hover_text(detail);
+	if finish.clicked() {
+		if paused {
 			state.producer_cancel();
+		} else {
+			state.ai.stop();
 		}
-	});
+	} else if change.clicked() {
+		if paused {
+			state.producer_resume();
+		} else {
+			state.producer_pause();
+		}
+	}
+}
+
+enum Tool {
+	Chats,
+	Icon(Icon),
+	Queue(usize),
+}
+
+impl Tool {
+	fn button(self, ui: &mut Ui, label: &str, open: bool) -> egui::Response {
+		let font = theme::medium(12.5);
+		let width = match self {
+			Self::Chats => composer::width(ui, label, font.clone()) + 30.,
+			Self::Icon(_) => SIZE,
+			Self::Queue(_) => 50.,
+		};
+		let button = composer::target(ui, width, SIZE, label);
+		let color = composer::surface(ui, &button, open);
+		let rect = button.rect;
+		let p = ui.painter();
+		match self {
+			Self::Chats => {
+				p.text(
+					rect.left_center() + vec2(8., 0.),
+					egui::Align2::LEFT_CENTER,
+					label,
+					font,
+					theme::TEXT,
+				);
+				let tip = rect.right_center() - vec2(11., 0.);
+				let dy = if open { -2. } else { 2. };
+				p.line(
+					vec![
+						tip + vec2(-4., -dy),
+						tip + vec2(0., dy),
+						tip + vec2(4., -dy),
+					],
+					Stroke::new(1.5, color),
+				);
+			}
+			Self::Icon(icon) => icon.paint(p, rect.center(), color),
+			Self::Queue(count) => {
+				Icon::Queue.paint(p, rect.left_center() + vec2(13., 0.), theme::ACCENT_TEXT);
+				let value = if count > 99 {
+					"99+".into()
+				} else {
+					count.to_string()
+				};
+				p.text(
+					rect.left_center() + vec2(25., 0.),
+					egui::Align2::LEFT_CENTER,
+					value,
+					font,
+					theme::ACCENT_TEXT,
+				);
+			}
+		}
+		if matches!(self, Self::Chats) || open {
+			button
+		} else {
+			button.on_hover_text(label)
+		}
+	}
 }
 
 /// Keep one temporary value for the lifetime of the open popup. Move it out of
@@ -80,11 +283,12 @@ fn popup<T: Default + Clone + Send + Sync + 'static>(
 	ui: &mut Ui,
 	key: &str,
 	label: &str,
+	tool: Tool,
 	show: impl FnOnce(&mut Ui, &mut T),
 ) {
 	let id = ui.make_persistent_id(key);
 	let open = Popup::is_id_open(ui.ctx(), id);
-	let button = ui.add(Button::new(label).selected(open));
+	let button = tool.button(ui, label, open);
 	ui.ctx()
 		.accesskit_node_builder(button.id, |node| node.set_expanded(open));
 	if !open && !button.clicked() {
@@ -529,6 +733,35 @@ mod tests {
 	fn click(h: &mut Harness<'_, AppState>, label: &str) {
 		h.get_by_label(label).click();
 		h.run_steps(4);
+	}
+
+	#[test]
+	fn elapsed_time_shows_minutes_and_hours() {
+		assert_eq!(clock(9), "0:09");
+		assert_eq!(clock(760), "12:40");
+		assert_eq!(clock(3599), "59:59");
+		assert_eq!(clock(3601), "1:00:01");
+	}
+
+	#[test]
+	fn project_tools_open_from_the_keyboard_and_escape_preserves_the_draft() {
+		let mut h = harness();
+		h.state_mut().ai.input = "Leave the hook".into();
+		for (tool, item) in [
+			("Chats", "New conversation"),
+			("Memory", "Project memory"),
+			("Checkpoints", "Create checkpoint"),
+		] {
+			h.get_by_label(tool).focus();
+			h.step();
+			h.key_press(egui::Key::Enter);
+			h.run_steps(3);
+			h.get_by_label(item);
+			h.key_press(egui::Key::Escape);
+			h.run_steps(3);
+			assert!(h.query_by_label(item).is_none());
+			assert_eq!(h.state().ai.input, "Leave the hook");
+		}
 	}
 
 	#[test]

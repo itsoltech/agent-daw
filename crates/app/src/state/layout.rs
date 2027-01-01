@@ -91,8 +91,7 @@ pub struct PanelLayout {
 	/// Last panel the user interacted with: target of keyboard edits and of "maximize".
 	#[serde(skip)]
 	pub focus: Option<PanelKind>,
-	/// The AI panel stays docked in windows narrower than `CHAT_DOCK_MIN` (the "Pin" of
-	/// its overlay drawer).
+	/// Keep the AI panel open on Escape even in windows narrower than `CHAT_DOCK_MIN`.
 	pub chat_pinned: bool,
 	/// The browser overlay is open over the arrange (only in windows where the browser is
 	/// an icon rail; `browser` then says whether the rail is shown).
@@ -259,10 +258,10 @@ impl PanelLayout {
 	}
 }
 
-/// Window widths where the shell changes (design 12): below `SIDE_DOCK_MIN` the browser is
-/// an icon rail with an overlay and the inspector an overlay; below `CHAT_DOCK_MIN` the AI
-/// panel is an overlay drawer unless pinned.
+/// Below this width the browser becomes an icon rail and the inspector an overlay.
 pub const SIDE_DOCK_MIN: f32 = 1600.0;
+/// Below this width unpinned chat can be dismissed with Escape. Physical docking
+/// depends on the available workspace so a laptop can still show both editors.
 pub const CHAT_DOCK_MIN: f32 = 1800.0;
 /// Width of the browser's icon rail.
 pub const RAIL_WIDTH: f32 = 40.0;
@@ -463,8 +462,10 @@ pub struct Responsive {
 	pub browser_rail: bool,
 	/// The inspector opens as an overlay from the right (closes on Esc).
 	pub inspector_overlay: bool,
-	/// The AI panel is an overlay drawer (unless pinned).
+	/// The AI panel is a drawer only when the editor and chat cannot fit side by side.
 	pub chat_overlay: bool,
+	/// Pin controls dismissal independently of the space available for docking.
+	pub chat_closes_on_escape: bool,
 }
 
 impl Default for Responsive {
@@ -482,8 +483,15 @@ impl Responsive {
 			status: StatusLayout::for_width(width),
 			browser_rail: width < SIDE_DOCK_MIN,
 			inspector_overlay: width < SIDE_DOCK_MIN,
-			chat_overlay: width < CHAT_DOCK_MIN && !chat_pinned,
+			// A narrow window has the browser rail by default. The shell refines
+			// this with the panels actually open after handling shortcuts.
+			chat_overlay: Self::chat_needs_overlay(width, RAIL_WIDTH),
+			chat_closes_on_escape: width < CHAT_DOCK_MIN && !chat_pinned,
 		}
+	}
+
+	pub(crate) fn chat_needs_overlay(available: f32, other_panels: f32) -> bool {
+		available < ARRANGE_MIN_WIDTH + CHAT_WIDTH.0 + other_panels
 	}
 
 	/// Whether `panel` is drawn as an overlay (or a rail) instead of a docked panel.
@@ -1226,14 +1234,17 @@ mod tests {
 
 	#[test]
 	fn panels_dock_or_float_by_width() {
-		let r = Responsive::for_window(1366.0, 768.0, false);
-		assert!(r.browser_rail && r.inspector_overlay && r.chat_overlay);
-		assert!(r.overlay(PanelKind::Chat) && !r.overlay(PanelKind::Mixer));
-		assert!(!Responsive::for_window(1366.0, 768.0, true).chat_overlay);
+		for width in [960., 1024., 1280., 1366., 1440.] {
+			let r = Responsive::for_window(width, 768., false);
+			assert!(r.browser_rail && r.inspector_overlay && !r.chat_overlay);
+			assert!(r.chat_closes_on_escape && !r.overlay(PanelKind::Mixer));
+			assert!(!Responsive::for_window(width, 768., true).chat_closes_on_escape);
+		}
 		let r = Responsive::for_window(1600.0, 1000.0, false);
-		assert!(!r.browser_rail && !r.inspector_overlay && r.chat_overlay);
+		assert!(!r.browser_rail && !r.inspector_overlay && !r.chat_overlay);
 		let r = Responsive::for_window(2560.0, 1440.0, false);
 		assert!(!r.overlay(PanelKind::Browser) && !r.overlay(PanelKind::Chat));
+		assert!(!r.chat_closes_on_escape);
 		// Docked side panels leave the arrange its minimum, minimums always hold.
 		let r = Responsive::for_window(1600.0, 1000.0, true);
 		let (min, default, max) = r.side_range(CHAT_WIDTH, BROWSER_WIDTH.0 + INSPECTOR_WIDTH.0);
@@ -1243,6 +1254,18 @@ mod tests {
 		assert_eq!(tight.side_range(CHAT_WIDTH, 300.0).2, 360.0);
 		assert!(r.overlay_width(900.0, 220.0) <= 960.0);
 		assert_eq!(tight.overlay_width(260.0, 220.0), 260.0);
+	}
+
+	#[test]
+	fn chat_only_overlays_when_the_two_minimum_widths_do_not_fit() {
+		let threshold = ARRANGE_MIN_WIDTH + CHAT_WIDTH.0 + RAIL_WIDTH;
+		for pinned in [false, true] {
+			assert!(Responsive::for_window(threshold - 1., 700., pinned).chat_overlay);
+			let r = Responsive::for_window(threshold, 700., pinned);
+			assert!(!r.chat_overlay);
+			assert_eq!(r.side_range(CHAT_WIDTH, RAIL_WIDTH).2, CHAT_WIDTH.0);
+		}
+		assert!(!Responsive::chat_needs_overlay(threshold - RAIL_WIDTH, 0.));
 	}
 
 	#[test]

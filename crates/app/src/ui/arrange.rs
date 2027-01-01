@@ -27,6 +27,7 @@ use crate::state::selection::DeviceRef;
 use crate::state::timeline::{self, LineKind, Overview, Timeline};
 use crate::state::{AppState, playlist};
 use crate::theme;
+use crate::ui::activity::{self, Target};
 use crate::ui::dnd;
 use crate::ui::widgets::{self, Gesture};
 
@@ -710,7 +711,7 @@ impl ArrangeUi {
 			total,
 			width: r.width(),
 		};
-		let tracks = &state.project().tracks;
+		let tracks = &activity::displayed(state).tracks;
 		let n = tracks.len().max(1) as f32;
 		let inner = r.shrink2(vec2(0.0, 3.0));
 		let row = (inner.height() / n).max(1.0);
@@ -730,7 +731,7 @@ impl ArrangeUi {
 				);
 			}
 		}
-		for m in &state.project().markers {
+		for m in &activity::displayed(state).markers {
 			let x = r.left() + ov.to_x(m.tick.beats());
 			p.vline(
 				x,
@@ -1053,7 +1054,12 @@ impl ArrangeUi {
 		let scroll = state.view.scroll_y;
 		let clip = layout.header;
 		ui.painter_at(clip).rect_filled(clip, 0.0, theme::BG_PANEL);
-		let tracks: Vec<Track> = state.project().tracks.clone();
+		let tracks: Vec<Track> = state
+			.project()
+			.tracks
+			.iter()
+			.map(|t| activity::displayed_track(state, t).clone())
+			.collect();
 		for row in self.rows.rows.clone() {
 			let y = layout.body_top + row.top - scroll;
 			let rect = Rect::from_min_size(pos2(clip.left(), y), vec2(clip.width(), row.height));
@@ -1064,7 +1070,19 @@ impl ArrangeUi {
 			child.set_clip_rect(rect.intersect(clip));
 			match &row.kind {
 				RowKind::Track { index, .. } => {
-					self.header(&mut child, state, &tracks[*index], *index, rect)
+					let track = &tracks[*index];
+					if let Some(before) = activity::prior(state)
+						&& before.track(track.id).is_none()
+					{
+						activity::paint(
+							child.painter(),
+							state,
+							Target::Track(Some(track.id)),
+							rect,
+						);
+						continue;
+					}
+					self.header(&mut child, state, track, *index, rect)
 				}
 				RowKind::Lane { address, .. } => {
 					self.auto.lane_header(&mut child, state, address, rect)
@@ -1288,6 +1306,7 @@ impl ArrangeUi {
 			}
 			let m = ui.interact(mute_rect, id.with("mute"), Sense::click());
 			widgets::paint_toggle(&p, mute_rect, ch.mute, "M", theme::MUTE, m.hovered());
+			activity::paint(&p, state, Target::Mute(Some(track.id)), mute_rect);
 			if m.on_hover_text(tr("Mute")).clicked() {
 				set_channel(
 					state,
@@ -1300,6 +1319,7 @@ impl ArrangeUi {
 			}
 			let s = ui.interact(solo_rect, id.with("solo"), Sense::click());
 			widgets::paint_toggle(&p, solo_rect, ch.solo, "S", theme::SOLO, s.hovered());
+			activity::paint(&p, state, Target::Solo(Some(track.id)), solo_rect);
 			if s.on_hover_text(tr("Solo")).clicked() {
 				set_channel(
 					state,
@@ -1347,6 +1367,13 @@ impl ArrangeUi {
 					},
 				);
 			}
+			if let Some(d) = state
+				.project()
+				.track(track.id)
+				.and_then(|t| t.instrument.as_ref())
+			{
+				activity::paint(&p, state, Target::Device(d.id), instrument_rect.expand(2.));
+			}
 			if ir.clicked()
 				&& let Some(d) = &track.instrument
 			{
@@ -1386,7 +1413,7 @@ impl ArrangeUi {
 			let (gesture, vol) = widgets::volume_slider(
 				ui,
 				id.with("volume"),
-				state.volume_db(Some(track.id)),
+				activity::volume(state, Some(track.id)),
 				vol_rect,
 				color,
 			);
@@ -1399,6 +1426,7 @@ impl ArrangeUi {
 			if state.is_automated(&vol_addr) {
 				super::automation::automated_badge(ui, vol_rect);
 			}
+			activity::paint(&p, state, Target::Gain(Some(track.id)), vol_rect.expand(1.));
 			vol.on_hover_text(tr("Volume: drag (Shift: fine), double-click: 0 dB"))
 				.context_menu(|ui| super::automation::automate_item(ui, state, vol_addr));
 		}
@@ -1463,6 +1491,10 @@ impl ArrangeUi {
 		}
 		response.context_menu(|ui| track_menu(ui, state, track, &mut self.rename));
 		resize_edge(ui, state, track.id, rect);
+		let visible = rect.intersect(p.clip_rect());
+		if visible.is_positive() {
+			activity::paint(&p, state, Target::Track(Some(track.id)), visible);
+		}
 	}
 
 	fn lanes(&mut self, ui: &mut Ui, state: &mut AppState, layout: &Layout) {
@@ -1471,7 +1503,33 @@ impl ArrangeUi {
 		let tl = state.view.timeline;
 		let meter = MeterMap::new(state.project().meter());
 		let painter = ui.painter_at(area);
-		let tracks: Vec<Track> = state.project().tracks.clone();
+		let tracks: Vec<Track> = if let Some(before) = activity::prior(state) {
+			state
+				.project()
+				.tracks
+				.iter()
+				.enumerate()
+				.map(|(i, t)| {
+					let y = self.top(layout, i, scroll);
+					let h = self.track_h(state, i);
+					if y <= area.bottom() && y + h >= area.top() {
+						for c in t.clips.iter().filter(|c| c.plays()) {
+							let r = clip_bounds(area, &tl, y, h, c);
+							if r.intersects(area) {
+								activity::destination(&painter, state, Target::Clip(c.id), r);
+							}
+						}
+					}
+					before.track(t.id).cloned().unwrap_or_else(|| {
+						let mut empty = t.clone();
+						empty.clips.clear();
+						empty
+					})
+				})
+				.collect()
+		} else {
+			state.project().tracks.clone()
+		};
 		let tool = state.view.arrange_tool;
 
 		// Row backgrounds: clip lanes alternate, automation lanes are a step darker.
@@ -1690,6 +1748,12 @@ impl ArrangeUi {
 			painter.line_segment([r.left_top(), r.right_bottom()], stroke);
 		}
 		self.crossfades(ui, state, &painter, area);
+		// Use the original visible clips, excluding drag and copy previews.
+		if state.activity.is_some() {
+			for &(id, rect) in &self.clip_rects {
+				activity::item(&painter, state, Target::Clip(id), rect);
+			}
+		}
 		self.draw_gesture(ui, state, layout, &painter);
 		self.tool_gesture(ui, state, layout, &painter);
 		self.clip_rects.clear();
@@ -1714,6 +1778,7 @@ impl ArrangeUi {
 			}
 			let lane = Rect::from_min_size(pos2(area.left(), y), vec2(area.width(), h));
 			super::record::paint_track_overlay(&painter, state, t, lane, &tl);
+			activity::track_detail(&painter, state, t, lane);
 		}
 		self.rubber_band(ui, state, layout);
 	}
@@ -2181,9 +2246,7 @@ impl ArrangeUi {
 		let tl = state.view.timeline;
 		let meter = MeterMap::new(state.project().meter());
 		let y = self.top(layout, index, state.view.scroll_y);
-		let x0 = area.left() + tl.tick_to_x(clip.start);
-		let x1 = area.left() + tl.tick_to_x(clip.end());
-		let rect = Rect::from_min_max(pos2(x0, y + 1.0), pos2(x1.max(x0 + 2.0), y + h - 1.0));
+		let rect = clip_bounds(area, &tl, y, h, clip);
 		let id = Id::new(("clip", clip.id));
 		let visible = rect.intersects(area);
 		let response = if visible {
@@ -3370,6 +3433,18 @@ fn loop_overlay(ui: &Ui, state: &AppState, layout: &Layout) {
 	}
 }
 
+fn clip_bounds(
+	area: Rect,
+	tl: &crate::state::timeline::Timeline,
+	y: f32,
+	height: f32,
+	clip: &Clip,
+) -> Rect {
+	let x0 = area.left() + tl.tick_to_x(clip.start);
+	let x1 = area.left() + tl.tick_to_x(clip.end());
+	Rect::from_min_max(pos2(x0, y + 1.), pos2(x1.max(x0 + 2.), y + height - 1.))
+}
+
 fn markers(ui: &mut Ui, state: &mut AppState, layout: &Layout) {
 	let r = layout.markers;
 	let tl = state.view.timeline;
@@ -3396,6 +3471,12 @@ fn markers(ui: &mut Ui, state: &mut AppState, layout: &Layout) {
 			.layout_no_wrap(m.name.clone(), font, theme::MARKER);
 		let width = (galley.size().x + 14.0).min((next - x - 3.0).max(12.0));
 		let flag = Rect::from_min_size(pos2(x, r.top() + 2.0), vec2(width, r.height() - 4.0));
+		if activity::prior(state)
+			.is_some_and(|before| !before.markers.iter().any(|old| old.tick == m.tick))
+		{
+			activity::paint(&p, state, Target::Marker(m.tick), flag);
+			continue;
+		}
 		p.rect_filled(
 			flag,
 			CornerRadius::same(2),
@@ -3411,6 +3492,10 @@ fn markers(ui: &mut Ui, state: &mut AppState, layout: &Layout) {
 			galley,
 			theme::MARKER,
 		);
+		let visible = flag.intersect(p.clip_rect());
+		if visible.is_positive() {
+			activity::paint(&p, state, Target::Marker(m.tick), visible);
+		}
 		let mr = ui.interact(
 			flag.intersect(r),
 			Id::new(("marker", m.tick.0)),

@@ -25,6 +25,16 @@ pub(super) enum Icon {
 	Refresh,
 	Check,
 	Up,
+	Chats,
+	Notebook,
+	History,
+	Queue,
+	Pin,
+	More,
+	Pause,
+	Stop,
+	Resume,
+	Discard,
 }
 
 impl Icon {
@@ -38,6 +48,83 @@ impl Icon {
 			));
 		};
 		match self {
+			Self::Chats => path(&[
+				(-7., -4.),
+				(-5., -6.),
+				(5., -6.),
+				(7., -4.),
+				(7., 2.),
+				(5., 4.),
+				(-1., 4.),
+				(-5., 7.),
+				(-5., 4.),
+				(-7., 2.),
+				(-7., -4.),
+			]),
+			Self::Notebook => {
+				p.rect_stroke(
+					Rect::from_center_size(c, vec2(11., 14.)),
+					2.,
+					s,
+					egui::StrokeKind::Middle,
+				);
+				for y in [-4., 0., 4.] {
+					path(&[(-7., y), (-4., y)]);
+				}
+				path(&[(-1., -3.), (3., -3.)]);
+			}
+			Self::History => {
+				p.line(
+					(0..=30)
+						.map(|i| c + egui::Vec2::angled(-2.87 + i as f32 * 0.18) * 6.7)
+						.collect(),
+					s,
+				);
+				path(&[(-7., -6.), (-7., -1.), (-2., -1.)]);
+				path(&[(0., -4.), (0., 0.), (3., 2.)]);
+			}
+			Self::Queue => {
+				for y in [-4.5, 0., 4.5] {
+					p.circle_filled(at(-6., y), 1., color);
+					path(&[(-3., y), (7., y)]);
+				}
+			}
+			Self::Pin => {
+				path(&[(1., -7.), (7., -1.)]);
+				path(&[
+					(2., -6.),
+					(-2., -2.),
+					(-5., -2.),
+					(2., 5.),
+					(2., 2.),
+					(6., -2.),
+				]);
+				path(&[(-1.5, 1.5), (-6.5, 6.5)]);
+			}
+			Self::More => {
+				for x in [-5., 0., 5.] {
+					p.circle_filled(at(x, 0.), 1.4, color);
+				}
+			}
+			Self::Pause => {
+				for x in [-3., 3.] {
+					p.rect_filled(Rect::from_center_size(at(x, 0.), vec2(3., 12.)), 1., color);
+				}
+			}
+			Self::Stop => {
+				p.rect_filled(Rect::from_center_size(c, vec2(11., 11.)), 2., color);
+			}
+			Self::Resume => {
+				p.add(Shape::convex_polygon(
+					vec![at(-4., -6.), at(6., 0.), at(-4., 6.)],
+					color,
+					Stroke::NONE,
+				));
+			}
+			Self::Discard => {
+				path(&[(-5., -5.), (5., 5.)]);
+				path(&[(-5., 5.), (5., -5.)]);
+			}
 			Self::Mention => {
 				p.text(c, Align2::CENTER_CENTER, "@", theme::medium(17.), color);
 			}
@@ -118,13 +205,13 @@ impl Icon {
 	}
 }
 
-fn target(ui: &mut Ui, width: f32, height: f32, name: &str) -> Response {
+pub(super) fn target(ui: &mut Ui, width: f32, height: f32, name: &str) -> Response {
 	let (_, r) = ui.allocate_exact_size(vec2(width, height), Sense::click());
 	r.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), name));
 	r.on_hover_cursor(CursorIcon::PointingHand)
 }
 
-fn surface(ui: &Ui, r: &Response, open: bool) -> Color32 {
+pub(super) fn surface(ui: &Ui, r: &Response, open: bool) -> Color32 {
 	if open || r.hovered() || r.has_focus() {
 		ui.painter().rect_filled(
 			r.rect,
@@ -214,7 +301,7 @@ pub(super) fn text(ui: &Ui, rect: Rect, value: &str, font: FontId, color: Color3
 	);
 }
 
-fn width(ui: &Ui, text: &str, font: FontId) -> f32 {
+pub(super) fn width(ui: &Ui, text: &str, font: FontId) -> f32 {
 	ui.painter()
 		.layout_no_wrap(text.into(), font, theme::TEXT)
 		.size()

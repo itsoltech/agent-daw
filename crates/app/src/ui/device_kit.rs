@@ -24,6 +24,7 @@ use crate::state::device_display::{
 use crate::state::meters::FLOOR_DB;
 use crate::state::selection::DeviceRef;
 use crate::theme;
+use crate::ui::activity;
 use crate::ui::widgets::Gesture;
 
 /// A demo transfer curve of the gallery's mode cards.
@@ -1239,9 +1240,8 @@ impl<'a> ParamKnob<'a> {
 		};
 		let spec = KnobSpec::for_param(info.min, info.max, info.default, info.unit);
 		let address = ParamAddress::device(r.track, r.device, info.id);
-		let value = state
-			.param_value(r.track, r.device, info.id)
-			.unwrap_or(info.default);
+		let value =
+			activity::param_value(state, r.track, r.device, info.id).unwrap_or(info.default);
 		let playing = state.automated(&address);
 		// Bipolar pan reads "C"/"L25"/"R25" like the mixer, not "0 %"/"-25 %".
 		let unit = if info.id == "pan" { "pan%" } else { info.unit };
@@ -1276,6 +1276,7 @@ impl<'a> ParamKnob<'a> {
 			.description(info.description)
 			.modulation(ring)
 			.show_ring(ui);
+		activity::param(ui.painter(), state, r.device, info.id, response.rect);
 		ui.ctx()
 			.data_mut(|d| d.insert_temp(rect_id, response.rect.expand(7.0)));
 		crate::ui::devices::modulation::knob_gestures(
@@ -1386,14 +1387,13 @@ fn param_toggle_with(
 	let Some(info) = param_info(state, r, param) else {
 		return ui.allocate_response(Vec2::ZERO, Sense::hover());
 	};
-	let value = state
-		.param_value(r.track, r.device, info.id)
-		.unwrap_or(info.default);
+	let value = activity::param_value(state, r.track, r.device, info.id).unwrap_or(info.default);
 	let on = value >= 0.5;
 	let response = match glyph {
 		Some(g) => glyph_toggle(ui, on, g, label, color),
 		None => toggle(ui, on, label, color),
 	};
+	activity::param(ui.painter(), state, r.device, info.id, response.rect);
 	if state.ai_change(r.device, info.id).is_some() {
 		ui.painter().rect_stroke(
 			response.rect.expand(2.5),

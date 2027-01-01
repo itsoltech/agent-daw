@@ -13,6 +13,7 @@ use crate::state::timeline::{format_bbt, format_time};
 use crate::state::transport::PlayMode;
 use crate::state::{AppState, AudioStatus};
 use crate::theme;
+use crate::ui::activity::{self, Target};
 use crate::ui::widgets::{self, Gesture};
 
 /// Space between transport groups.
@@ -781,11 +782,11 @@ fn position_display(
 
 fn tempo(ui: &mut Ui, state: &mut AppState, captions: bool) {
 	// The tempo in effect at the playhead; editing it changes that segment.
-	let bpm = state.project().tempo.bpm_at(state.position()) as f32;
+	let bpm = activity::displayed(state).tempo.bpm_at(state.position()) as f32;
 	labeled(ui, captions.then_some(tr("Tempo")), |ui| {
 		ui.horizontal(|ui| {
 			ui.spacing_mut().item_spacing.x = 2.0;
-			let (g, _) = widgets::edit_value(ui, Id::new("tempo"), bpm, |ui, v| {
+			let (g, value) = widgets::edit_value(ui, Id::new("tempo"), bpm, |ui, v| {
 				ui.add_sized(
 					[54.0, FIELD],
 					egui::DragValue::new(v)
@@ -794,6 +795,7 @@ fn tempo(ui: &mut Ui, state: &mut AppState, captions: bool) {
 						.fixed_decimals(2),
 				)
 			});
+			activity::paint(ui.painter(), state, Target::Tempo, value.rect);
 			if let Gesture::Commit(v) = g
 				&& (f64::from(v) - f64::from(bpm)).abs() > 1e-6
 			{
@@ -813,12 +815,14 @@ fn tempo(ui: &mut Ui, state: &mut AppState, captions: bool) {
 /// The time signature in effect at the playhead; editing it changes that segment (the
 /// song's first signature, or the change governing the playhead).
 fn time_signature(ui: &mut Ui, state: &mut AppState, captions: bool) {
-	let ts = state.project().meter().signature_at(state.position());
+	let ts = activity::displayed(state)
+		.meter()
+		.signature_at(state.position());
 	let mut next = None;
 	labeled(ui, captions.then_some(tr("Signature")), |ui| {
 		ui.horizontal(|ui| {
 			ui.spacing_mut().item_spacing.x = 2.0;
-			let (g, _) =
+			let (g, numerator) =
 				widgets::edit_value(ui, Id::new("ts-num"), ts.numerator as f32, |ui, v| {
 					ui.add_sized(
 						[26.0, FIELD],
@@ -835,7 +839,7 @@ fn time_signature(ui: &mut Ui, state: &mut AppState, captions: bool) {
 				});
 			}
 			ui.label(RichText::new("/").color(theme::TEXT_FAINT));
-			egui::ComboBox::from_id_salt("ts-den")
+			let denominator = egui::ComboBox::from_id_salt("ts-den")
 				.width(34.0)
 				.selected_text(ts.denominator.to_string())
 				.show_ui(ui, |ui| {
@@ -850,7 +854,14 @@ fn time_signature(ui: &mut Ui, state: &mut AppState, captions: bool) {
 							});
 						}
 					}
-				});
+				})
+				.response;
+			activity::paint(
+				ui.painter(),
+				state,
+				Target::Meter,
+				numerator.rect.union(denominator.rect),
+			);
 		});
 	});
 	if let Some(n) = next

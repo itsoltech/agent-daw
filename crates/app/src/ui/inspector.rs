@@ -18,6 +18,7 @@ use crate::state::selection::DeviceRef;
 use crate::state::timeline::format_bbt;
 use crate::state::windows::WindowItem;
 use crate::theme;
+use crate::ui::activity::{self, Target};
 use crate::ui::device_kit::{self, ReadoutLook, ReadoutState, ValueFmt};
 use crate::ui::widgets::{self, Gesture};
 
@@ -43,6 +44,24 @@ const ROW_H: f32 = 22.0;
 const HISTORY_H: f32 = 168.0;
 const HISTORY_FOLDED_H: f32 = 30.0;
 const HISTORY_MIN_H: f32 = 84.0;
+
+// Properties can appear in the inspector and a floating window in the same frame.
+// Keep the panel's IDs (including text focus and edit buffers) stable across layouts.
+fn property_id(ui: &Ui, key: impl egui::AsId) -> Id {
+	if ui.stack().contained_in(egui::UiKind::Window) {
+		ui.layer_id().id.with(key)
+	} else {
+		Id::new(key)
+	}
+}
+
+fn property_salt(ui: &Ui) -> &'static str {
+	if ui.stack().contained_in(egui::UiKind::Window) {
+		"float-item"
+	} else {
+		"inspector"
+	}
+}
 
 pub fn show(ui: &mut Ui, state: &mut AppState) {
 	ui.add_space(4.0);
@@ -142,7 +161,7 @@ fn show_device(state: &mut AppState, r: DeviceRef) {
 
 /// The item the active tab edits: colour chip, name and what it is.
 fn header(ui: &mut Ui, state: &AppState, tab: InspectorTab, targets: &Targets) {
-	let p = state.project();
+	let p = activity::displayed(state);
 	let track_of = |id: TrackId| p.track(id);
 	let index_of = |id: TrackId| {
 		p.tracks
@@ -233,13 +252,26 @@ fn header(ui: &mut Ui, state: &AppState, tab: InspectorTab, targets: &Targets) {
 	let text_x = chip.right() + 8.0;
 	let font = theme::semibold(14.0);
 	let title = crate::ui::mixer::elide(ui, &title, &font, rect.right() - text_x);
-	painter.text(
+	let name = painter.text(
 		egui::pos2(text_x, chip.center().y),
 		egui::Align2::LEFT_CENTER,
 		title,
 		font,
 		theme::TEXT,
 	);
+	let target = match tab {
+		InspectorTab::Track => targets.track.map(Target::Track),
+		InspectorTab::Clip => targets.clip.map(Target::Clip),
+		InspectorTab::Device => targets.device.map(|r| Target::Device(r.device)),
+	};
+	if let Some(target) = target {
+		activity::paint(
+			painter,
+			state,
+			target,
+			chip.union(name).expand2(vec2(4.0, 1.5)),
+		);
+	}
 	let small = theme::small();
 	let subtitle = crate::ui::mixer::elide(ui, &subtitle, &small, rect.right() - text_x);
 	painter.text(
@@ -413,7 +445,12 @@ fn text_field(ui: &mut Ui, id: Id, current: &str, mono: bool) -> Option<String> 
 /// The track's name field (one `UpdateTrack` when committed).
 fn name_row(ui: &mut Ui, state: &mut AppState, t: &cadenza_model::Track) {
 	let name = row(ui, tr("Name"), |ui| {
-		text_field(ui, Id::new(("insp-track-name", t.id)), &t.name, false)
+		text_field(
+			ui,
+			property_id(ui, ("insp-track-name", t.id)),
+			&t.name,
+			false,
+		)
 	});
 	if let Some(name) = name {
 		state.apply(Command::UpdateTrack {
@@ -472,7 +509,7 @@ fn project_overview(ui: &mut Ui, state: &AppState) {
 }
 
 fn track(ui: &mut Ui, state: &mut AppState, id: TrackId) {
-	let Some(t) = state.project().track(id).cloned() else {
+	let Some(t) = activity::displayed(state).track(id).cloned() else {
 		return;
 	};
 	name_row(ui, state, &t);
@@ -497,13 +534,18 @@ fn track(ui: &mut Ui, state: &mut AppState, id: TrackId) {
 					track: Some(id),
 					device: d.id,
 				};
-				if ui
+				let name = ui
 					.link(RichText::new(&d.name).font(theme::medium(12.0)))
 					.on_hover_text(tr(
 						"Show it (Device tab, or its window with the inspector hidden)",
-					))
-					.clicked()
-				{
+					));
+				activity::paint(
+					ui.painter(),
+					state,
+					Target::Device(d.id),
+					name.rect.expand2(vec2(4.0, 1.5)),
+				);
+				if name.clicked() {
 					show_device(state, r);
 				}
 				editor_button(ui, state, d.id);
@@ -521,7 +563,13 @@ fn track(ui: &mut Ui, state: &mut AppState, id: TrackId) {
 	if t.kind == TrackKind::Audio {
 		row(ui, tr("Input"), |ui| {
 			let (rect, _) = ui.allocate_exact_size(vec2(84.0, 20.0), Sense::hover());
-			crate::ui::record::input_controls(ui, state, &t, Id::new(("insp-input", id)), rect);
+			crate::ui::record::input_controls(
+				ui,
+				state,
+				&t,
+				property_id(ui, ("insp-input", id)),
+				rect,
+			);
 		});
 	}
 	if t.kind != TrackKind::Folder {
@@ -591,7 +639,7 @@ fn colour_swatches(ui: &mut Ui, current: Option<&str>) -> Option<&'static str> {
 
 /// Volume, pan, mute/solo/arm, sends and inserts of a channel (`None` = master).
 fn channel_controls(ui: &mut Ui, state: &mut AppState, track: Option<TrackId>) {
-	let Some(ch) = state.project().channel(track).cloned() else {
+	let Some(ch) = activity::displayed(state).channel(track).cloned() else {
 		return;
 	};
 	let kind = track.and_then(|t| state.project().track(t)).map(|t| t.kind);
@@ -603,11 +651,12 @@ fn channel_controls(ui: &mut Ui, state: &mut AppState, track: Option<TrackId>) {
 		let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
 		let (g, resp) = widgets::volume_slider(
 			ui,
-			Id::new(("insp-vol", track)),
-			state.volume_db(track),
+			property_id(ui, ("insp-vol", track)),
+			activity::volume(state, track),
 			rect,
 			color,
 		);
+		activity::paint(ui.painter(), state, Target::Gain(track), rect);
 		let address = crate::state::volume_address(track);
 		if state.is_automated(&address) {
 			crate::ui::automation::automated_badge(ui, resp.rect);
@@ -624,10 +673,11 @@ fn channel_controls(ui: &mut Ui, state: &mut AppState, track: Option<TrackId>) {
 		row(ui, tr("Pan"), |ui| {
 			let (g, resp) = widgets::pan(
 				ui,
-				Id::new(("insp-pan", track)),
-				state.pan(track),
+				property_id(ui, ("insp-pan", track)),
+				activity::pan(state, track),
 				vec2(ui.available_width(), 20.0),
 			);
+			activity::paint(ui.painter(), state, Target::Pan(track), resp.rect);
 			let address = crate::state::pan_address(track);
 			if state.is_automated(&address) {
 				crate::ui::automation::automated_badge(ui, resp.rect);
@@ -644,7 +694,9 @@ fn channel_controls(ui: &mut Ui, state: &mut AppState, track: Option<TrackId>) {
 	if let Some(t) = track {
 		row(ui, "", |ui| {
 			let w = ((ui.available_width() - 8.0) / 3.0).clamp(36.0, 64.0);
-			if widgets::toggle(ui, ch.mute, tr("Mute"), theme::MUTE, vec2(w, 20.0)).clicked() {
+			let mute = widgets::toggle(ui, ch.mute, tr("Mute"), theme::MUTE, vec2(w, 20.0));
+			activity::paint(ui.painter(), state, Target::Mute(track), mute.rect);
+			if mute.clicked() {
 				state.apply(Command::SetChannel {
 					track: Some(t),
 					patch: ChannelPatch {
@@ -653,7 +705,9 @@ fn channel_controls(ui: &mut Ui, state: &mut AppState, track: Option<TrackId>) {
 					},
 				});
 			}
-			if widgets::toggle(ui, ch.solo, tr("Solo"), theme::SOLO, vec2(w, 20.0)).clicked() {
+			let solo = widgets::toggle(ui, ch.solo, tr("Solo"), theme::SOLO, vec2(w, 20.0));
+			activity::paint(ui.painter(), state, Target::Solo(track), solo.rect);
+			if solo.clicked() {
 				state.apply(Command::SetChannel {
 					track: Some(t),
 					patch: ChannelPatch {
@@ -680,10 +734,9 @@ fn channel_controls(ui: &mut Ui, state: &mut AppState, track: Option<TrackId>) {
 		section(ui, tr("SENDS"));
 		let w = ui.available_width();
 		for s in &ch.sends {
-			crate::ui::mixer::send_row(ui, state, t, s, w + 4.0, "inspector");
+			crate::ui::mixer::send_row(ui, state, t, s, w + 4.0, property_salt(ui));
 		}
-		let buses: Vec<(TrackId, String)> = state
-			.project()
+		let buses: Vec<(TrackId, String)> = activity::displayed(state)
 			.tracks
 			.iter()
 			.filter(|b| {
@@ -718,6 +771,7 @@ fn channel_controls(ui: &mut Ui, state: &mut AppState, track: Option<TrackId>) {
 		}
 	}
 	section(ui, tr("INSERTS"));
+	activity::insert_targets(ui, state, track, vec2(ui.available_width(), 22.));
 	for d in &ch.inserts {
 		insert_row(ui, state, track, d);
 	}
@@ -762,7 +816,11 @@ fn insert_row(
 		egui::pos2(close.left(), rect.bottom()),
 	);
 	let pr = ui
-		.interact(power, Id::new(("insp-bypass", d.id)), Sense::click())
+		.interact(
+			power,
+			property_id(ui, ("insp-bypass", d.id)),
+			Sense::click(),
+		)
 		.on_hover_text(if d.bypass { tr("Enable") } else { tr("Bypass") });
 	p.circle_filled(
 		power.center(),
@@ -781,7 +839,7 @@ fn insert_row(
 		});
 	}
 	let plugin = state.is_plugin(d.id);
-	let nr = ui.interact(name, Id::new(("insp-insert", d.id)), Sense::click());
+	let nr = ui.interact(name, property_id(ui, ("insp-insert", d.id)), Sense::click());
 	nr.widget_info(|| {
 		egui::WidgetInfo::labeled(
 			egui::WidgetType::Button,
@@ -830,7 +888,11 @@ fn insert_row(
 		state.selection.select_device(r);
 	}
 	let cr = ui
-		.interact(close, Id::new(("insp-remove", d.id)), Sense::click())
+		.interact(
+			close,
+			property_id(ui, ("insp-remove", d.id)),
+			Sense::click(),
+		)
 		.on_hover_text(tr("Remove"));
 	if hovered {
 		p.text(
@@ -848,6 +910,7 @@ fn insert_row(
 	if cr.clicked() {
 		state.remove_device(track, d.id);
 	}
+	activity::item(&p, state, Target::Device(d.id), rect);
 }
 
 fn clip(ui: &mut Ui, state: &mut AppState, id: cadenza_core::ClipId) {
@@ -861,7 +924,7 @@ fn clip(ui: &mut Ui, state: &mut AppState, id: cadenza_core::ClipId) {
 	let meter = cadenza_core::MeterMap::new(state.project().meter());
 	let ts = state.project().meter().signature_at(c.start);
 	let name = row(ui, tr("Name"), |ui| {
-		text_field(ui, Id::new(("insp-clip-name", id)), &c.name, false)
+		text_field(ui, property_id(ui, ("insp-clip-name", id)), &c.name, false)
 	});
 	if let Some(name) = name {
 		state.apply(Command::UpdateClip {
@@ -875,7 +938,7 @@ fn clip(ui: &mut Ui, state: &mut AppState, id: cadenza_core::ClipId) {
 	let start = row(ui, tr("Start"), |ui| {
 		text_field(
 			ui,
-			Id::new(("insp-clip-start", id)),
+			property_id(ui, ("insp-clip-start", id)),
 			&format_bbt(c.start, meter.view()),
 			true,
 		)
@@ -898,7 +961,7 @@ fn clip(ui: &mut Ui, state: &mut AppState, id: cadenza_core::ClipId) {
 	let length = row(ui, tr("Length"), |ui| {
 		text_field(
 			ui,
-			Id::new(("insp-clip-length", id)),
+			property_id(ui, ("insp-clip-length", id)),
 			&inspector::format_length(c.length, ts),
 			true,
 		)
@@ -1049,7 +1112,7 @@ fn clip(ui: &mut Ui, state: &mut AppState, id: cadenza_core::ClipId) {
 			let gain = row(ui, tr("Gain"), |ui| {
 				readout_field(
 					ui,
-					Id::new(("insp-clip-gain", id)),
+					property_id(ui, ("insp-clip-gain", id)),
 					*gain_db,
 					-60.0,
 					12.0,
@@ -1068,7 +1131,7 @@ fn clip(ui: &mut Ui, state: &mut AppState, id: cadenza_core::ClipId) {
 			let typed_in = row(ui, tr("Fade in"), |ui| {
 				readout_field(
 					ui,
-					Id::new(("insp-fade-in", id)),
+					property_id(ui, ("insp-fade-in", id)),
 					fade(*fade_in),
 					0.0,
 					max,
@@ -1078,7 +1141,7 @@ fn clip(ui: &mut Ui, state: &mut AppState, id: cadenza_core::ClipId) {
 			let typed_out = row(ui, tr("Fade out"), |ui| {
 				readout_field(
 					ui,
-					Id::new(("insp-fade-out", id)),
+					property_id(ui, ("insp-fade-out", id)),
 					fade(*fade_out),
 					0.0,
 					max,
@@ -1407,7 +1470,7 @@ fn generic_params(ui: &mut Ui, state: &mut AppState, r: DeviceRef, params: Vec<P
 				.truncate(),
 			)
 			.on_hover_text(&name);
-			let current = state.param_value(r.track, d.id, &pid).unwrap_or(default);
+			let current = activity::param_value(state, r.track, d.id, &pid).unwrap_or(default);
 			// Room for the value box, which grows with the unit ("0.0 semitones").
 			let value_w = 52.0 + 6.0 * unit.chars().count() as f32;
 			ui.spacing_mut().slider_width = (ui.available_width() - value_w - 8.0).max(40.0);
@@ -1420,6 +1483,7 @@ fn generic_params(ui: &mut Ui, state: &mut AppState, r: DeviceRef, params: Vec<P
 					}
 					ui.add(s)
 				});
+			activity::param(ui.painter(), state, d.id, &pid, resp.rect);
 			let address = ParamAddress::device(r.track, d.id, pid.clone());
 			if state.is_automated(&address) {
 				crate::ui::automation::automated_badge(ui, resp.rect);
@@ -1650,6 +1714,14 @@ fn compact_instrument(ui: &mut Ui, state: &mut AppState, r: DeviceRef, id: &str)
 		.and_then(|t| state.project().track(t))
 		.map_or(theme::ACCENT, |t| theme::track_color(t.color.as_deref()));
 	let frames = probe_frames(state, r);
+	// Several floating clips can share the same instrument.
+	let window_salt;
+	let salt = if ui.stack().contained_in(egui::UiKind::Window) {
+		window_salt = format!("clip-{}", ui.layer_id().id.value());
+		window_salt.as_str()
+	} else {
+		"inspector"
+	};
 	let cx = crate::ui::device_editor::BodyCx {
 		r,
 		info,
@@ -1657,7 +1729,7 @@ fn compact_instrument(ui: &mut Ui, state: &mut AppState, r: DeviceRef, id: &str)
 		frames: &frames,
 		compact: true,
 		accent,
-		salt: "inspector",
+		salt,
 	};
 	match id {
 		"electric_piano" => electric_piano::electric_piano_body(ui, state, &cx, None),
@@ -1949,4 +2021,50 @@ fn history_row(ui: &mut Ui, n: usize, label: &str, undone: bool, current: bool) 
 	} else if elided {
 		resp.on_hover_text(label);
 	}
+}
+
+#[test]
+fn inspector_overlay_and_floating_properties_have_independent_fields() {
+	use crate::CadenzaApp;
+	use cadenza_core::Tick;
+	use cadenza_model::{Clip, Device, Track};
+
+	let mut state = AppState::headless();
+	let mut track = Track::new("Keys", TrackKind::Instrument)
+		.with_instrument(Device::builtin("electric_piano", "Piano"));
+	track.channel.inserts.push(Device::builtin("gain", "Gain"));
+	let clip = Clip::midi("Intro", Tick::ZERO, Tick::from_beats(4.0));
+	let (t, c) = (track.id, clip.id);
+	track.clips.push(clip);
+	let second = Clip::midi("Verse", Tick::from_beats(4.0), Tick::from_beats(4.0));
+	let second_id = second.id;
+	track.clips.push(second);
+	assert!(state.apply(Command::AddTrack { track, index: None }));
+	state.view.panels.set(PanelKind::Inspector, true);
+	assert!(state.open_track_window(Some(t)));
+	let mut h = egui_kittest::Harness::builder()
+		.with_size(vec2(1024.0, 700.0))
+		.build_ui_state(
+			|ui, app: &mut CadenzaApp| {
+				app.logic(ui.ctx());
+				app.ui(ui);
+			},
+			CadenzaApp::with_state(state),
+		);
+	h.run_steps(2);
+	let window = Id::new(("float-window", WindowItem::Track(Some(t)).id_key()));
+	let field = ("insp-track-name", t);
+	let panel = h.ctx.read_response(Id::new(field)).unwrap();
+	let floating = h.ctx.read_response(window.with(field)).unwrap();
+	assert_ne!(panel.layer_id, floating.layer_id);
+
+	assert!(h.state_mut().state.open_clip_window(c));
+	assert!(h.state_mut().state.open_clip_window(second_id));
+	assert!(h.state_mut().state.open_clip_window(c));
+	h.run_steps(2);
+	let window = Id::new(("float-window", WindowItem::Clip(c).id_key()));
+	let field = ("insp-clip-length", c);
+	let panel = h.ctx.read_response(Id::new(field)).unwrap();
+	let floating = h.ctx.read_response(window.with(field)).unwrap();
+	assert_ne!(panel.layer_id, floating.layer_id);
 }

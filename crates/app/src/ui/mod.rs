@@ -4,6 +4,7 @@
 //! handles drops from the OS file manager; the views only read [`AppState`] and call its
 //! methods, so every edit becomes a `Command`.
 
+mod activity;
 pub mod arrange;
 pub mod audio_editor;
 pub mod automation;
@@ -305,6 +306,7 @@ impl CadenzaApp {
 			chat::permission::show(ui.ctx(), &mut state.ai);
 			return;
 		}
+		activity::cursor::begin(ui.ctx(), state);
 		Panel::top("transport")
 			.exact_size(theme::TRANSPORT_HEIGHT)
 			.frame(
@@ -323,44 +325,47 @@ impl CadenzaApp {
 			)
 			.show(ui, |ui| status_bar(ui, state));
 
-		// While the AI edits, the editing panels are read-only (see `state::ai`).
-		let locked = state.ai.busy();
+		use crate::state::layout::{
+			BROWSER_WIDTH, CHAT_WIDTH, INSPECTOR_WIDTH, RAIL_WIDTH, Responsive,
+		};
 		let panels = state.view.panels.clone();
-		let resp = state.view.responsive;
 		let center = panels.center();
 		let docked =
 			|p: PanelKind| panels.maximized.is_none() && panels.visible(p) && center != Some(p);
+		let browser_min = if !docked(PanelKind::Browser) {
+			0.
+		} else if state.view.responsive.browser_rail {
+			RAIL_WIDTH
+		} else if self.browser.library_open() {
+			260.
+		} else {
+			BROWSER_WIDTH.0
+		};
+		let inspector_min =
+			if docked(PanelKind::Inspector) && !state.view.responsive.inspector_overlay {
+				INSPECTOR_WIDTH.0
+			} else {
+				0.
+			};
+		// Dock whenever both panels fit, regardless of whether a turn is running.
+		state.view.responsive.chat_overlay =
+			Responsive::chat_needs_overlay(ui.available_width(), browser_min + inspector_min);
+		let resp = state.view.responsive;
 		// Side panels drawn as overlays this frame (design 12: narrow windows).
 		let overlay = |p: PanelKind| docked(p) && resp.overlay(p);
 		let side_docked = |p: PanelKind| docked(p) && !resp.overlay(p);
 		let mut rects: Vec<(PanelKind, Rect)> = Vec::new();
-		// Room the other docked side panels take at least (the arrange keeps its minimum).
-		let side_min = |except: PanelKind| -> f32 {
-			use crate::state::layout::{BROWSER_WIDTH, CHAT_WIDTH, INSPECTOR_WIDTH, RAIL_WIDTH};
-			let mut w = 0.0;
-			if except != PanelKind::Browser && docked(PanelKind::Browser) {
-				w += if resp.browser_rail {
-					RAIL_WIDTH
-				} else {
-					BROWSER_WIDTH.0
-				};
-			}
-			if except != PanelKind::Inspector && side_docked(PanelKind::Inspector) {
-				w += INSPECTOR_WIDTH.0;
-			}
-			if except != PanelKind::Chat && side_docked(PanelKind::Chat) {
-				w += CHAT_WIDTH.0;
-			}
-			w
+		// Reserve the minimum of the panels yet to come, but charge already drawn
+		// panels their actual widths, including a user-resized chat or inspector.
+		let side_range = |ui: &Ui, range, reserve| {
+			let used = resp.width - ui.available_width();
+			resp.side_range(range, used + reserve)
 		};
-		// The overlays span from under the transport to the status bar.
-		let body = ui.available_rect_before_wrap();
 		// Docked right panels run the full height (the inspector was squeezed above the
 		// mixer before), the bottom docks fill the rest.
 		if side_docked(PanelKind::Chat) {
 			let chat = &mut self.chat;
-			let (min, default, max) =
-				resp.side_range(crate::state::layout::CHAT_WIDTH, side_min(PanelKind::Chat));
+			let (min, default, max) = side_range(ui, CHAT_WIDTH, browser_min + inspector_min);
 			let wanted = if state.mix.open {
 				crate::state::layout::CHAT_MIX_WIDTH.min(max)
 			} else {
@@ -378,15 +383,15 @@ impl CadenzaApp {
 				)
 				.show(ui, |ui| chat.show(ui, state));
 			rects.push((PanelKind::Chat, r.response.rect));
-		} else if !overlay(PanelKind::Chat) {
+		} else if !panels.visible(PanelKind::Chat) {
 			// The settings dialog also opens from errors and menus with the panel hidden.
 			self.chat.settings_dialog(ui.ctx(), state);
 		}
+		// Keep browser and inspector overlays out of the docked chat, including Stop.
+		let body = ui.available_rect_before_wrap();
+		let locked = state.ai.busy();
 		if side_docked(PanelKind::Inspector) {
-			let (min, default, max) = resp.side_range(
-				crate::state::layout::INSPECTOR_WIDTH,
-				side_min(PanelKind::Inspector),
-			);
+			let (min, default, max) = side_range(ui, INSPECTOR_WIDTH, browser_min);
 			let r = Panel::right("inspector")
 				.resizable(true)
 				.default_size(default)
@@ -397,9 +402,7 @@ impl CadenzaApp {
 						.inner_margin(Margin::symmetric(8, 4)),
 				)
 				.show(ui, |ui| {
-					if locked {
-						ui.disable();
-					}
+					lock_editor(ui, locked);
 					inspector::show(ui, state)
 				});
 			rects.push((PanelKind::Inspector, r.response.rect));
@@ -417,9 +420,7 @@ impl CadenzaApp {
 						.inner_margin(Margin::symmetric(0, 4)),
 				)
 				.show(ui, |ui| {
-					if locked {
-						ui.disable();
-					}
+					lock_editor(ui, locked);
 					mixer::show(ui, state)
 				});
 			rects.push((PanelKind::Mixer, r.response.rect));
@@ -436,9 +437,7 @@ impl CadenzaApp {
 				.size_range(min..=max)
 				.frame(Frame::new().fill(theme::BG_DEEP))
 				.show(ui, |ui| {
-					if locked {
-						ui.disable();
-					}
+					lock_editor(ui, locked);
 					if state.view.device_editor {
 						drawn_in_dock = state.view.instrument.device.map(|r| r.device);
 						device.show(ui, state)
@@ -462,9 +461,7 @@ impl CadenzaApp {
 						.stroke(egui::Stroke::new(1.0, theme::BORDER)),
 				)
 				.show(ui, |ui| {
-					if locked {
-						ui.disable();
-					}
+					lock_editor(ui, locked);
 					browser.rail(ui, state)
 				});
 			rail_rect = Some(r.response.rect);
@@ -473,19 +470,16 @@ impl CadenzaApp {
 			let browser = &mut self.browser;
 			// The Library tab is a wide panel of its own (its size is remembered apart).
 			let full = ui.available_width();
-			let room = (full - crate::state::layout::ARRANGE_MIN_WIDTH).max(260.0);
+			let room = (full - crate::state::layout::ARRANGE_MIN_WIDTH).max(browser_min);
 			let (id, default, min, max) = if browser.library_open() {
 				(
 					"browser-library",
 					(full * 0.7).min(1140.0).min(room),
-					260.0,
-					room.max(460.0f32.min(room)),
+					browser_min,
+					room,
 				)
 			} else {
-				let (min, default, max) = resp.side_range(
-					crate::state::layout::BROWSER_WIDTH,
-					side_min(PanelKind::Browser),
-				);
+				let (min, default, max) = side_range(ui, BROWSER_WIDTH, 0.);
 				("browser", default, min, max)
 			};
 			let r = Panel::left(id)
@@ -498,9 +492,7 @@ impl CadenzaApp {
 						.inner_margin(Margin::symmetric(8, 4)),
 				)
 				.show(ui, |ui| {
-					if locked {
-						ui.disable();
-					}
+					lock_editor(ui, locked);
 					browser.show(ui, state)
 				});
 			rects.push((PanelKind::Browser, r.response.rect));
@@ -512,9 +504,7 @@ impl CadenzaApp {
 		let browser = &mut self.browser;
 		let chat = &mut self.chat;
 		let central = egui::CentralPanel::no_frame().show(ui, |ui| {
-			if locked && center != Some(PanelKind::Chat) {
-				ui.disable();
-			}
+			lock_editor(ui, locked && center != Some(PanelKind::Chat));
 			match center {
 				Some(PanelKind::Arrange) => arrange.show(ui, state),
 				Some(PanelKind::PianoRoll) if state.view.device_editor => {
@@ -560,7 +550,11 @@ impl CadenzaApp {
 		};
 		self.overlays(ui.ctx(), body, rail_rect, overlays, locked, &mut rects);
 		let state = &mut self.state;
-		self.windows.show(ui.ctx(), state, locked, drawn_in_dock);
+		let chat_left = rects.iter().find_map(|(panel, rect)| {
+			(*panel == PanelKind::Chat && docked(PanelKind::Chat)).then_some(rect.left())
+		});
+		self.windows
+			.show(ui.ctx(), state, locked, drawn_in_dock, chat_left);
 		// A view that moved the focus itself this frame (double-click opening the piano
 		// roll) wins over the click position; a click in a floating window is its own.
 		if state.view.panels.focus == focus_before && !self.windows.clicked_inside {
@@ -591,6 +585,7 @@ impl CadenzaApp {
 		help_overlay(ui.ctx(), state);
 		busy_overlay(ui.ctx(), state);
 		chat::permission::show(ui.ctx(), &mut state.ai);
+		activity::cursor::finish(ui.ctx(), state, chat_left);
 	}
 
 	/// The side panels drawn over the workspace in narrow windows (design 12a): the browser
@@ -630,9 +625,7 @@ impl CadenzaApp {
 						let inner = rect.size() - vec2(16.0, 8.0) - vec2(2.0, 2.0);
 						ui.set_min_size(inner);
 						ui.set_max_size(inner);
-						if disabled {
-							ui.disable();
-						}
+						lock_editor(ui, disabled);
 						add(ui);
 					});
 				})
@@ -677,7 +670,9 @@ impl CadenzaApp {
 			} else {
 				BROWSER_WIDTH.1
 			};
-			let w = resp.overlay_width(wanted, BROWSER_WIDTH.0);
+			let w = resp
+				.overlay_width(wanted, BROWSER_WIDTH.0)
+				.min((right - left).max(BROWSER_WIDTH.0));
 			let rect = Rect::from_min_max(
 				egui::pos2(left, body.top()),
 				egui::pos2(left + w, body.bottom()),
@@ -1694,6 +1689,21 @@ fn status_bar(ui: &mut Ui, state: &mut AppState) {
 			};
 			ui.label(RichText::new(dirty).font(theme::small()).color(color));
 			ui.add_space(6.0);
+			// The editor stays bright. Keep the reason it's read-only discoverable
+			// when the user has hidden the producer to watch the workspace.
+			if !state.view.panels.visible(PanelKind::Chat)
+				&& let Some(action) = chat::running_action(state)
+			{
+				ui.add(
+					egui::Label::new(
+						RichText::new(format!("F10 · {action}"))
+							.font(theme::medium(11.5))
+							.color(theme::ACCENT_TEXT),
+					)
+					.truncate(),
+				);
+				ui.add_space(6.0);
+			}
 			if let Some(n) = state.notices.last() {
 				let color = match n.level {
 					Level::Info => theme::TEXT_DIM,
@@ -1716,7 +1726,17 @@ fn status_bar(ui: &mut Ui, state: &mut AppState) {
 	);
 }
 
-/// Esc closes the topmost side overlay (browser, then inspector, then the AI drawer).
+/// Disable editor input without egui's blanket dimming. Preserve the surrounding
+/// opacity as well as the usual style of explicitly disabled child controls.
+fn lock_editor(ui: &mut Ui, locked: bool) {
+	if locked {
+		let opacity = ui.opacity();
+		ui.disable();
+		ui.set_opacity(opacity);
+	}
+}
+
+/// Escape dismisses the browser and inspector overlays before unpinned chat.
 fn close_overlay_on_escape(ctx: &egui::Context, state: &mut AppState) {
 	let r = state.view.responsive;
 	let p = &mut state.view.panels;
@@ -1725,7 +1745,7 @@ fn close_overlay_on_escape(ctx: &egui::Context, state: &mut AppState) {
 	}
 	let browser = r.browser_rail && p.browser && p.browser_overlay;
 	let inspector = r.inspector_overlay && p.inspector;
-	let chat = r.chat_overlay && p.chat;
+	let chat = r.chat_closes_on_escape && p.chat;
 	if !(browser || inspector || chat)
 		|| !ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
 	{

@@ -332,7 +332,8 @@ impl AppState {
 			notes: Some(self.mix.notes.clone()).filter(|n| !n.trim().is_empty()),
 		};
 		let session = self.session.clone();
-		if !self.ai.busy() {
+		let starting = !self.ai.busy();
+		if starting {
 			self.begin_ai_changes(ENGINEER_UNDO_LABEL);
 		}
 		let sent = self
@@ -341,6 +342,9 @@ impl AppState {
 		match (&mut self.mix.pass, sent) {
 			(Some(pass), true) => pass.phase = PassPhase::Running,
 			(_, false) => {
+				if starting {
+					self.ai_snapshot = None;
+				}
 				self.mix.pass = None;
 				self.notices
 					.error(tr("The AI could not start the mix pass"));

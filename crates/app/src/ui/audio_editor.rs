@@ -17,6 +17,7 @@ use crate::state::AppState;
 use crate::state::audio_edit::{self as ae, FADE_CURVES, Process, Region};
 use crate::state::note_editor::EditorMode;
 use crate::theme;
+use crate::ui::activity::{self, Target};
 
 const TOOLBAR: f32 = 30.0;
 const RULER: f32 = 20.0;
@@ -169,7 +170,7 @@ impl AudioEditorUi {
 			.map_or(theme::ACCENT, |t| theme::track_color(t.color.as_deref()));
 		let (dot, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
 		ui.painter().rect_filled(dot, CornerRadius::same(2), color);
-		if notes {
+		let title = if notes {
 			// Keep the scale and the audition controls reachable on laptops
 			// and when recording files have long names.
 			let name = super::mixer::elide(ui, &r.clip.name, &theme::semibold(12.0), 104.0);
@@ -178,9 +179,9 @@ impl AudioEditorUi {
 					.font(theme::semibold(12.0))
 					.color(theme::TEXT),
 			)
-			.on_hover_text(r.file.display().to_string());
+			.on_hover_text(r.file.display().to_string())
 		} else {
-			ui.label(RichText::new(&r.clip.name).strong().color(theme::TEXT));
+			let title = ui.label(RichText::new(&r.clip.name).strong().color(theme::TEXT));
 			ui.label(
 				RichText::new(
 					r.file
@@ -192,7 +193,14 @@ impl AudioEditorUi {
 				.color(theme::TEXT_DIM),
 			)
 			.on_hover_text(r.file.display().to_string());
-		}
+			title
+		};
+		activity::paint(
+			&ui.painter_at(rect),
+			state,
+			Target::Clip(r.clip.id),
+			dot.union(title.rect).expand2(vec2(3., 1.)),
+		);
 		ui.separator();
 		let modes = [tr("Waveform"), tr("Notes")];
 		let mode = state.view.audio.mode;

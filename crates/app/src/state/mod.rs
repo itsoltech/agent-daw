@@ -10,6 +10,7 @@
 //! [`AppState::sync_session`]: the project is marked dirty, the selection is pruned and the
 //! player follows live or through a debounced reload.
 
+pub(crate) mod activity;
 pub mod ai;
 pub mod ai_changes;
 pub mod arrange_tool;
@@ -527,6 +528,8 @@ pub struct AppState {
 	switching: bool,
 	/// Built-in params when the running AI request started, and the request.
 	ai_snapshot: Option<(ai_changes::Snapshot, String)>,
+	/// Short-lived highlights for the latest edit visible in the producer's session.
+	pub(crate) activity: Option<activity::Activity>,
 	/// What the last AI request changed on built-in devices (rings, the editor's card).
 	pub ai_changes: Option<ai_changes::AiChanges>,
 	/// The device whose AI changes are heard reverted ("Hold to hear before").
@@ -661,6 +664,7 @@ impl AppState {
 			compares: HashMap::new(),
 			touches: device_ab::StepTouches::default(),
 			ai_snapshot: None,
+			activity: None,
 			ai_changes: None,
 			hearing_before: None,
 			switching: false,
@@ -764,6 +768,21 @@ impl AppState {
 		self.follow_history(&before, epoch_changed);
 		// A different document (new/open) has nothing to diff against: reload.
 		self.after_edit((!epoch_changed).then_some(preview.as_ref().unwrap_or(&before.project)));
+		// The worker can finish between two frames. Its snapshot spans the final
+		// sync as well, but is released before replaying queued user edits.
+		if epoch_changed || self.ai_snapshot.is_none() {
+			self.activity = None;
+		} else if before.project != self.doc.project {
+			let previous = self.activity.take();
+			self.activity = activity::Activity::between(
+				&before.project,
+				&self.doc.project,
+				self.last_tick.unwrap_or_else(Instant::now),
+			);
+			if let Some(edit) = &mut self.activity {
+				edit.stage(before.project, previous);
+			}
+		}
 		if clean {
 			self.dirty = false;
 		}
@@ -1004,6 +1023,7 @@ impl AppState {
 	fn begin_ai_changes(&mut self, request: &str) {
 		self.hear_before(None);
 		self.ai_changes = None;
+		self.activity = None;
 		self.ai_snapshot = Some((ai_changes::snapshot(self.project()), request.to_owned()));
 	}
 
@@ -4550,6 +4570,11 @@ impl AppState {
 			.map_or(0.0, |t| now.saturating_duration_since(t).as_secs_f32())
 			.min(0.25);
 		self.last_tick = Some(now);
+		if let Some(activity) = &mut self.activity
+			&& !activity.tick(now)
+		{
+			self.activity = None;
+		}
 		// Edits made by other owners of the session (the AI agent).
 		self.sync_session(false);
 		self.poll_ai();
@@ -4601,6 +4626,7 @@ impl AppState {
 			|| self.poly_layers.busy()
 			|| self.note_audition.busy()
 			|| self.ai.busy()
+			|| self.activity.is_some()
 			|| self.mix.busy()
 			|| self.record_animating()
 			|| self.midi.learning.is_some()

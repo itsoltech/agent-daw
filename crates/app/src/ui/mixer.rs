@@ -18,6 +18,7 @@ use crate::state::dnd::{DropTarget, Payload};
 use crate::state::mixer::{MeterMode, MixerView};
 use crate::state::selection::DeviceRef;
 use crate::theme;
+use crate::ui::activity::{self, Target};
 use crate::ui::dnd;
 use crate::ui::widgets::{self, Gesture};
 
@@ -31,12 +32,29 @@ const GUTTER: f32 = 58.0;
 const DIVIDER: f32 = 18.0;
 const STRIP_GAP: f32 = 4.0;
 
-fn strip_width(view: &MixerView) -> f32 {
-	if view.narrow_now() {
-		theme::STRIP_NARROW
-	} else {
-		theme::STRIP_WIDTH
+/// Preserve as much of each insert name as possible as the workspace shrinks.
+/// Only an explicit Narrow choice always uses the minimum width.
+fn strip_width(view: &mut MixerView, available: f32, count: usize) -> f32 {
+	let fixed = GUTTER + DIVIDER + 12. + 8.; // content padding and gap before Master
+	view.auto_narrow = !view.narrow
+		&& crate::state::layout::mixer_auto_narrow(
+			count,
+			available,
+			theme::STRIP_WIDTH,
+			STRIP_GAP,
+			fixed + theme::STRIP_WIDTH + 24.,
+		);
+	if view.narrow {
+		return theme::STRIP_NARROW;
 	}
+	if !view.auto_narrow {
+		return theme::STRIP_WIDTH;
+	}
+	let strips = count as f32;
+	let room = available - fixed - strips * STRIP_GAP - 12.; // compact Master's extra width
+	(room / (strips + 1.))
+		.floor()
+		.clamp(theme::STRIP_NARROW, theme::STRIP_WIDTH)
 }
 
 pub fn show(ui: &mut Ui, state: &mut AppState) {
@@ -45,24 +63,6 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
 	let bar = Rect::from_min_size(full.min, vec2(full.width(), TOOLBAR));
 	toolbar(ui, state, bar);
 	let body = Rect::from_min_max(pos2(full.left(), bar.bottom() + 2.0), full.max);
-	let strip_count = state
-		.project()
-		.tracks
-		.iter()
-		.filter(|t| !crate::state::folders::is_hidden(state.project(), &state.view.collapsed, t.id))
-		.count()
-		.max(1);
-	state.view.mixer.auto_narrow = !state.view.mixer.narrow
-		&& crate::state::layout::mixer_auto_narrow(
-			strip_count,
-			body.width(),
-			theme::STRIP_WIDTH,
-			STRIP_GAP,
-			GUTTER + DIVIDER + theme::STRIP_WIDTH + 44.0,
-		);
-	let view = state.view.mixer;
-	let width = strip_width(&view);
-
 	// Tracks inside collapsed folders fold away with them.
 	let visible = |t: &&Track| {
 		!crate::state::folders::is_hidden(state.project(), &state.view.collapsed, t.id)
@@ -73,7 +73,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
 		.iter()
 		.filter(visible)
 		.filter(|t| t.kind != TrackKind::Bus)
-		.cloned()
+		.map(|t| activity::displayed_track(state, t).clone())
 		.collect();
 	let buses: Vec<Track> = state
 		.project()
@@ -81,13 +81,15 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
 		.iter()
 		.filter(visible)
 		.filter(|t| t.kind == TrackKind::Bus)
-		.cloned()
+		.map(|t| activity::displayed_track(state, t).clone())
 		.collect();
 	let gutter = Rect::from_min_size(body.min, vec2(GUTTER, body.height()));
 	// The master follows the last strip; once the strips overflow it pins to the right.
+	let count = tracks.len() + buses.len().max(1);
+	let width = strip_width(&mut state.view.mixer, body.width(), count);
+	let view = state.view.mixer;
 	let master_w = width + if view.narrow_now() { 12.0 } else { 24.0 };
-	let n = (tracks.len() + buses.len().max(1)) as f32;
-	let strips_w = n * (width + STRIP_GAP) + DIVIDER + 12.0;
+	let strips_w = count as f32 * (width + STRIP_GAP) + DIVIDER + 12.0;
 	let left = gutter.right();
 	let master_left = (left + strips_w).min(body.right() - master_w - 8.0);
 	let master_rect = Rect::from_min_max(
@@ -438,8 +440,7 @@ fn input_text(state: &AppState, track: Option<&Track>) -> String {
 		TrackKind::Instrument => "MIDI · All".into(),
 		TrackKind::Audio => t.input.map_or(tr("No input").into(), |i| i.label()),
 		TrackKind::Bus => {
-			let n = state
-				.project()
+			let n = activity::displayed(state)
 				.tracks
 				.iter()
 				.filter(|o| {
@@ -456,10 +457,6 @@ fn input_text(state: &AppState, track: Option<&Track>) -> String {
 
 fn strip(ui: &mut Ui, state: &mut AppState, track: Option<&Track>, height: f32, width: f32) {
 	let id = track.map(|t| t.id);
-	let channel: Channel = match state.project().channel(id) {
-		Some(c) => c.clone(),
-		None => return,
-	};
 	let color = track.map_or(theme::ACCENT, |t| theme::track_color(t.color.as_deref()));
 	let selected = match id {
 		Some(t) => state.selection.track == Some(t),
@@ -467,6 +464,15 @@ fn strip(ui: &mut Ui, state: &mut AppState, track: Option<&Track>, height: f32, 
 	};
 	let kind = track.map(|t| t.kind);
 	let (rect, bg) = ui.allocate_exact_size(vec2(width, height - 8.0), Sense::click());
+	let Some(channel) = activity::displayed(state).channel(id).cloned() else {
+		activity::paint(
+			ui.painter(),
+			state,
+			Target::Track(id),
+			rect.with_max_y(rect.top() + 28.),
+		);
+		return;
+	};
 	// Strip types read differently: tracks raised, buses a step cooler, folders outlined
 	// (VCA), the master accent-tinted. Selected = accent outline, armed = red outline.
 	let armed = id.is_some_and(|t| state.is_armed(t));
@@ -606,6 +612,7 @@ fn strip(ui: &mut Ui, state: &mut AppState, track: Option<&Track>, height: f32, 
 			theme::TEXT
 		},
 	);
+	activity::paint(&p, state, Target::Track(id), name_r.expand2(vec2(4., 1.)));
 
 	let what = match track.map(|t| t.kind) {
 		Some(TrackKind::Instrument) => track
@@ -698,6 +705,12 @@ fn strip(ui: &mut Ui, state: &mut AppState, track: Option<&Track>, height: f32, 
 				}
 			}
 		}
+		if let Some(d) = id
+			.and_then(|i| state.project().track(i))
+			.and_then(|t| t.instrument.as_ref())
+		{
+			activity::paint(&p, state, Target::Device(d.id), text_r);
+		}
 	}
 
 	// Folders carry no audio: no inserts, sends, output or pan (their fader is a group
@@ -720,6 +733,7 @@ fn strip(ui: &mut Ui, state: &mut AppState, track: Option<&Track>, height: f32, 
 			.auto_shrink([false, false])
 			.show(&mut rows, |ui| {
 				ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
+				activity::insert_targets(ui, state, id, vec2(w - 6., ROW));
 				for d in &channel.inserts {
 					row_rects.push(insert_row(ui, state, id, d, w - 2.0));
 				}
@@ -754,8 +768,7 @@ fn strip(ui: &mut Ui, state: &mut AppState, track: Option<&Track>, height: f32, 
 				for s in &channel.sends {
 					send_row(ui, state, t.id, s, w, "mixer");
 				}
-				let buses: Vec<(TrackId, String)> = state
-					.project()
+				let buses: Vec<(TrackId, String)> = activity::displayed(state)
 					.tracks
 					.iter()
 					.filter(|b| {
@@ -784,12 +797,14 @@ fn strip(ui: &mut Ui, state: &mut AppState, track: Option<&Track>, height: f32, 
 					);
 				}
 			});
+		activity::paint(&p, state, Target::Sends(id), sends_r);
 	}
 	if let Some(t) = track
 		&& let Some(output_r) = output_r
 	{
 		let mut out = ui.new_child(egui::UiBuilder::new().max_rect(output_r));
 		output_selector(&mut out, state, t, &channel, w);
+		activity::paint(&p, state, Target::Routing(id), output_r);
 	}
 
 	if folder.is_none() {
@@ -797,7 +812,7 @@ fn strip(ui: &mut Ui, state: &mut AppState, track: Option<&Track>, height: f32, 
 		let (gesture, pan_resp) = widgets::pan_knob(
 			&mut pan_ui,
 			Id::new(("pan", id)),
-			state.pan(id),
+			activity::pan(state, id),
 			pan_r.size(),
 		);
 		match gesture {
@@ -811,9 +826,16 @@ fn strip(ui: &mut Ui, state: &mut AppState, track: Option<&Track>, height: f32, 
 		}
 		super::midi_learn::decorate(&pan_resp, state, &pan_addr);
 		pan_resp.context_menu(|ui| super::automation::automate_item(ui, state, pan_addr));
+		activity::control(
+			&p,
+			state,
+			Target::Pan(id),
+			pan_r,
+			widgets::pan_dial(pan_resp.rect),
+		);
 	}
 
-	let db = state.volume_db(id);
+	let db = activity::volume(state, id);
 	let levels = state.meters.get(id);
 	let fw = 30.0;
 	let mw = 16.0;
@@ -837,6 +859,13 @@ fn strip(ui: &mut Ui, state: &mut AppState, track: Option<&Track>, height: f32, 
 	}
 	super::midi_learn::decorate(&fader_resp, state, &vol_addr);
 	fader_resp.context_menu(|ui| super::automation::automate_item(ui, state, vol_addr));
+	activity::control(
+		&p,
+		state,
+		Target::Gain(id),
+		fader_rect,
+		widgets::fader_cap(fader_resp.rect, state.volume_db(id)),
+	);
 	let mut m_ui = ui.new_child(egui::UiBuilder::new().max_rect(meter_rect));
 	if widgets::meter(
 		&mut m_ui,
@@ -898,10 +927,10 @@ fn strip(ui: &mut Ui, state: &mut AppState, track: Option<&Track>, height: f32, 
 		} else {
 			half
 		};
-		if widgets::toggle(&mut ms, channel.mute, "M", theme::MUTE, vec2(half, 18.0))
-			.on_hover_text(tr("Mute"))
-			.clicked()
-		{
+		let mute = widgets::toggle(&mut ms, channel.mute, "M", theme::MUTE, vec2(half, 18.0))
+			.on_hover_text(tr("Mute"));
+		activity::paint(ms.painter(), state, Target::Mute(id), mute.rect);
+		if mute.clicked() {
 			set_channel(
 				state,
 				Some(t.id),
@@ -911,10 +940,10 @@ fn strip(ui: &mut Ui, state: &mut AppState, track: Option<&Track>, height: f32, 
 				},
 			);
 		}
-		if widgets::toggle(&mut ms, channel.solo, "S", theme::SOLO, vec2(half, 18.0))
-			.on_hover_text(tr("Solo"))
-			.clicked()
-		{
+		let solo = widgets::toggle(&mut ms, channel.solo, "S", theme::SOLO, vec2(half, 18.0))
+			.on_hover_text(tr("Solo"));
+		activity::paint(ms.painter(), state, Target::Solo(id), solo.rect);
+		if solo.clicked() {
 			set_channel(
 				state,
 				Some(t.id),
@@ -1421,6 +1450,7 @@ fn insert_row(
 			},
 		);
 	}
+	activity::item(p, state, Target::Device(d.id), rect);
 	if cr.clicked() {
 		state.remove_device(track, d.id);
 	}
@@ -1474,15 +1504,15 @@ pub(crate) fn send_row(
 	w: f32,
 	salt: &str,
 ) {
-	let target = state
-		.project()
-		.track(s.target)
-		.map_or("?".to_owned(), |b| b.name.clone());
-	let color = state
-		.project()
-		.track(s.target)
-		.map_or(theme::ACCENT, |b| theme::track_color(b.color.as_deref()));
-	let level = state.send_level(track, s.id);
+	let bus = activity::displayed(state).track(s.target);
+	let target = bus.map_or("?".to_owned(), |b| b.name.clone());
+	let color = bus.map_or(theme::ACCENT, |b| theme::track_color(b.color.as_deref()));
+	let address = cadenza_core::ParamAddress::send(track, s.id);
+	let level = if activity::prior(state).is_some() && !state.is_automated(&address) {
+		s.level_db
+	} else {
+		state.send_level(track, s.id)
+	};
 	let (rect, _) = ui.allocate_exact_size(vec2(w - 4.0, 18.0), Sense::hover());
 	let (gesture, resp) =
 		widgets::volume_slider(ui, Id::new((salt, "send", s.id)), level, rect, color);
@@ -1509,7 +1539,6 @@ pub(crate) fn send_row(
 			theme::WARNING,
 		);
 	}
-	let address = cadenza_core::ParamAddress::send(track, s.id);
 	if state.is_automated(&address) {
 		super::automation::automated_badge(ui, resp.rect);
 	}
@@ -1540,8 +1569,7 @@ pub(crate) fn output_selector(
 ) {
 	let name_of = |o: Output, state: &AppState| match o {
 		Output::Master => tr("Master").to_owned(),
-		Output::Bus(b) => state
-			.project()
+		Output::Bus(b) => activity::displayed(state)
 			.track(b)
 			.map_or("?".to_owned(), |t| t.name.clone()),
 	};
@@ -1655,6 +1683,19 @@ mod tests {
 	}
 
 	use super::*;
+
+	#[test]
+	fn mixer_uses_remaining_width_next_to_the_producer() {
+		let mut view = MixerView::default();
+		let width = strip_width(&mut view, 1044., 7);
+		assert!(width > 110. && width < theme::STRIP_WIDTH);
+		assert!(view.auto_narrow);
+		assert_eq!(strip_width(&mut view, 540., 7), theme::STRIP_NARROW);
+		assert_eq!(strip_width(&mut view, 1440., 7), theme::STRIP_WIDTH);
+		assert!(!view.auto_narrow);
+		view.narrow = true;
+		assert_eq!(strip_width(&mut view, 1440., 7), theme::STRIP_NARROW);
+	}
 
 	fn layout(height: f32) -> StripLayout {
 		layout_with(height, &MixerView::default())

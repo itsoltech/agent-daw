@@ -1022,6 +1022,7 @@ fn edits_by_another_owner_of_the_session_go_through_the_same_bookkeeping() {
 
 pub(crate) mod ai_chat {
 	use super::*;
+	use crate::state::activity::Target;
 	use crate::state::ai::secrets::{MemorySecretStore, SecretStore};
 	use crate::state::ai::settings::ProviderKind;
 	use crate::state::ai::{AiChat, ChatItem};
@@ -1159,6 +1160,7 @@ pub(crate) mod ai_chat {
 		wait(s);
 		assert_eq!(s.project(), &before, "nothing changed");
 		assert_eq!(s.document().history_labels().len(), steps, "no undo step");
+		assert!(s.activity.is_none(), "Explain leaves no highlights");
 		let items = &s.ai.items;
 		assert!(matches!(&items[0], ChatItem::User(t) if t.starts_with("Explain ")));
 		assert!(items.iter().any(|i| matches!(i,
@@ -1265,6 +1267,11 @@ pub(crate) mod ai_chat {
 		assert!(s.dirty);
 		assert_eq!(s.document().history_labels().len(), steps + 1);
 		assert_eq!(s.undo_label(), Some("AI: add a bass"));
+		assert!(
+			s.activity
+				.as_ref()
+				.is_some_and(|a| a.targets.contains(&Target::Marker(Tick::from_beats(16.0))))
+		);
 		let items = &s.ai.items;
 		assert_eq!(items[0], ChatItem::User("add a bass".into()));
 		assert!(items.contains(&ChatItem::Assistant {
@@ -1322,6 +1329,8 @@ pub(crate) mod ai_chat {
 			vec![
 				ScriptedTurn::tools(Some("Brighter."), &[("set_device_params", args.as_str())]),
 				ScriptedTurn::text("Raised the air shelf."),
+				ScriptedTurn::tools(None, &[("set_device_params", args.as_str())]),
+				ScriptedTurn::text("Already set."),
 			],
 			0,
 			true,
@@ -1352,9 +1361,14 @@ pub(crate) mod ai_chat {
 		assert_eq!(s.ai_changes_of(r.device).len(), 2);
 		assert_eq!(s.ai_changes.as_ref().unwrap().request, "make it brighter");
 		assert!(s.ai_step_is_last());
+		assert!(s.activity.as_ref().is_some_and(|a| {
+			a.targets.contains(&Target::Device(r.device))
+				&& a.targets.contains(&Target::Track(None))
+		}));
 
 		// Touching a changed param keeps it and drops its ring.
 		s.commit_param(None, r.device, "peak1_gain", -4.0);
+		assert!(s.activity.is_none(), "manual edits clear agent highlights");
 		assert!(s.ai_change(r.device, "peak1_gain").is_none());
 		assert!(s.ai_change(r.device, "high_shelf_gain").is_some());
 		assert!(!s.ai_step_is_last(), "a step came after the AI's");
@@ -1377,9 +1391,11 @@ pub(crate) mod ai_chat {
 		assert!(s.send_ai("brighter"));
 		wait(s);
 		assert!(s.ai_changes.is_some());
+		assert!(s.activity.is_some());
 		let steps = s.document().history_labels().len();
 		assert!(s.undo_ai_changes());
 		assert!(s.ai_changes.is_none());
+		assert!(s.activity.is_none());
 		assert_eq!(s.document().history_labels().len(), steps - 1, "one step");
 		assert_eq!(
 			s.project().master.inserts[0].params.get("high_shelf_gain"),
@@ -1387,8 +1403,15 @@ pub(crate) mod ai_chat {
 		);
 		s.redo();
 		assert!(s.ai_changes.is_none(), "redo does not bring the rings back");
+		assert!(s.activity.is_none(), "redo is a user action");
 
 		assert!(s.ai_change(r.device, "high_shelf_gain").is_none());
+		let before = s.project().clone();
+		assert!(s.send_ai("repeat the settings"));
+		wait(s);
+		assert_eq!(s.undo_label(), Some("AI: repeat the settings"));
+		assert_eq!(s.project(), &before);
+		assert!(s.activity.is_none(), "a no-op tool leaves no highlights");
 	}
 
 	#[test]
@@ -1407,6 +1430,10 @@ pub(crate) mod ai_chat {
 		assert_eq!(s.project(), &project);
 		assert_eq!(s.document().history_labels().len(), history);
 		assert!(s.ai_changes.is_some(), "the changes stay");
+		assert!(s.activity.is_some());
+		s.tick(Instant::now() + Duration::from_secs(3));
+		assert!(s.activity.is_none(), "the temporary highlight expires");
+		assert!(s.ai_changes.is_some(), "the parameter rings remain");
 	}
 
 	#[test]
@@ -1445,6 +1472,11 @@ pub(crate) mod ai_chat {
 			assert!(start.elapsed().as_secs() < 10);
 			std::thread::sleep(std::time::Duration::from_millis(5));
 		}
+		assert!(
+			s.activity
+				.as_ref()
+				.is_some_and(|a| a.targets.contains(&Target::Marker(Tick::ZERO)))
+		);
 		s.ai.stop();
 		wait(s);
 		assert!(s.project().markers.len() < 3, "stopped early");
@@ -1456,6 +1488,7 @@ pub(crate) mod ai_chat {
 		let labels = s.document().history_labels();
 		assert_eq!(labels[labels.len() - 2], "AI: mark sections");
 		assert_eq!(s.project().tracks[0].name, "Rhodes");
+		assert!(s.activity.is_none(), "the queued edit belongs to the user");
 		s.undo();
 		s.undo();
 		assert!(s.project().markers.is_empty());

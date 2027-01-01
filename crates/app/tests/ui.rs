@@ -2559,7 +2559,7 @@ fn codex_setup_is_accessible_from_start_and_mix_without_a_budget() {
 #[test]
 fn escape_in_a_composer_menu_keeps_the_drawer_and_the_draft() {
 	let mut h = harness(app());
-	h.set_size(vec2(1440., 800.));
+	h.set_size(vec2(800., 800.));
 	h.run_steps(2);
 	h.key_press(Key::F10);
 	h.run_steps(3);
@@ -2593,7 +2593,7 @@ fn chat_overlay_keeps_stop_available_while_the_producer_is_working() {
 	use egui_kittest::kittest::NodeT;
 
 	let mut h = harness(app());
-	h.set_size(vec2(1440., 800.));
+	h.set_size(vec2(800., 800.));
 	h.run_steps(2);
 	h.key_press(Key::F10);
 	h.run_steps(3);
@@ -2613,14 +2613,14 @@ fn chat_overlay_keeps_stop_available_while_the_producer_is_working() {
 	for name in ["Pause", "Steer", "Queue"] {
 		assert!(!h.get_by_label(name).accesskit_node().is_disabled());
 	}
-	h.get_by_label("☰").click();
+	h.get_by_label("More").click();
 	h.run_steps(3);
 	assert!(
 		h.get_by_label("New conversation")
 			.accesskit_node()
 			.is_disabled()
 	);
-	h.get_by_label("☰").click();
+	h.get_by_label("More").click();
 	h.run_steps(3);
 	h.get_by_label("Stop").click();
 	h.run_steps(3);
@@ -2628,6 +2628,188 @@ fn chat_overlay_keeps_stop_available_while_the_producer_is_working() {
 	assert!(ai.running.as_ref().is_some_and(|r| r.stopping));
 	assert_eq!(ai.input, "Next request");
 	assert!(h.query_by_label("Stopping…").is_some());
+}
+
+#[test]
+fn laptop_chat_keeps_the_editor_visible_and_read_only_during_a_turn() {
+	use cadenza_app::state::ai::Running;
+	use cadenza_app::theme;
+	use egui::containers::panel::PanelState;
+	use egui_kittest::kittest::NodeT;
+
+	let mut h = app_harness(app(), vec2(1366., 768.), false);
+	h.run_steps(3);
+	h.key_press(Key::F10);
+	h.run_steps(3);
+	assert!(!h.state().state.view.responsive.chat_overlay);
+	assert!(!h.state().state.view.panels.chat_pinned);
+	let chat = PanelState::load(&h.ctx, egui::Id::new("ai-chat"))
+		.unwrap()
+		.outer_rect;
+	let mixer = PanelState::load(&h.ctx, egui::Id::new("mixer"))
+		.unwrap()
+		.outer_rect;
+	let track = h.state().track_rect(0).unwrap();
+	assert!(track.right() + theme::SCROLLBAR <= chat.left() + 1.);
+	assert!(mixer.right() <= chat.left() + 1.);
+	let alpha = h.ctx.global_style().visuals.disabled_alpha;
+	let snap = h.state().state.view.snap;
+	let ai = &mut h.state_mut().state.ai;
+	ai.input = "Leave the chorus alone".into();
+	ai.running = Some(Running {
+		provider: ProviderKind::Codex,
+		request: "Lift the verse vocal".into(),
+		started: std::time::Instant::now(),
+		cost_usd: 0.,
+		estimated: false,
+		stopping: false,
+	});
+	h.run_steps(3);
+	assert_eq!(h.state().track_rect(0), Some(track));
+	assert_eq!(h.ctx.global_style().visuals.disabled_alpha, alpha);
+	// The actual painted arrange background keeps its original color.
+	assert!(h.output().shapes.iter().any(|s| matches!(&s.shape,
+		egui::Shape::Rect(r) if r.fill == theme::LANE && r.rect.contains_rect(track)
+	)));
+	assert!(h.get_by_label("Snap").accesskit_node().is_disabled());
+	h.get_by_label("Snap").click();
+	h.run_steps(2);
+	assert_eq!(h.state().state.view.snap, snap);
+	for name in ["Pause", "Stop", "Queue", "Steer"] {
+		let button = h.get_by_label(name);
+		assert!(chat.contains_rect(button.rect()), "{name}");
+		assert!(!button.accesskit_node().is_disabled(), "{name}");
+	}
+	h.key_press(Key::F10);
+	h.run_steps(3);
+	h.get_by_label("F10 · Producer working");
+	assert!(h.get_by_label("Snap").accesskit_node().is_disabled());
+	h.key_press(Key::F10);
+	h.run_steps(3);
+	assert!(h.query_by_label("F10 · Producer working").is_none());
+	h.get_by_label("Stop").click();
+	h.run_steps(2);
+	assert!(h.state().state.ai.running.as_ref().unwrap().stopping);
+	h.state_mut().state.ai.running = None;
+	h.run_steps(3);
+	assert!(!h.get_by_label("Snap").accesskit_node().is_disabled());
+	assert_eq!(h.state().track_rect(0), Some(track));
+	assert_eq!(h.state().state.ai.input, "Leave the chorus alone");
+}
+
+#[test]
+fn floating_device_keeps_the_producer_controls_accessible() {
+	use cadenza_app::state::ai::Running;
+	use cadenza_app::state::windows::WindowItem;
+	use egui::containers::panel::PanelState;
+	let mut a = app();
+	let eq = eq_insert(&a.state);
+	assert!(a.state.open_device_editor(eq));
+	let mut h = app_harness(a, vec2(1024., 700.), false);
+	h.run_steps(4);
+	let item = WindowItem::Device(eq);
+	let original = h.state().window_rect(item).unwrap();
+	h.key_press(Key::F10);
+	h.run_steps(4);
+	let beside = h.state().window_rect(item).unwrap();
+	let chat = PanelState::load(&h.ctx, egui::Id::new("ai-chat"))
+		.unwrap()
+		.outer_rect;
+	assert!(beside.right() <= chat.left(), "{beside:?} over {chat:?}");
+	h.state_mut().state.ai.running = Some(Running {
+		provider: ProviderKind::Codex,
+		request: "Change EQ".into(),
+		started: std::time::Instant::now(),
+		cost_usd: 0.,
+		estimated: false,
+		stopping: false,
+	});
+	h.run_steps(3);
+	assert_eq!(h.state().window_rect(item), Some(beside));
+	h.get_by_label("Stop").click();
+	h.run_steps(2);
+	assert!(h.state().state.ai.running.as_ref().unwrap().stopping);
+	h.state_mut().state.ai.running = None;
+	h.key_press(Key::F10);
+	h.run_steps(4);
+	assert_eq!(h.state().window_rect(item), Some(original));
+}
+
+#[test]
+fn chat_pin_escape_and_maximize_are_independent_of_docking() {
+	let mut h = app_harness(app(), vec2(1440., 900.), false);
+	h.run_steps(2);
+	h.key_press(Key::F10);
+	h.run_steps(3);
+	let track = h.state().track_rect(0).unwrap();
+	h.get_by_label("Pin").click();
+	h.run_steps(3);
+	h.key_press(Key::Escape);
+	h.run_steps(2);
+	assert!(h.state().state.view.panels.chat_pinned);
+	assert_eq!(h.state().track_rect(0), Some(track));
+	h.get_by_label("Unpin").click();
+	h.run_steps(2);
+	assert_eq!(h.state().track_rect(0), Some(track));
+	h.key_press(Key::F11);
+	h.run_steps(2);
+	assert_eq!(h.state().state.view.panels.maximized, Some(PanelKind::Chat));
+	h.get_by_label("Codex settings…").click();
+	h.run_steps(3);
+	h.get_by_label("Install Codex CLI");
+	h.key_press(Key::Escape);
+	h.run_steps(3);
+	assert!(!h.state().state.ai.settings_open);
+	h.key_press(Key::F11);
+	h.run_steps(3);
+	assert_eq!(h.state().track_rect(0), Some(track));
+	h.key_press(Key::Escape);
+	h.run_steps(2);
+	assert!(!h.state().state.view.panels.chat);
+}
+
+#[test]
+fn resizable_chat_and_side_panels_leave_the_arrange_its_minimum_width() {
+	use cadenza_app::state::layout::{
+		ARRANGE_MIN_WIDTH, BROWSER_WIDTH, CHAT_WIDTH, INSPECTOR_WIDTH,
+	};
+	use cadenza_app::theme;
+	use egui::containers::panel::PanelState;
+
+	let mut a = app();
+	a.state.view.panels.set(PanelKind::Chat, true);
+	a.state.view.panels.set(PanelKind::Inspector, true);
+	let mut h = harness(a);
+	for width in [1600., 1024.] {
+		h.set_size(vec2(width, 800.));
+		for (id, w) in [
+			("ai-chat", CHAT_WIDTH.2),
+			("inspector", INSPECTOR_WIDTH.2),
+			("browser", BROWSER_WIDTH.2),
+		] {
+			h.ctx.data_mut(|d| {
+				d.insert_persisted(
+					egui::Id::new(id),
+					PanelState {
+						outer_rect: egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(w, 800.)),
+					},
+				)
+			});
+		}
+		h.run_steps(4);
+		let lanes = h.state().track_rect(0).unwrap();
+		let arrange_width = lanes.width() + theme::HEADER_WIDTH + theme::SCROLLBAR;
+		assert!(
+			arrange_width >= ARRANGE_MIN_WIDTH - 1.,
+			"{width}: {arrange_width}"
+		);
+		assert!(!h.state().state.view.responsive.chat_overlay);
+		let chat = PanelState::load(&h.ctx, egui::Id::new("ai-chat"))
+			.unwrap()
+			.outer_rect;
+		assert!((CHAT_WIDTH.0..=CHAT_WIDTH.2).contains(&chat.width()));
+		assert!(h.get_by_label("Track tab").rect().right() <= chat.left());
+	}
 }
 
 #[test]
@@ -7643,9 +7825,7 @@ const BRIGHTER: &str = r#"{"high_shelf_gain":6.0,"high_shelf_freq":8000.0,"peak1
 #[test]
 fn asking_ai_on_the_eq_marks_its_changes_keep_clears_and_undo_is_one_step() {
 	let tmp = tempfile::tempdir().unwrap();
-	let (mut a, r) = ai_eq_app(&[BRIGHTER, r#"{"high_shelf_gain":7.5}"#], tmp.path());
-	// Docked: an overlay drawer would cover the editor's AI card at 1600 px.
-	a.state.view.panels.chat_pinned = true;
+	let (a, r) = ai_eq_app(&[BRIGHTER, r#"{"high_shelf_gain":7.5}"#], tmp.path());
 	let mut h = app_harness(a, vec2(1600.0, 1000.0), false);
 	h.run_steps(3);
 	h.get_by_label("Ask AI").click();

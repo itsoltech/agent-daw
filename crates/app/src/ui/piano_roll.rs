@@ -27,6 +27,7 @@ use crate::state::layout::PanelKind;
 use crate::state::piano::{self, EventLane, Ghosts, MIN_NOTE_LENGTH, PianoSnap, PianoView, Tool};
 use crate::state::timeline::{self, LineKind, Timeline};
 use crate::theme;
+use crate::ui::activity::{self, Target as ActivityTarget};
 use crate::ui::arrange;
 use crate::ui::widgets;
 
@@ -1317,6 +1318,17 @@ impl PianoUi {
 			tl.x_to_tick(0.0) - clip.start,
 			tl.x_to_tick(area.width()) - clip.start,
 		);
+		if activity::prior(state).is_some() {
+			for n in clip.notes() {
+				let r = note_rect(v, area, clip.start, n.start, n.length, n.pitch);
+				if r.intersects(area) {
+					activity::destination(&pr, state, ActivityTarget::Note(clip.id, n.id), r);
+				}
+			}
+		}
+		let clip = activity::prior(state)
+			.and_then(|p| p.find_clip(clip.id))
+			.map_or(clip, |(_, old)| old);
 		for n in clip.notes() {
 			if erased.is_some_and(|h| h.contains(&n.id)) {
 				continue;
@@ -1325,12 +1337,14 @@ impl PianoUi {
 			let mut pitch = n.pitch;
 			let mut length = n.length;
 			let mut ghost_origin = false;
+			let mut copy_preview = false;
 			if let Some((ids, dt, dp, copy)) = move_off
 				&& ids.contains(&n.id)
 				&& (dt.0 != 0 || dp != 0)
 			{
 				if copy {
 					// Duplicate drag: the original stays, the copy is drawn moved.
+					copy_preview = true;
 					let r = note_rect(v, area, clip.start, n.start, n.length, n.pitch);
 					if r.intersects(area) {
 						paint_note(
@@ -1342,6 +1356,7 @@ impl PianoUi {
 							n.pitch,
 							(v.row_height, flats),
 						);
+						activity::note(&pr, state, clip.id, n.id, r);
 					}
 				} else {
 					ghost_origin = true;
@@ -1393,6 +1408,9 @@ impl PianoUi {
 			};
 			if !bend.is_empty() {
 				paint_bend(&pr, v, area, clip.start + start, length, r, bend);
+			}
+			if !copy_preview {
+				activity::note(&pr, state, clip.id, n.id, r);
 			}
 		}
 		match &self.gesture {
@@ -1810,7 +1828,10 @@ impl PianoUi {
 			.as_ref()
 			.map(VelocityDrag::values)
 			.or(wheel.as_ref());
-		for n in clip.notes() {
+		let shown = activity::prior(state)
+			.and_then(|p| p.find_clip(clip.id))
+			.map_or(clip, |(_, old)| old);
+		for n in shown.notes() {
 			let x = bar_x(n);
 			if x < lane.left() - 4.0 || x > lane.right() {
 				continue;
@@ -3119,6 +3140,12 @@ fn clip_selector(ui: &mut Ui, state: &mut AppState, t: &Target, compact: bool) {
 		Some(if compact { "▾" } else { &on }),
 	)
 	.on_hover_text(tr("Clips of this track: pick one to edit it here"));
+	activity::paint(
+		ui.painter(),
+		state,
+		ActivityTarget::Clip(t.clip.id),
+		resp.rect,
+	);
 	let mut pick = None;
 	egui::Popup::menu(&resp)
 		.id(Id::new("piano-clip"))

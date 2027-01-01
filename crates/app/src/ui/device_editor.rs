@@ -26,6 +26,7 @@ use crate::state::device_display::IoLevels;
 use crate::state::dnd::DropTarget;
 use crate::state::selection::DeviceRef;
 use crate::theme;
+use crate::ui::activity::{self, Target};
 use crate::ui::device_kit::{self, ControlInfo, KnobSize, ParamKnob, ValueFmt};
 use crate::ui::instrument_editor::InstrumentEditorUi;
 
@@ -49,7 +50,7 @@ pub struct BodyCx<'a> {
 	/// The track's colour (master: the accent).
 	pub accent: Color32,
 	/// Tells the same device's editors apart ([`DOCK`], the inspector's).
-	pub salt: &'static str,
+	pub salt: &'a str,
 }
 
 /// Whether the device's dock body has the on-screen keyboard (A–K play it).
@@ -96,9 +97,7 @@ pub fn nudge_param(state: &mut AppState, r: DeviceRef, param: &str, dir: f32, fi
 	let Some(info) = device_kit::param_info(state, r, param) else {
 		return;
 	};
-	let value = state
-		.param_value(r.track, r.device, info.id)
-		.unwrap_or(info.default);
+	let value = activity::param_value(state, r.track, r.device, info.id).unwrap_or(info.default);
 	let to = device::nudge(info, value, dir, fine);
 	if (to - value).abs() > f32::EPSILON {
 		state.commit_param(r.track, r.device, info.id, to);
@@ -444,11 +443,7 @@ impl DeviceEditorUi {
 			let ui = &mut bar;
 			ui.spacing_mut().item_spacing.x = 8.0;
 			power_button(ui, state, r, d, 24.0);
-			ui.label(
-				egui::RichText::new(&d.name)
-					.font(theme::semibold(13.0))
-					.color(theme::TEXT),
-			);
+			device_title(ui, state, d);
 			track_chip(ui, &track_name, accent);
 			divider(ui);
 			ui.spacing_mut().item_spacing.x = 2.0;
@@ -502,11 +497,7 @@ impl DeviceEditorUi {
 		let ui1 = &mut first;
 		ui1.spacing_mut().item_spacing.x = 7.0;
 		power_button(ui1, state, r, d, 22.0);
-		ui1.label(
-			egui::RichText::new(&d.name)
-				.font(theme::semibold(13.0))
-				.color(theme::TEXT),
-		);
+		device_title(ui1, state, d);
 		track_dot(ui1, &track_name, accent);
 		ui1.with_layout(Layout::right_to_left(Align::Center), |ui| {
 			ui.spacing_mut().item_spacing.x = 4.0;
@@ -1089,6 +1080,20 @@ fn chevron(p: &egui::Painter, center: Pos2, color: Color32) {
 	));
 }
 
+fn device_title(ui: &mut Ui, state: &AppState, d: &Device) {
+	let title = ui.label(
+		egui::RichText::new(&d.name)
+			.font(theme::semibold(13.0))
+			.color(theme::TEXT),
+	);
+	activity::paint(
+		ui.painter(),
+		state,
+		Target::Device(d.id),
+		title.rect.expand2(vec2(4., 2.)),
+	);
+}
+
 /// The power (bypass) button: green when the device runs.
 fn power_button(ui: &mut Ui, state: &mut AppState, r: DeviceRef, d: &Device, size: f32) {
 	let on = !d.bypass;
@@ -1274,9 +1279,7 @@ pub(crate) fn close_button_labeled(
 fn mix_control(ui: &mut Ui, state: &mut AppState, r: DeviceRef, info: &ParamInfo) {
 	let (rect, resp) = ui.allocate_exact_size(vec2(138.0, 22.0), Sense::click_and_drag());
 	let address = ParamAddress::device(r.track, r.device, info.id);
-	let value = state
-		.param_value(r.track, r.device, info.id)
-		.unwrap_or(info.default);
+	let value = activity::param_value(state, r.track, r.device, info.id).unwrap_or(info.default);
 	resp.widget_info(|| egui::WidgetInfo::slider(true, f64::from(value), tr("Mix")));
 	let bar = Rect::from_min_size(
 		pos2(rect.left() + 34.0, rect.center().y - 2.0),
@@ -1298,9 +1301,7 @@ fn mix_control(ui: &mut Ui, state: &mut AppState, r: DeviceRef, info: &ParamInfo
 	{
 		state.preview_param(r.device, info.id, at(p.x));
 	}
-	let shown = state
-		.param_value(r.track, r.device, info.id)
-		.unwrap_or(info.default);
+	let shown = activity::param_value(state, r.track, r.device, info.id).unwrap_or(info.default);
 	let automated = state.automated(&address).is_some();
 	let p = ui.painter();
 	p.rect(
@@ -1339,6 +1340,7 @@ fn mix_control(ui: &mut Ui, state: &mut AppState, r: DeviceRef, info: &ParamInfo
 			theme::TEXT
 		},
 	);
+	activity::param(p, state, r.device, info.id, rect);
 	let resp = resp
 		.on_hover_cursor(CursorIcon::ResizeHorizontal)
 		.on_hover_text(tr("Dry/wet: drag, double-click resets"));
@@ -1511,20 +1513,22 @@ fn param_control(
 			});
 		}
 		ParamControl::Segmented(labels) | ParamControl::Grid(labels, _) => {
-			let value = state
-				.param_value(r.track, r.device, param.id)
-				.unwrap_or(param.default);
+			let value =
+				activity::param_value(state, r.track, r.device, param.id).unwrap_or(param.default);
 			let selected = (value - param.min).round().max(0.0) as usize;
 			let names: Vec<&str> = labels.iter().map(String::as_str).collect();
 			let id = Id::new(("device-body-choice", r.device, param.id));
 			let mut picked = None;
 			selector_column(ui, label, width, ai, |ui| {
+				let start = ui.next_widget_position();
 				picked = match control {
 					ParamControl::Grid(_, columns) => {
 						device_kit::grid_selector(ui, id, &names, selected, *columns, GRID_CELL)
 					}
 					_ => device_kit::segmented(ui, id, &names, selected),
 				};
+				let rect = Rect::from_min_max(start, ui.min_rect().max);
+				activity::param(ui.painter(), state, r.device, param.id, rect);
 			});
 			if let Some(i) = picked
 				&& i != selected

@@ -45,6 +45,12 @@ SQLite nie obejmuje skutków zewnętrznych. Pliki nagrań, kopie mediów, skany,
 
 Panel **F10** działa na dokumencie otwartym w oknie, również przed pierwszym zapisem. Narzędzia korzystają z tej samej sesji co aranżacja i mikser. Gdy pracujesz na kopii roboczej z `agent-daw gui`, standardowe zasady zapisu i scalania z sesją CLI pozostają takie same.
 
+W trakcie pracy agenta możesz obserwować projekt i sterować odtwarzaniem. Edytor tymczasowo blokuje ręczną edycję. Niebieski obrys wskazuje ostatnio zmienione elementy, np. klip lub suwak w mikserze. Gdy agent dodaje efekt, na ścieżce pojawia się na chwilę jego nazwa.
+
+Niebieski kursor **AI** wskazuje miejsca pracy agenta. Gdy dociera do celu, widać kliknięcie, zmianę i krótkie podświetlenie. Dźwięk i praca agenta nie czekają na animację. Przy szybkiej serii operacji kilka zmian może pojawić się razem. Twoja mysz, zaznaczenie i pozycja widoku pozostają bez zmian.
+
+Czat zajmuje miejsce obok aranżacji i miksera. Tylko w bardzo wąskim oknie wysuwa się nad projektem. **Pin** pozwala zostawić czat otwarty po naciśnięciu **Esc**. Możesz też ukryć czat klawiszem **F10** i śledzić pracę agenta na pasku stanu.
+
 Wiersz operacji pokazuje czynność i jej kontekst, np. **Create track · Celesta**. Kliknij go, żeby zobaczyć parametry, stan i wynik. Dla instrumentu zobaczysz nazwę i preset, dla klipu MIDI podgląd nut, a dla analizy miksu pomiary głośności i rozkład energii w pasmach. **Technical details** rozwija identyfikator narzędzia, argumenty i wynik lub komunikat błędu. Długie wyniki mogą być skrócone. Nazwy operacji są tłumaczone zgodnie z językiem interfejsu.
 
 Przewiń w górę, aby czytać wcześniejsze wiadomości. Wróć na dół, żeby znów śledzić odpowiedź na bieżąco. Panel układa tylko widoczne wpisy i niewielki zapas poza ekranem. Pełna historia bieżącej rozmowy pozostaje w pamięci aplikacji.
@@ -72,7 +78,11 @@ Indeks obejmuje pliki audio bezpośrednio w folderze projektu, podfoldery `Audio
 
 ### Rozmowy i dłuższa praca
 
-**Chats** otwiera listę rozmów projektu. **New conversation** zaczyna kolejną. **Memory** pozwala zapisać preferencje muzyczne wspólne dla tych rozmów. Aplikacja dołącza je do kolejnych poleceń, więc nie wpisuj tam kluczy ani haseł. Historia, szkice, plan, kolejka i migawki są przechowywane lokalnie w podkatalogu `producer` danych stanu aplikacji. Nie trafiają do pliku `.cdz`. Zwykłe projekty są rozpoznawane po ścieżce do pliku. **Save As** przenosi kopię historii do nowego projektu. Ręczne przeniesienie pliku w menedżerze plików nie przenosi archiwum. Kopie robocze z `agent-daw gui` korzystają ze wspólnej historii i folderu importu w obrębie jednej epoki sesji CLI.
+Pod zakładką **Producer** znajdziesz listę rozmów **Chats** (w wąskim panelu ikonę dymku). **New conversation** zaczyna kolejną rozmowę. Ikona notesu otwiera **Memory**, gdzie możesz zapisać preferencje muzyczne wspólne dla rozmów projektu. Aplikacja dołącza je do kolejnych poleceń, więc nie wpisuj tam kluczy ani haseł. Zegar ze strzałką otwiera **Checkpoints** z zapisanymi wersjami utworu.
+
+Podczas pracy po prawej stronie tego samego paska pojawiają się licznik czasu, pauza i czerwony przycisk zatrzymania. Najedź na licznik, aby sprawdzić, co robi agent. U dostawców rozliczanych za użycie zobaczysz tam też koszt polecenia. Po wstrzymaniu pracy w tych samych miejscach znajdziesz **Resume** i **Discard task**. Najedź na **Paused**, aby przypomnieć sobie treść polecenia.
+
+Historia, szkice, plan, kolejka i migawki są przechowywane lokalnie w podkatalogu `producer` danych stanu aplikacji. Nie trafiają do pliku `.cdz`. Zwykłe projekty są rozpoznawane po ścieżce do pliku. **Save As** przenosi kopię historii do nowego projektu. Ręczne przeniesienie pliku w menedżerze plików nie przenosi archiwum. Kopie robocze z `agent-daw gui` korzystają ze wspólnej historii i folderu importu w obrębie jednej epoki sesji CLI.
 
 Po otwarciu zapisanego projektu edytor wczytuje ostatnią rozmowę. Codex korzysta z tymczasowego wątku. Po restarcie edytor dołącza do pierwszego polecenia aktualny kontekst projektu. Jeżeli korzystasz z tego samego dostawcy, dołącza też skrót rozmowy (do 8 KiB). Podczas pracy kontrolki działają następująco.
 
@@ -113,7 +123,7 @@ Odsłuch jest dostępny w czacie Codexa, gdy serwer potwierdzi obsługę audio d
 
 Po wysłaniu polecenia edytor uruchamia lokalny proces `codex app-server` przez stdio. Logowaniem i połączeniem z dostawcą modelu zajmuje się Codex. W **AI → AI settings…** możesz wybrać model i poziom rozumowania. Puste pole modelu oraz **Codex default** pozostawiają wybór Codexowi. Aplikacja nie ustala limitu wydatków dla tego dostawcy.
 
-Model dostaje treść wiadomości, opis projektu, ścieżki plików, zaznaczenie, położenie kursora, pętlę, otwarty klip lub urządzenie i wyniki wywołanych narzędzi. Weź to pod uwagę przy pracy z poufnymi nagraniami. Menu **☰** w panelu pokazuje ścieżkę do lokalnego pliku `transcript.jsonl`, który zawiera m.in. tekst rozmowy, kontekst i informacje o operacjach. **New conversation** rozpoczyna nową rozmowę. Poprzednią znajdziesz w **Chats**.
+Model dostaje treść wiadomości, opis projektu, ścieżki plików, zaznaczenie, położenie kursora, pętlę, otwarty klip lub urządzenie i wyniki wywołanych narzędzi. Weź to pod uwagę przy pracy z poufnymi nagraniami. Menu **…** w panelu pokazuje ścieżkę do lokalnego pliku `transcript.jsonl`, który zawiera m.in. tekst rozmowy, kontekst i informacje o operacjach. **New conversation** rozpoczyna nową rozmowę. Poprzednią znajdziesz w **Chats**.
 
 ### Jak działają ograniczenia
 

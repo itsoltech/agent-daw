@@ -214,9 +214,10 @@ the CLI so the CLI stays free of GPU/windowing deps). egui 0.36 / eframe with th
   Responsive shell (design 12, pure `layout::Responsive::for_window(w, h, chat_pinned)` in
   `view.responsive`, set every frame): below 1600 px the browser is a 40 px icon rail (an icon /
   F6 opens it as an overlay, `PanelLayout.browser_overlay`, closed by Esc, a press on the
-  workspace or a drop) and the inspector an overlay from the right; below 1800 px the AI panel is
-  an overlay drawer unless pinned (`chat_pinned`, header Pin/Unpin); Esc closes the top overlay;
-  floating windows stay above overlays and shrink/move into a smaller window. Docked side panels
+  workspace or a drop) and the inspector an overlay from the right. F10 reserves space whenever
+  the chat, other docked panels and a 480 px arrangement fit. Smaller windows use an overlay.
+  Below 1800 px Esc dismisses unpinned chat after other overlays (`chat_pinned`, header Pin/Unpin).
+  Floating windows stay above overlays and shrink/move into a smaller window. Docked side panels
   have min/max widths (`BROWSER/INSPECTOR/CHAT_WIDTH`, arrange keeps `ARRANGE_MIN_WIDTH`), right
   panels run full height, mixer 180 px-60 %, editor 200 px-70 % of the height. `TransportLayout`
   folds Click/Count-in/MIDI record/Punch/Automation/Follow into "Modes ▾" (dot = not default)
@@ -779,10 +780,24 @@ the CLI so the CLI stays free of GPU/windowing deps). egui 0.36 / eframe with th
   bold/italic/code spans), collapsed thinking, compact tool rows (✔/✖, expandable args +
   result), notices, actionable errors (missing/rejected key opens the settings), a footer per
   request (status, cost, session total, undo label); quick-action chips from the selection;
-  Enter sends, Shift+Enter new line; ☰ menu: new conversation, settings, transcript path.
+  Enter sends and Shift+Enter inserts a new line. The More (…) menu offers a new
+  conversation, settings and the transcript path. Chats, Memory and Checkpoints share
+  a fixed-height row with the queue count, elapsed time and task controls. Pause and
+  Stop turn into Resume and Discard in place. Steer and Queue use the spare lines in
+  a short draft. Longer drafts and project warnings can still take more space.
   **Edit lock decision**: while a request runs, `apply`/`edit_session`/undo/redo/new/open
-  are refused with a notice and the edit panels draw disabled (transport stays live);
-  plugin-editor values and finished background edits go through `apply_or_queue` and are
+  are refused with a notice. Edit panels and floating windows stay at full brightness with
+  input disabled. Transport stays live. During editing requests, `state::activity` compares
+  successive document views in `sync_session` after releasing the session lock. The latest
+  batch of changes gets up to 2.4 s of clipped highlights in `ui::activity`. A paint-only
+  cursor follows visible changes with up to two pending destinations. Each pass resolves
+  those IDs against the current clipped widgets before drawing the click on the target
+  layer. While it travels, the editor uses the displaced project view for presentation.
+  The click reveals the edit and starts the highlight together. Audio, tools and saves
+  always use the current document. With animations disabled edits appear immediately
+  with a static highlight. Neither visualization
+  affects input, selection, undo or the completed request's parameter rings.
+  Plugin-editor values and finished background edits go through `apply_or_queue` and are
   applied after the request. Each request is one undo step "AI: <request>" (document undo
   group opened/closed by the agent however the request ends); Stop (`CancelToken`) ends at
   the next tool boundary or aborts the model call, keeping the edits as that one step.

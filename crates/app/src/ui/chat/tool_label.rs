@@ -40,7 +40,7 @@ impl Headline {
 		job
 	}
 }
-fn action(name: &str) -> &'static str {
+pub(super) fn action(name: &str) -> &'static str {
 	match name {
 		listen::NAME => tr("Listen to mix"),
 		listen::TRACK => tr("Listen to track"),

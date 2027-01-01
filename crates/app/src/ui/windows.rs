@@ -87,10 +87,17 @@ impl FloatingUi {
 		state: &mut AppState,
 		locked: bool,
 		drawn_in_dock: Option<DeviceId>,
+		chat_left: Option<f32>,
 	) {
-		let screen = ctx.content_rect();
+		// Keep the composer and Pause/Stop clear of floating editors. Give egui
+		// separate geometry beside chat so closing F10 restores the full editor.
+		let mut screen = ctx.content_rect();
 		state.view.windows.screen =
 			WinRect::new(screen.left(), screen.top(), screen.width(), screen.height());
+		if let Some(right) = chat_left {
+			screen.max.x = right;
+		}
+		let available = WinRect::new(screen.left(), screen.top(), screen.width(), screen.height());
 		// Editors of closed windows let go of their notes.
 		let open: Vec<DeviceId> = state
 			.view
@@ -124,7 +131,10 @@ impl FloatingUi {
 				ctx.request_repaint();
 				continue;
 			}
-			let id = window_id(item);
+			let mut id = window_id(item);
+			if chat_left.is_some() {
+				id = id.with("beside-chat");
+			}
 			let order = if w.on_top {
 				Order::Foreground
 			} else {
@@ -152,16 +162,14 @@ impl FloatingUi {
 				.collapsible(false)
 				.resizable(true)
 				.scroll(false)
-				.default_rect(to_rect(w.placed))
+				.default_rect(to_rect(w.placed.clamped(available)))
 				.min_size(min)
 				.max_size(max)
 				.order(order)
 				.frame(frame)
 				.constrain_to(screen)
 				.show(ctx, |ui| {
-					if locked {
-						ui.disable();
-					}
+					super::lock_editor(ui, locked);
 					let full = ui.available_rect_before_wrap();
 					ui.allocate_rect(full, Sense::hover());
 					let bar = Rect::from_min_size(full.min, vec2(full.width(), BAR_H));
@@ -197,7 +205,13 @@ impl FloatingUi {
 			layers.push((shown.response.layer_id, item));
 			let now = WinRect::new(rect.left(), rect.top(), rect.width(), rect.height());
 			let saved = state.view.windows.saved.item(&item.id_key());
-			if saved != Some(now) {
+			if chat_left.is_some() {
+				// Don't replace the full workspace placement in preferences with a
+				// temporary resize imposed by F10.
+				if let Some(window) = state.view.windows.get_mut(item) {
+					window.rect = now;
+				}
+			} else if w.rect != now || saved != Some(now) {
 				let kind = item.kind_key(state.project());
 				state.view.windows.moved(item, kind, now);
 			}

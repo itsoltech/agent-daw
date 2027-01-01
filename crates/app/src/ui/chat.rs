@@ -57,12 +57,13 @@ pub struct ChatUi {
 
 impl ChatUi {
 	pub fn show(&mut self, ui: &mut Ui, state: &mut AppState) {
-		ui.spacing_mut().item_spacing.y = 8.0;
+		ui.spacing_mut().item_spacing.y = 0.;
 		Frame::new()
 			.inner_margin(Margin::symmetric(GUTTER, 4))
 			.show(ui, |ui| header(ui, state));
-		ui.separator();
 		if state.mix.open {
+			ui.spacing_mut().item_spacing.y = 8.;
+			ui.separator();
 			crate::ui::mix_assistant::show(ui, state);
 			self.settings_dialog(ui.ctx(), state);
 			return;
@@ -99,12 +100,6 @@ impl ChatUi {
 			ui.vertical(|ui| {
 				ui.spacing_mut().item_spacing.y = 8.;
 				ui.shrink_clip_rect(ui.max_rect());
-				// Keep Pause and Stop clear of the plan popup and the growing draft.
-				if state.ai.busy() {
-					Frame::new()
-						.inner_margin(Margin::symmetric(GUTTER, 0))
-						.show(ui, |ui| running_bar(ui, state));
-				}
 				work::bar(ui, state);
 				self.history.show(ui, state);
 			});
@@ -453,6 +448,7 @@ fn key_section(ui: &mut Ui, state: &mut AppState, key_env: &str) {
 
 fn header(ui: &mut Ui, state: &mut AppState) {
 	ui.horizontal(|ui| {
+		ui.spacing_mut().item_spacing.x = 2.;
 		// PRODUCER | MIX as one segmented group (designs 05 and 06).
 		Frame::new()
 			.fill(theme::BG_DEEP)
@@ -462,12 +458,22 @@ fn header(ui: &mut Ui, state: &mut AppState) {
 		ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
 			header_menu(ui, state);
 			pin_button(ui, state);
+			if !state.mix.open && state.ai.settings.provider != ProviderKind::Codex {
+				let amount = crate::i18n::decimal(format!("{:.3}", state.ai.total_usd));
+				let total = trf("session ${total_usd}", &[("total_usd", &amount)]);
+				let label = if composer::width(ui, &total, theme::small()) <= ui.available_width() {
+					total
+				} else {
+					format!("${amount}")
+				};
+				ui.add(egui::Label::new(meta(label)).truncate())
+					.on_hover_text(tr("What this conversation has cost so far"));
+			}
 		});
 	});
 }
 
-/// Windows narrower than `CHAT_DOCK_MIN`: the panel is an overlay drawer, "Pin" docks it
-/// (the arrange shrinks), "Unpin" makes it a drawer again.
+/// Pin controls Escape on smaller screens. Available space determines docking.
 fn pin_button(ui: &mut Ui, state: &mut AppState) {
 	use crate::state::layout::CHAT_DOCK_MIN;
 	if state.view.responsive.width >= CHAT_DOCK_MIN {
@@ -475,23 +481,15 @@ fn pin_button(ui: &mut Ui, state: &mut AppState) {
 	}
 	let pinned = state.view.panels.chat_pinned;
 	let (label, hint) = if pinned {
-		(tr("Unpin"), tr("Make the AI panel an overlay drawer again"))
+		(tr("Unpin"), tr("Allow Esc to close the AI panel"))
 	} else {
-		(tr("Pin"), tr("Dock the AI panel (the arrange makes room)"))
+		(tr("Pin"), tr("Keep the AI panel open when pressing Esc"))
 	};
-	if ui
-		.add(egui::Button::new(RichText::new(label).font(theme::small())).min_size(vec2(0.0, 20.0)))
-		.on_hover_text(hint)
-		.clicked()
-	{
+	let button = composer::target(ui, 28., 28., label);
+	let color = composer::surface(ui, &button, pinned);
+	composer::Icon::Pin.paint(ui.painter(), button.rect.center(), color);
+	if button.on_hover_text(format!("{label}\n{hint}")).clicked() {
 		state.view.panels.chat_pinned = !pinned;
-	}
-	if !pinned {
-		ui.label(
-			RichText::new("Esc")
-				.font(theme::mono(10.0))
-				.color(theme::TEXT_FAINT),
-		);
 	}
 }
 
@@ -538,7 +536,14 @@ fn tabs(ui: &mut Ui, state: &mut AppState) {
 }
 
 fn header_menu(ui: &mut Ui, state: &mut AppState) {
-	ui.menu_button("☰", |ui| {
+	let button = composer::target(ui, 28., 28., tr("More")).on_hover_text(tr("More"));
+	let menu = egui::Popup::menu(&button).gap(4.);
+	let open = menu.is_open();
+	let color = composer::surface(ui, &button, open);
+	composer::Icon::More.paint(ui.painter(), button.rect.center(), color);
+	ui.ctx()
+		.accesskit_node_builder(button.id, |node| node.set_expanded(open));
+	menu.show(|ui| {
 		ui.set_min_width(260.0);
 		if ui
 			.add_enabled(!state.ai.busy(), egui::Button::new(tr("New conversation")))
@@ -567,23 +572,11 @@ fn header_menu(ui: &mut Ui, state: &mut AppState) {
 			ui.close();
 		}
 	});
-	if ui.button("⚙").on_hover_text(tr("AI settings")).clicked() {
+	if composer::icon(ui, composer::Icon::Settings, tr("AI settings"), 28.)
+		.on_hover_text(tr("AI settings"))
+		.clicked()
+	{
 		state.ai.settings_open = true;
-	}
-	// The Mix tab groups session cost with the per-request budget in its footer.
-	if !state.mix.open && state.ai.settings.provider != ProviderKind::Codex {
-		ui.label(
-			RichText::new(trf(
-				"session ${total_usd}",
-				&[(
-					"total_usd",
-					&crate::i18n::decimal(format!("{:.3}", state.ai.total_usd)),
-				)],
-			))
-			.font(theme::small())
-			.color(theme::TEXT_FAINT),
-		)
-		.on_hover_text(tr("What this conversation has cost so far"));
 	}
 }
 
@@ -621,58 +614,6 @@ fn fit_row(row: &Ui, height: f32) {
 			row.request_repaint();
 		}
 	}
-}
-
-fn running_bar(ui: &mut Ui, state: &mut AppState) {
-	let Some(running) = state.ai.running.clone() else {
-		return;
-	};
-	let elapsed = format!("{:.0}", running.started.elapsed().as_secs_f32());
-	ui.allocate_ui_with_layout(
-		vec2(ui.available_width(), 28.0),
-		Layout::right_to_left(Align::Center),
-		|ui| {
-			let stop = egui::Button::new(RichText::new(tr("Stop")).color(theme::ERROR))
-				.min_size(vec2(64., 28.))
-				.fill(theme::ERROR_SOFT);
-			if ui
-				.add_enabled(!running.stopping, stop)
-				.on_hover_text(tr(
-					"Stop at the next step; edits so far stay as one undo step",
-				))
-				.clicked()
-			{
-				state.ai.stop();
-			}
-			if !running.stopping
-				&& ui
-					.add(egui::Button::new(tr("Pause")).min_size(vec2(54., 28.)))
-					.clicked()
-			{
-				state.producer_pause();
-			}
-			ui.with_layout(
-				Layout::left_to_right(Align::Center).with_main_wrap(true),
-				|ui| {
-					ui.spacing_mut().item_spacing = vec2(8., 4.);
-					ui.spinner();
-					if state.ai.work.pausing {
-						ui.label(tr("Pausing…"));
-					} else if running.stopping {
-						ui.label(tr("Stopping…"));
-					} else {
-						ui.label(tr("Producer working"));
-						ui.label(meta(format!("{elapsed} s")));
-						if running.provider != ProviderKind::Codex {
-							ui.label(meta(request_cost(running.cost_usd, running.estimated)));
-						}
-					}
-				},
-			);
-		},
-	);
-	ui.ctx()
-		.request_repaint_after(std::time::Duration::from_millis(250));
 }
 
 fn suggestions(ui: &mut Ui, state: &mut AppState) {
@@ -751,7 +692,11 @@ fn input(
 				tr("Steer")
 			};
 			let shortcuts = task && task_shortcuts_fit(&tools, steer);
-			let mut edit = bottom_row(ui, "draft", 3. * LINE_HEIGHT);
+			// Steer and Queue take the spare lines of a short draft. Keep the
+			// history viewport the same size until the text itself needs room.
+			let min_draft =
+				(3. * LINE_HEIGHT + composer::HEIGHT - tools.max_rect().height()).max(LINE_HEIGHT);
+			let mut edit = bottom_row(ui, if task { "task-draft" } else { "draft" }, min_draft);
 			let draft = ScrollArea::vertical()
 				.id_salt("ai-draft")
 				.min_scrolled_height(0.)
@@ -759,17 +704,24 @@ fn input(
 				.show(&mut edit, |ui| {
 					ui.spacing_mut().extra_text_line_spacing = 2.0;
 					ui.visuals_mut().weak_text_color = Some(theme::TEXT_DIM);
-					let mut hint = tr("Ask producer…").to_owned();
-					// When the shortcuts fit beside their actions, don't repeat them here.
-					if !shortcuts {
-						hint.push('\n');
-						hint.push_str(if state.ai.work.paused {
-							tr("Alt+Enter resumes with your instruction")
-						} else if task {
-							tr("Enter queues, Alt+Enter steers")
-						} else {
+					let mut hint = if !task {
+						format!(
+							"{}\n{}",
+							tr("Ask producer…"),
 							tr("@ files, tracks, clips and sections")
-						});
+						)
+					} else if shortcuts {
+						tr("Ask producer…").to_owned()
+					} else if state.ai.work.paused {
+						tr("Alt+Enter resumes with your instruction").to_owned()
+					} else {
+						tr("Enter queues, Alt+Enter steers").to_owned()
+					};
+					if task
+						&& composer::width(ui, &hint, FontId::proportional(BODY_SIZE))
+							> ui.available_width()
+					{
+						hint = tr("Ask producer…").to_owned();
 					}
 					// When editing, preserve the normal cursor and line layout on every keypress.
 					let mut draft = |ui: &Ui, text: &dyn egui::TextBuffer, width: f32| {
@@ -788,7 +740,7 @@ fn input(
 						.frame(Frame::NONE)
 						.font(FontId::proportional(BODY_SIZE))
 						.layouter(&mut draft)
-						.desired_rows(3)
+						.desired_rows(if task { 1 } else { 3 })
 						.desired_width(f32::INFINITY)
 						.hint_text(
 							RichText::new(hint)
@@ -799,10 +751,7 @@ fn input(
 				});
 			fit_row(
 				&edit,
-				draft
-					.content_size
-					.y
-					.clamp(3. * LINE_HEIGHT, 6. * LINE_HEIGHT),
+				draft.content_size.y.clamp(min_draft, 6. * LINE_HEIGHT),
 			);
 			let output = draft.inner;
 			let ui = &mut tools;
@@ -883,13 +832,15 @@ fn task_buttons(
 			ui.add_space(8.);
 			let steer = egui::Button::new(RichText::new(action).font(theme::medium(12.5)))
 				.min_size(vec2(64., 28.));
+			let hint = if state.ai.work.paused {
+				tr("Resume with this instruction (Alt+Enter)")
+			} else {
+				tr("Guide the current task (Alt+Enter)")
+			};
 			if ui
 				.add_enabled(can_send && can_steer(state), steer)
-				.on_hover_text(if state.ai.work.paused {
-					tr("Resume with this instruction (Alt+Enter)")
-				} else {
-					tr("Guide the current task (Alt+Enter)")
-				})
+				.on_hover_text(hint)
+				.on_disabled_hover_text(hint)
 				.clicked()
 			{
 				clicked = Some(true);
@@ -920,6 +871,7 @@ fn send_button(ui: &mut Ui, label: &str, enabled: bool, hint: &str) -> bool {
 			.min_size(vec2(64.0, 28.0)),
 	)
 	.on_hover_text(hint)
+	.on_disabled_hover_text(hint)
 	.clicked()
 }
 
@@ -1140,6 +1092,21 @@ impl ComputerMut<&str, Arc<str>> for ChatDisplay {
 			.and_then(|v| serde_json::to_string_pretty(&v).ok())
 			.map_or_else(|| args.into(), Into::into)
 	}
+}
+
+/// Shared by the timer tooltip and the status bar when the drawer is closed.
+/// Never surface arguments or attribute a completed tool call to the next turn.
+pub(super) fn running_action(state: &AppState) -> Option<&'static str> {
+	let running = state.ai.running.as_ref()?;
+	Some(if state.ai.work.pausing {
+		tr("Pausing…")
+	} else if running.stopping {
+		tr("Stopping…")
+	} else if let Some(ChatItem::Tool { name, ok: None, .. }) = state.ai.items.last() {
+		tool_label::action(name)
+	} else {
+		tr("Producer working")
+	})
 }
 
 fn tool_row(ui: &mut Ui, call: details::Call<'_>) {
@@ -1461,6 +1428,108 @@ fn styled(spans: &[Span], size: f32, height: f32, strong: bool, color: Color32) 
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::i18n::{Language, set_thread};
+	use crate::state::ai::Running;
+	use egui_kittest::{Harness, kittest::Queryable};
+	use std::time::{Duration, Instant};
+
+	#[test]
+	fn work_controls_and_history_stay_put_through_the_whole_turn() {
+		let mut state = AppState::headless();
+		state.ai.items.push(ChatItem::User("Anchor".into()));
+		let mut h = Harness::builder().build_ui_state(
+			|ui, (chat, state): &mut (ChatUi, AppState)| {
+				if theme::needs_apply(ui.ctx()) {
+					theme::apply(ui.ctx());
+					ui.ctx().request_discard("fonts");
+					return;
+				}
+				chat.show(ui, state);
+			},
+			(ChatUi::default(), state),
+		);
+		let anchors = |h: &Harness<'_, (ChatUi, AppState)>| {
+			[
+				"Anchor",
+				tr("Chats"),
+				tr("Memory"),
+				tr("Checkpoints"),
+				tr("Pin"),
+				tr("More"),
+			]
+			.map(|name| h.get_by_label(name).rect())
+		};
+		for language in Language::ALL {
+			set_thread(Some(language));
+			for width in [320., 380., 480.] {
+				h.set_size(vec2(width, 680.));
+				h.state_mut().1.ai.settings.provider = if width == 380. {
+					ProviderKind::Codex
+				} else {
+					ProviderKind::OpenRouter
+				};
+				h.run_steps(3);
+				let before = anchors(&h);
+				let draft_top = h.ctx.read_response(Id::new(INPUT_ID)).unwrap().rect.top();
+				let mut buttons = None;
+				for seconds in [9, 760, 36_001] {
+					let state = &mut h.state_mut().1;
+					state.ai.running = Some(Running {
+						provider: state.ai.settings.provider,
+						request: "Lower the pad".into(),
+						started: Instant::now()
+							.checked_sub(Duration::from_secs(seconds))
+							.unwrap_or_else(Instant::now),
+						cost_usd: 0.125,
+						estimated: true,
+						stopping: false,
+					});
+					if seconds == 760 {
+						assert!(state.submit_producer("Check bass", "", false));
+					}
+					h.step();
+					assert_eq!(anchors(&h), before, "{language:?} {width} {seconds}");
+					let pair = [tr("Pause"), tr("Stop")].map(|name| h.get_by_label(name).rect());
+					assert_eq!(*buttons.get_or_insert(pair), pair);
+					assert!(h.ctx.content_rect().contains_rect(pair[1]));
+					assert!(pair[0].right() < pair[1].left());
+					if seconds >= 760 {
+						let queue = h.get_by_label(&trf("Queue {n}", &[("n", &1)])).rect();
+						assert!(queue.right() < pair[0].left());
+					}
+					assert_eq!(
+						draft_top,
+						h.ctx.read_response(Id::new(INPUT_ID)).unwrap().rect.top(),
+						"{language:?} {width}"
+					);
+				}
+				h.state_mut().1.producer_pause();
+				h.step();
+				assert_eq!(anchors(&h), before);
+				h.get_by_label(tr("Pausing…"));
+				let ai = &mut h.state_mut().1.ai;
+				ai.running = None;
+				ai.work.pausing = false;
+				ai.work.paused = true;
+				h.step();
+				assert_eq!(anchors(&h), before);
+				assert_eq!(
+					draft_top,
+					h.ctx.read_response(Id::new(INPUT_ID)).unwrap().rect.top(),
+					"{language:?} {width} paused"
+				);
+				assert_eq!(
+					buttons.unwrap(),
+					[tr("Resume"), tr("Discard task")].map(|name| h.get_by_label(name).rect())
+				);
+				h.state_mut().1.producer_cancel();
+				h.state_mut().1.producer_dequeue(0);
+				h.step();
+				assert_eq!(anchors(&h), before);
+			}
+		}
+		set_thread(None);
+	}
 
 	#[test]
 	fn wrapping_preserves_text_and_styles_without_stranding_the_bar_number() {

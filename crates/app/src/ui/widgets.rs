@@ -116,6 +116,11 @@ pub fn edit_value(
 	(gesture, r)
 }
 
+pub(super) fn fader_cap(rect: Rect, db: f32) -> Rect {
+	let y = rect.bottom() - 9. - db_to_fader(db) * (rect.height() - 18.);
+	Rect::from_center_size(pos2(rect.center().x, y), vec2(rect.width() - 6., 14.))
+}
+
 /// Vertical fader. Drag (Shift: fine), double-click: 0 dB.
 pub fn fader(ui: &mut Ui, id: Id, db: f32, size: Vec2) -> (Gesture, Response) {
 	let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
@@ -155,8 +160,7 @@ pub fn fader(ui: &mut Ui, id: Id, db: f32, size: Vec2) -> (Gesture, Response) {
 				Stroke::new(1.0, c),
 			);
 		}
-		let y = groove.bottom() - db_to_fader(shown) * travel;
-		let cap = Rect::from_center_size(pos2(rect.center().x, y), vec2(rect.width() - 6.0, 14.0));
+		let cap = fader_cap(rect, shown);
 		let active = response.dragged() || response.hovered();
 		p.rect(
 			cap,
@@ -185,6 +189,12 @@ pub fn fader(ui: &mut Ui, id: Id, db: f32, size: Vec2) -> (Gesture, Response) {
 	(gesture, response)
 }
 
+pub(super) fn pan_dial(rect: Rect) -> Rect {
+	let radius = (rect.height() * 0.5 - 3.0).min(10.0);
+	let center = pos2(rect.left() + radius + 4.0, rect.center().y);
+	Rect::from_center_size(center, Vec2::splat(2. * radius))
+}
+
 /// Horizontal pan control (-1..1). Drag, double-click: center.
 /// Pan as a small knob with its L/R readout beside it: drag up/right or down/left
 /// (Shift: fine), double-click: center.
@@ -211,8 +221,9 @@ pub fn pan_knob(ui: &mut Ui, id: Id, pan: f32, size: Vec2) -> (Gesture, Response
 	if ui.is_rect_visible(rect) {
 		let p = ui.painter();
 		let active = response.dragged() || response.hovered();
-		let radius = (rect.height() * 0.5 - 3.0).min(10.0);
-		let center = pos2(rect.left() + radius + 4.0, rect.center().y);
+		let dial = pan_dial(rect);
+		let radius = dial.width() * 0.5;
+		let center = dial.center();
 		p.circle_filled(
 			center,
 			radius,
