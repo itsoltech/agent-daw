@@ -3,15 +3,42 @@
 use crate::apply::{apply, apply_all};
 use crate::command::Command;
 use crate::error::ModelError;
-use crate::project::Project;
+use crate::project::{FORMAT_VERSION, Project};
 
 #[derive(Debug, Clone, PartialEq)]
 struct Entry {
 	label: String,
-	/// Re-applied on redo.
-	forward: Command,
-	/// Applied in order on undo.
-	inverse: Vec<Command>,
+	change: Change,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Change {
+	Commands {
+		forward: Command,
+		inverse: Vec<Command>,
+	},
+	/// Only the other side of a restore is kept. Both undo and redo swap it in.
+	Snapshot(Project),
+}
+
+impl Change {
+	fn undo(&mut self, project: &mut Project) -> Result<(), ModelError> {
+		match self {
+			Self::Commands { inverse, .. } => {
+				apply_all(project, inverse)?;
+			}
+			Self::Snapshot(other) => std::mem::swap(project, other),
+		}
+		Ok(())
+	}
+
+	fn redo(&mut self, project: &mut Project) -> Result<(), ModelError> {
+		match self {
+			Self::Commands { forward, inverse } => *inverse = apply(project, forward)?,
+			Self::Snapshot(other) => std::mem::swap(project, other),
+		}
+		Ok(())
+	}
 }
 
 /// An open undo group (see [`Document::begin_group`]).
@@ -26,8 +53,7 @@ struct Group {
 	depth: u32,
 }
 
-/// Owns a [`Project`] and is the only way to mutate it: every change is a [`Command`]
-/// recorded with its inverse.
+/// Owns a [`Project`] and records every [`Command`] or snapshot restore with its inverse.
 ///
 /// Undo groups fold everything executed between [`Document::begin_group`] and
 /// [`Document::end_group`] into ONE undo step (a `Batch` labelled with the group's label),
@@ -54,7 +80,7 @@ impl Document {
 		}
 	}
 
-	/// Counter bumped by every successful execute/undo/redo, group fold or abort, and
+	/// Counter bumped by every successful edit/restore/undo/redo, group fold or abort, and
 	/// history clear: cheap change detection for observers sharing the document.
 	pub fn revision(&self) -> u64 {
 		self.revision
@@ -72,17 +98,56 @@ impl Document {
 	/// the redo stack is cleared; on error nothing changes.
 	pub fn execute(&mut self, cmd: Command) -> Result<(), ModelError> {
 		let inverse = apply(&mut self.project, &cmd)?;
-		self.undo.push(Entry {
+		self.record(Entry {
 			label: cmd.label(),
-			forward: cmd,
-			inverse,
+			change: Change::Commands {
+				forward: cmd,
+				inverse,
+			},
 		});
+		Ok(())
+	}
+
+	/// Validates and restores a snapshot as one undo step in this document. Supply an
+	/// in-memory project or a normalized project from [`Project::from_json_str`].
+	/// Restores stay outside the serialized command API and cannot join command groups.
+	pub fn restore_snapshot(
+		&mut self,
+		project: Project,
+		label: impl Into<String>,
+	) -> Result<(), ModelError> {
+		if self.in_group() {
+			return Err(ModelError::invalid(
+				"snapshot restore",
+				"open undo group",
+				"finish the group first",
+			));
+		}
+		if !(1..=FORMAT_VERSION).contains(&project.format_version) {
+			return Err(ModelError::UnsupportedFormatVersion {
+				found: project.format_version.into(),
+				supported: FORMAT_VERSION,
+			});
+		}
+		project.validate()?;
+		if project != self.project {
+			let label = label.into();
+			let previous = std::mem::replace(&mut self.project, project);
+			self.record(Entry {
+				label,
+				change: Change::Snapshot(previous),
+			});
+		}
+		Ok(())
+	}
+
+	fn record(&mut self, entry: Entry) {
+		self.undo.push(entry);
 		self.redo.clear();
 		if let Some(g) = &mut self.group {
 			g.redo_len = 0;
 		}
 		self.revision += 1;
-		Ok(())
 	}
 
 	/// Reverts the last executed command and returns its label.
@@ -91,9 +156,9 @@ impl Document {
 		if self.undo.len() <= floor {
 			return Err(ModelError::NothingToUndo);
 		}
-		let entry = self.undo.pop().ok_or(ModelError::NothingToUndo)?;
-		match apply_all(&mut self.project, &entry.inverse) {
-			Ok(_) => {
+		let mut entry = self.undo.pop().ok_or(ModelError::NothingToUndo)?;
+		match entry.change.undo(&mut self.project) {
+			Ok(()) => {
 				let label = entry.label.clone();
 				self.redo.push(entry);
 				self.revision += 1;
@@ -115,9 +180,8 @@ impl Document {
 			return Err(ModelError::NothingToRedo);
 		}
 		let mut entry = self.redo.pop().ok_or(ModelError::NothingToRedo)?;
-		match apply(&mut self.project, &entry.forward) {
-			Ok(inverse) => {
-				entry.inverse = inverse;
+		match entry.change.redo(&mut self.project) {
+			Ok(()) => {
 				let label = entry.label.clone();
 				self.undo.push(entry);
 				self.revision += 1;
@@ -201,19 +265,27 @@ impl Document {
 		if steps.is_empty() {
 			return false;
 		}
-		let inverse = steps
-			.iter()
-			.rev()
-			.flat_map(|e| e.inverse.iter().cloned())
-			.collect();
+		let mut commands = Vec::with_capacity(steps.len());
+		let mut inverse = Vec::new();
+		for step in steps.into_iter().rev() {
+			let Change::Commands {
+				forward,
+				inverse: undo,
+			} = step.change
+			else {
+				unreachable!("restore_snapshot rejects open groups");
+			};
+			commands.push(forward);
+			inverse.extend(undo);
+		}
+		commands.reverse();
 		let forward = Command::Batch {
 			label: g.label.clone(),
-			commands: steps.into_iter().map(|e| e.forward).collect(),
+			commands,
 		};
 		self.undo.push(Entry {
 			label: g.label,
-			forward,
-			inverse,
+			change: Change::Commands { forward, inverse },
 		});
 		self.revision += 1;
 		true
@@ -227,8 +299,8 @@ impl Document {
 		};
 		let mut reverted = 0;
 		while self.undo.len() > g.undo_len {
-			let entry = self.undo.pop().expect("length checked");
-			if let Err(e) = apply_all(&mut self.project, &entry.inverse) {
+			let mut entry = self.undo.pop().expect("length checked");
+			if let Err(e) = entry.change.undo(&mut self.project) {
 				self.undo.push(entry);
 				self.revision += 1;
 				return Err(e);
@@ -244,5 +316,77 @@ impl Document {
 impl From<Project> for Document {
 	fn from(project: Project) -> Self {
 		Self::new(project)
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use cadenza_core::Tick;
+
+	fn tempo(bpm: f64) -> Command {
+		Command::SetTempo {
+			tick: Tick::ZERO,
+			bpm,
+		}
+	}
+
+	#[test]
+	fn snapshot_is_one_reversible_edit_between_command_groups() {
+		let original = Project::new("Song");
+		let mut doc = Document::new(original.clone());
+		doc.begin_group("Earlier");
+		doc.execute(tempo(90.0)).unwrap();
+		doc.end_group();
+		let earlier = doc.project().clone();
+		doc.execute(tempo(80.0)).unwrap();
+		doc.undo().unwrap();
+		let revision = doc.revision();
+		let snapshot = Project::new("Original name");
+		doc.restore_snapshot(snapshot.clone(), "Restore").unwrap();
+		assert_eq!(doc.revision(), revision + 1);
+		assert_eq!(doc.history_labels(), ["Earlier", "Restore"]);
+		assert!(!doc.can_redo());
+		doc.begin_group("Later");
+		doc.execute(tempo(150.0)).unwrap();
+		doc.end_group();
+		let later = doc.project().clone();
+		doc.undo().unwrap();
+		assert_eq!(doc.project(), &snapshot);
+		assert_eq!(doc.undo().unwrap(), "Restore");
+		assert_eq!(doc.project(), &earlier);
+		doc.begin_group("Intervening group");
+		assert_eq!(doc.redo(), Err(ModelError::NothingToRedo));
+		assert_eq!(doc.undo(), Err(ModelError::NothingToUndo));
+		assert!(!doc.end_group());
+		doc.undo().unwrap();
+		assert_eq!(doc.project(), &original);
+		doc.redo().unwrap();
+		assert_eq!(doc.redo().unwrap(), "Restore");
+		assert_eq!(doc.project(), &snapshot);
+		doc.redo().unwrap();
+		assert_eq!(doc.project(), &later);
+	}
+
+	#[test]
+	fn rejected_and_redundant_restores_leave_history_intact() {
+		let mut doc = Document::new(Project::new("Original"));
+		doc.execute(tempo(90.0)).unwrap();
+		doc.undo().unwrap();
+		let before = doc.clone();
+		doc.restore_snapshot(doc.project().clone(), "Same").unwrap();
+		let mut invalid = Project::new("Broken");
+		invalid.master.pan = 2.0;
+		assert!(doc.restore_snapshot(invalid, "Invalid").is_err());
+		let mut future = Project::new("Future");
+		future.format_version = FORMAT_VERSION + 1;
+		assert!(doc.restore_snapshot(future, "Invalid").is_err());
+		doc.begin_group("AI");
+		assert!(
+			doc.restore_snapshot(Project::new("Other"), "Restore")
+				.is_err()
+		);
+		assert!(!doc.end_group());
+		assert_eq!(doc, before);
 	}
 }

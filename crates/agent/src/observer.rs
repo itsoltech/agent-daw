@@ -45,6 +45,25 @@ pub enum AgentEvent<'a> {
 
 pub trait AgentObserver: Send + Sync {
 	fn on_event(&self, event: &AgentEvent<'_>);
+
+	/// Desktop work management. A failed intent write must prevent dispatch.
+	fn before_tool(&self, _call: &crate::types::ToolCall) -> Result<(), String> {
+		Ok(())
+	}
+
+	fn on_plan(&self, _steps: &[String], _completed: usize) -> Result<(), String> {
+		Ok(())
+	}
+
+	/// The original MCP value on success, or `None` on error. By default only
+	/// the usual summary reaches progress displays and logs.
+	fn on_tool_result(&self, name: &str, summary: &str, result: Option<&serde_json::Value>) {
+		self.on_event(&AgentEvent::ToolResult {
+			name,
+			ok: result.is_some(),
+			summary,
+		});
+	}
 }
 
 /// Ignores every event.

@@ -136,7 +136,7 @@ dependencies = [
 
 [[package]]
 name = "agent-daw"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "cadenza-analysis",
@@ -801,10 +801,13 @@ name = "cadenza-agent"
 version = "0.3.3"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
  "cadenza-core",
+ "cadenza-engine",
  "cadenza-mcp",
  "cadenza-model",
  "futures-util",
+ "hound",
  "reqwest",
  "serde",
  "serde_json",

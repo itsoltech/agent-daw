@@ -109,6 +109,92 @@ fn track_names(session: &SharedSession) -> Vec<String> {
 }
 
 #[tokio::test]
+async fn live_requests_reject_a_volume_root_before_contacting_the_provider() {
+	let server = MockServer::start(|_, _| unreachable!("unexpected request")).await;
+	let mut f = fixture(&server, |_| {});
+	let mut ctx = context(&f);
+	let volume = f.dir.path().canonicalize().unwrap();
+	let volume = volume.ancestors().last().unwrap();
+	let mut roots = vec![String::new()];
+	#[cfg(unix)]
+	{
+		let link = f.dir.path().join("redirect");
+		std::os::unix::fs::symlink(volume, &link).unwrap();
+		roots.push(link.display().to_string());
+	}
+	roots.push(volume.display().to_string());
+	for root in roots {
+		ctx.files_root = root;
+		assert!(
+			f.agent
+				.run_request(
+					"check files",
+					&ctx,
+					&Recorder::default(),
+					&CancelToken::new()
+				)
+				.await
+				.is_err()
+		);
+	}
+	assert!(server.requests().is_empty());
+}
+
+#[tokio::test]
+async fn follow_ups_use_one_completion_and_do_not_become_conversation_history() {
+	let server = MockServer::start(|_, index| {
+		streamed(
+			None,
+			Some(if index == 0 {
+				"The piano is bright.\nDAW_NEXT: [\"Soften the piano\",\"Compare verse levels\"]"
+			} else {
+				"Done."
+			}),
+			&[],
+			"stop",
+			usage(120, 35, 0, 0.001),
+		)
+	})
+	.await;
+	let mut f = fixture(&server, |c| c.suggestions = true);
+	let ctx = context(&f);
+	let events = Recorder::default();
+	let cancel = CancelToken::new();
+	let first = f
+		.agent
+		.run_request("Check the piano", &ctx, &events, &cancel)
+		.await
+		.unwrap();
+	assert_eq!(first.final_message.as_deref(), Some("The piano is bright."));
+	assert_eq!(
+		first.suggestions.labels(),
+		["Soften the piano", "Compare verse levels"]
+	);
+	assert_eq!(server.requests().len(), 1);
+	assert!(Recorded::text_of(&server.requests()[0].messages()[0]).contains("DAW_NEXT:"));
+	assert!(events.lines().iter().all(|s| !s.contains("DAW_NEXT")));
+	let second = f
+		.agent
+		.run_request("Check the bass", &ctx, &events, &cancel)
+		.await
+		.unwrap();
+	assert!(second.suggestions.labels().is_empty());
+	let requests = server.requests();
+	assert_eq!(requests.len(), 2);
+	let history = &requests[1].messages()[1..];
+	assert!(
+		history
+			.iter()
+			.all(|m| !Recorded::text_of(m).contains("Soften the piano"))
+	);
+	assert!(
+		history
+			.iter()
+			.any(|m| Recorded::text_of(m) == "The piano is bright.")
+	);
+}
+
+#[tokio::test]
 async fn requests_edit_the_shared_session_as_one_undo_step_each() {
 	let server = MockServer::start(|_, index| match index {
 		0 => streamed(

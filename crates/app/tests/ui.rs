@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use cadenza_app::CadenzaApp;
 use cadenza_app::state::AppState;
+use cadenza_app::state::ai::settings::ProviderKind;
 use cadenza_app::state::layout::PanelKind;
 use cadenza_app::state::notices::Level;
 use cadenza_app::state::selection::DeviceRef;
@@ -2426,20 +2427,24 @@ fn with_chat(
 	dir: &std::path::Path,
 ) -> CadenzaApp {
 	use cadenza_app::state::ai::secrets::{MemorySecretStore, SecretStore};
-	use cadenza_app::state::ai::settings::ProviderKind;
 	let provider = cadenza_agent::scripted::ScriptedProvider::new(turns)
 		.with_delay(std::time::Duration::from_millis(delay_ms));
 	let store = MemorySecretStore::default();
 	store
-		.set(ProviderKind::OpenRouter.account(), "test-key")
+		.set(ProviderKind::OpenRouter.account().unwrap(), "test-key")
 		.unwrap();
 	a.state.ai = cadenza_app::state::ai::AiChat::with_parts(
-		std::sync::Arc::new(move |_, _| Ok(Box::new(provider.clone()))),
+		std::sync::Arc::new(move |_| {
+			Ok(cadenza_agent::SessionBackend::Chat(Box::new(
+				provider.clone(),
+			)))
+		}),
 		std::sync::Arc::new(store),
 		dir.join("session"),
 		dir.to_path_buf(),
 		None,
 	);
+	a.state.ai.settings.provider = ProviderKind::OpenRouter;
 	a
 }
 
@@ -2466,6 +2471,839 @@ fn chat_turns() -> Vec<cadenza_agent::scripted::ScriptedTurn> {
 }
 
 #[test]
+fn codex_setup_and_provider_switching_in_the_chat_panel() {
+	use cadenza_agent::listen::AudioPermission;
+	let mut h = harness(app());
+	h.run_steps(2);
+	h.key_press(Key::F10);
+	h.run_steps(3);
+	assert_eq!(h.state().state.ai.settings.provider, ProviderKind::Codex);
+	assert_eq!(h.query_all_by_label_contains("$").count(), 0);
+	assert!(h.query_by_label_contains("tools in Agent DAW").is_some());
+	h.get_by_label("Codex settings…").click();
+	h.run_steps(4);
+	assert!(h.query_by_label("Install Codex CLI").is_some());
+	assert!(h.query_by_label_contains("codex login").is_some());
+	assert!(h.query_by_value("Codex default").is_some());
+	assert!(h.query_by_label("Reply language").is_some());
+	assert_eq!(
+		h.state().state.ai.settings.audio_permission,
+		AudioPermission::Ask
+	);
+	assert!(h.query_by_label_contains("sent again").is_some());
+	for (label, mode) in [
+		("Allow all", AudioPermission::AllowAll),
+		("Block", AudioPermission::Block),
+		("Ask", AudioPermission::Ask),
+	] {
+		h.get_by_label(label).click();
+		h.run_steps(2);
+		assert_eq!(h.state().state.ai.settings.audio_permission, mode);
+	}
+	for label in [
+		"API key",
+		"Budget per request",
+		"let the AI use installed CLAP/VST3",
+	] {
+		assert!(h.query_by_label(label).is_none(), "{label}");
+	}
+
+	h.get_by_value("Codex").click();
+	h.run_steps(3);
+	h.get_by_label("OpenRouter").click();
+	h.run_steps(4);
+	assert_eq!(
+		h.state().state.ai.settings.provider,
+		ProviderKind::OpenRouter
+	);
+	assert!(h.query_by_label("API key").is_some());
+	assert!(h.query_by_label("Budget per request").is_some());
+	assert!(h.query_by_label("Install Codex CLI").is_none());
+	assert!(h.query_by_label("Audio sharing").is_none());
+	h.state_mut().state.ai.key_input = "unsaved".into();
+	h.get_by_value("OpenRouter").click();
+	h.run_steps(3);
+	h.get_by_label("Codex").click();
+	h.run_steps(4);
+	assert!(h.state().state.ai.key_input.is_empty());
+	assert!(h.query_by_label("API key").is_none());
+	assert!(h.query_by_label("Install Codex CLI").is_some());
+	h.key_press(Key::Escape);
+	h.run_steps(3);
+	assert!(!h.state().state.ai.settings_open);
+	assert!(h.state().state.view.panels.visible(PanelKind::Chat));
+}
+
+#[test]
+fn codex_setup_is_accessible_from_start_and_mix_without_a_budget() {
+	let mut a = app();
+	a.state.view.start_screen = true;
+	let mut h = harness(a);
+	h.run_steps(3);
+	assert_eq!(h.query_all_by_label_contains("$").count(), 0);
+	h.get_by_label("Codex settings…").click();
+	h.run_steps(4);
+	assert!(h.query_by_label_contains("codex login").is_some());
+	h.get_by_label("Close").click();
+	h.run_steps(3);
+	h.get_by_label("Empty project").click();
+	h.run_steps(3);
+	h.key_press(Key::F10);
+	h.run_steps(3);
+	h.get_by_label("MIX").click();
+	h.run_steps(3);
+	assert!(h.query_by_label("Codex settings…").is_some());
+	assert_eq!(h.query_all_by_label_contains("$").count(), 0);
+}
+
+#[test]
+fn escape_in_a_composer_menu_keeps_the_drawer_and_the_draft() {
+	let mut h = harness(app());
+	h.set_size(vec2(1440., 800.));
+	h.run_steps(2);
+	h.key_press(Key::F10);
+	h.run_steps(3);
+	assert!(h.state().state.view.responsive.overlay(PanelKind::Chat));
+	h.state_mut().state.ai.input = "More bass".into();
+	for (provider, label) in [
+		(ProviderKind::Codex, "Audio sharing · Ask"),
+		(ProviderKind::OpenRouter, "Choose a model"),
+		(ProviderKind::OpenRouter, "Reasoning"),
+	] {
+		h.state_mut().state.ai.settings.provider = provider;
+		h.run_steps(3);
+		h.get_by_label(label).click();
+		h.run_steps(4);
+		assert!(egui::Popup::is_any_open(&h.ctx), "{label}");
+		h.key_press(Key::Escape);
+		h.run_steps(4);
+		assert!(!egui::Popup::is_any_open(&h.ctx), "{label}");
+		assert!(
+			h.state().state.view.panels.visible(PanelKind::Chat),
+			"{label}"
+		);
+		assert_eq!(h.state().state.ai.input, "More bass");
+		assert!(!h.state().state.ai.busy());
+	}
+}
+
+#[test]
+fn chat_overlay_keeps_stop_available_while_the_producer_is_working() {
+	use cadenza_app::state::ai::Running;
+	use egui_kittest::kittest::NodeT;
+
+	let mut h = harness(app());
+	h.set_size(vec2(1440., 800.));
+	h.run_steps(2);
+	h.key_press(Key::F10);
+	h.run_steps(3);
+	assert!(h.state().state.view.responsive.overlay(PanelKind::Chat));
+	let ai = &mut h.state_mut().state.ai;
+	ai.input = "Next request".into();
+	ai.running = Some(Running {
+		provider: ProviderKind::Codex,
+		request: "Add a bass part".into(),
+		started: std::time::Instant::now(),
+		cost_usd: 0.0,
+		estimated: false,
+		stopping: false,
+	});
+	h.run_steps(4);
+	assert!(h.query_by_label("Send").is_none());
+	for name in ["Pause", "Steer", "Queue"] {
+		assert!(!h.get_by_label(name).accesskit_node().is_disabled());
+	}
+	h.get_by_label("☰").click();
+	h.run_steps(3);
+	assert!(
+		h.get_by_label("New conversation")
+			.accesskit_node()
+			.is_disabled()
+	);
+	h.get_by_label("☰").click();
+	h.run_steps(3);
+	h.get_by_label("Stop").click();
+	h.run_steps(3);
+	let ai = &h.state().state.ai;
+	assert!(ai.running.as_ref().is_some_and(|r| r.stopping));
+	assert_eq!(ai.input, "Next request");
+	assert!(h.query_by_label("Stopping…").is_some());
+}
+
+#[test]
+fn codex_rows_never_show_costs_even_after_a_provider_switch() {
+	use cadenza_app::state::ai::{ChatItem, Running};
+
+	let mut a = app();
+	a.state.view.panels.set(PanelKind::Chat, true);
+	a.state.ai.items.push(ChatItem::Footer {
+		provider: ProviderKind::Codex,
+		status: "done".into(),
+		cost_usd: 0.125,
+		estimated: false,
+		total_usd: 0.125,
+		undo_label: Some("AI: bass".into()),
+	});
+	a.state.ai.running = Some(Running {
+		provider: ProviderKind::Codex,
+		request: "next".into(),
+		started: std::time::Instant::now(),
+		cost_usd: 0.125,
+		estimated: false,
+		stopping: false,
+	});
+	let mut h = harness(a);
+	h.run_steps(3);
+	assert!(h.query_by_label_contains("Producer working").is_some());
+	assert!(h.query_by_label("Ctrl+Z").is_some());
+	assert_eq!(h.query_all_by_label_contains("$").count(), 0);
+	h.state_mut().state.ai.settings.provider = ProviderKind::OpenAiCompatible;
+	h.run_steps(3);
+	assert!(h.query_by_label_contains("/request").is_some());
+	assert_eq!(h.query_all_by_label_contains("$0.1250").count(), 0);
+}
+
+#[test]
+#[ignore]
+fn render_codex_chat_screens() {
+	use cadenza_agent::scripted::ScriptedTurn;
+
+	let Some(dir) = std::env::var_os("CADENZA_SCREENSHOT_DIR").map(PathBuf::from) else {
+		return;
+	};
+	std::fs::create_dir_all(&dir).unwrap();
+	let mut h = screenshot_harness(app());
+	h.run_steps(2);
+	h.key_press(Key::F10);
+	shot(&mut h, &dir, "codex_chat");
+	h.get_by_label("Codex settings…").click();
+	shot(&mut h, &dir, "codex_settings");
+
+	let request = "Dodaj instrument Celesta i oznacz jego start w takcie 6.";
+	let turns = vec![
+		ScriptedTurn::tools(
+			None,
+			&[
+				(
+					"create_track",
+					r#"{"name":"Celesta","kind":"instrument","instrument":{"device":"poly_synth","preset":"Music Box"}}"#,
+				),
+				("add_marker", r#"{"beat":20,"name":"Wejście celesty"}"#),
+			],
+		),
+		ScriptedTurn::text(
+			"Dodałem osobną ścieżkę dla celesty. Pozostałe partie zostawiłem bez zmian.\n\n\
+			 ## Ustawienia\n\n\
+			 - **Celesta** korzysta z brzmienia `Music Box` w syntezatorze Poly Synth.\n\
+			 - **Znacznik** `Wejście celesty` wskazuje początek taktu 6.\n\n\
+			 Ścieżka jest pusta. Możesz nagrać partię od znacznika lub dodać tam klip MIDI.",
+		),
+	];
+	let tmp = tempfile::tempdir().unwrap();
+	let mut a = chat_app(turns, 0, tmp.path());
+	a.state.ai.settings.provider = ProviderKind::Codex;
+	a.state.view.panels.set(PanelKind::Chat, true);
+	let mut h = screenshot_harness(a);
+	assert!(h.state_mut().state.send_ai(request));
+	wait_ai(&mut h);
+	assert_eq!(
+		h.state().state.undo_label(),
+		Some(format!("AI: {request}").as_str())
+	);
+	shot(&mut h, &dir, "codex_conversation");
+	h.get_by_label_contains("Create track Celesta").click();
+	h.run_steps(10);
+	shot(&mut h, &dir, "codex_tool_details");
+	h.get_by_label_contains("Create track Celesta").click();
+	h.run_steps(10);
+	h.remove_cursor();
+
+	h.state_mut().state.ai.input = "Napisz dla celesty czterotaktową melodię od znacznika. \
+		Zacznij od kilku cichych ósemek, a w drugim takcie odpowiedz im o oktawę wyżej. \
+		Na końcu zostaw pół taktu ciszy, żeby wybrzmiał pogłos."
+		.into();
+	shot(&mut h, &dir, "codex_long_input");
+
+	// Exercise the two limits of the resizable dock with the same conversation.
+	h.state_mut().state.view.panels.chat_pinned = true;
+	let (min, _, max) = cadenza_app::state::layout::CHAT_WIDTH;
+	for (width, name) in [(max, "codex_wide"), (min, "codex_narrow")] {
+		h.ctx.data_mut(|d| {
+			d.insert_persisted(
+				egui::Id::new("ai-chat"),
+				egui::containers::panel::PanelState {
+					outer_rect: egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 800.0)),
+				},
+			);
+		});
+		shot(&mut h, &dir, name);
+	}
+
+	// Short windows still need room for the latest reply and the Stop action.
+	h.set_size(vec2(1024.0, 700.0));
+	h.state_mut().state.ai.input = h.state().state.ai.input.repeat(5);
+	h.ctx
+		.memory_mut(|m| m.request_focus(egui::Id::new(cadenza_app::ui::chat::INPUT_ID)));
+	shot(&mut h, &dir, "codex_draft_scroll");
+	let ai = &mut h.state_mut().state.ai;
+	ai.input.clear();
+	ai.running = Some(cadenza_app::state::ai::Running {
+		provider: ProviderKind::Codex,
+		request: request.into(),
+		started: std::time::Instant::now(),
+		cost_usd: 0.0,
+		estimated: false,
+		stopping: false,
+	});
+	ai.items.pop();
+	shot(&mut h, &dir, "codex_running");
+}
+
+#[test]
+fn expanded_mix_report_uses_the_captured_result() {
+	use cadenza_app::i18n::{Language, LanguageChoice};
+	use cadenza_app::state::ai::ChatItem;
+
+	let mut a = app();
+	a.state
+		.set_language(LanguageChoice::Fixed(Language::English));
+	a.state.view.panels.set(PanelKind::Chat, true);
+	a.state.ai.items.push(ChatItem::Tool {
+		name: "analyze_mix".into(),
+		args: "{}".into(),
+		targets: Vec::new(),
+		ok: Some(true),
+		summary: "Mix analysis complete".into(),
+		result: Some(
+			serde_json::json!({
+				"master":{"lufs_integrated":-16.2, "true_peak_db":-1.7, "width_pct":28},
+				"tracks_count":18, "truncated":true
+			})
+			.to_string(),
+		),
+	});
+	let mut h = harness(a);
+	h.run_steps(3);
+	assert!(h.query_by_label("-16.2 LUFS").is_none());
+	h.get_by_label_contains("Analyze mix").click();
+	h.run_steps(10);
+	for label in ["-16.2 LUFS", "-1.7 dBTP", "28%"] {
+		assert!(h.query_by_label(label).is_some(), "{label}");
+	}
+	assert!(h.query_by_label_contains("lufs_integrated").is_none());
+	assert!(h.query_by_label_contains("Mix analysis complete").is_none());
+}
+
+/// The desktop editor and the same producer panel isolated at drawer width.
+#[test]
+#[ignore]
+fn render_producer_states() {
+	use cadenza_app::state::ai::{ChatItem, Running};
+	use cadenza_app::ui::chat::ChatUi;
+	let Some(dir) = std::env::var_os("CADENZA_SCREENSHOT_DIR").map(PathBuf::from) else {
+		return;
+	};
+	std::fs::create_dir_all(&dir).unwrap();
+	let mut a = app();
+	a.state.view.start_screen = true;
+	let mut desktop = screenshot_harness(a);
+	desktop.set_size(vec2(1440., 800.));
+	shot(&mut desktop, &dir, "producer_start");
+	let mut small = app();
+	small.state.view.start_screen = true;
+	small.state.recent.push(PathBuf::from("Demo/missing.cdz"));
+	small.state.ai.settings.provider = ProviderKind::OpenRouter;
+	small.state.ai.settings.model = "studio/instrumental-music-model-long-name".into();
+	let mut compact = screenshot_harness(small);
+	compact.set_size(vec2(960., 600.));
+	shot(&mut compact, &dir, "producer_start_small");
+	desktop.get_by_label("Empty project").click();
+	desktop.run_steps(3);
+	desktop.key_press(Key::F10);
+	shot(&mut desktop, &dir, "producer_empty");
+	desktop.get_by_label("MIX").click();
+	shot(&mut desktop, &dir, "producer_mix");
+	desktop.get_by_label("AI PRODUCER").click();
+	desktop.run_steps(3);
+	let mut panel = Harness::builder()
+		.with_size(vec2(375., 800.))
+		.wgpu()
+		.build_ui_state(
+			|ui, (chat, state): &mut (ChatUi, AppState)| {
+				if cadenza_app::theme::needs_apply(ui.ctx()) {
+					cadenza_app::theme::apply(ui.ctx());
+					ui.ctx().request_discard("fonts");
+					return;
+				}
+				chat.show(ui, state);
+			},
+			(ChatUi::default(), AppState::headless()),
+		);
+	let narrow = |h: &mut Harness<'_, (ChatUi, AppState)>, name: &str| {
+		h.run_steps(5);
+		h.render()
+			.unwrap()
+			.save(dir.join(format!("{name}.png")))
+			.unwrap();
+	};
+	narrow(&mut panel, "narrow_empty");
+	panel.get_by_label("Codex settings…").click();
+	narrow(&mut panel, "narrow_settings");
+	for label in [
+		"Close",
+		"Audio sharing",
+		"Ask",
+		"Allow all",
+		"Block",
+		"Install Codex CLI",
+	] {
+		let rect = panel.get_by_label(label).rect();
+		assert!(
+			rect.left() >= 0.0 && rect.right() <= 375.0,
+			"{label} at {rect:?}"
+		);
+	}
+	panel.get_by_value("Codex").click();
+	narrow(&mut panel, "narrow_providers");
+	panel.key_press(Key::Escape);
+	panel.run_steps(3);
+	panel.key_press(Key::Escape);
+	panel.run_steps(3);
+	for ai in [
+		&mut panel.state_mut().1.ai,
+		&mut desktop.state_mut().state.ai,
+	] {
+		ai.items
+			.push(ChatItem::User("Add a bass part to the verse.".into()));
+		ai.items.push(ChatItem::Tool {
+			name: "create_track".into(),
+			args: r#"{"name":"Bass","kind":"instrument","instrument":{"device":"poly_synth"}}"#
+				.into(),
+			ok: Some(true),
+			targets: Vec::new(),
+			summary: String::new(),
+			result: None,
+		});
+		ai.items.push(ChatItem::Tool {
+			name: "add_midi_clip".into(),
+			args: r#"{"name":"Verse","start_beat":0,"length_beats":16}"#.into(),
+			ok: None,
+			targets: vec![("Track".into(), "Bass".into())],
+			summary: String::new(),
+			result: None,
+		});
+		ai.running = Some(Running {
+			provider: ProviderKind::Codex,
+			request: "Add a bass part to the verse.".into(),
+			started: std::time::Instant::now(),
+			cost_usd: 0.0,
+			estimated: false,
+			stopping: false,
+		});
+	}
+	panel.remove_cursor();
+	narrow(&mut panel, "narrow_running");
+	shot(&mut desktop, &dir, "producer_running");
+	panel.get_by_label_contains("Create track").click();
+	panel.run_steps(10);
+	panel.get_by_label_contains("Technical details").click();
+	panel.run_steps(10);
+	panel.remove_cursor();
+	narrow(&mut panel, "narrow_details");
+	panel.state_mut().1.mix.open = true;
+	panel.state_mut().1.ai.running = None;
+	panel.state_mut().1.mix.reference =
+		Some("Reference/Long reference track name for the second half of the song.wav".into());
+	narrow(&mut panel, "narrow_mix");
+}
+
+/// Expanded tool reports in the editor. Only the transcript is staged, so the
+/// examples exercise the same disclosure, layout and scrolling as a live call.
+#[test]
+#[ignore]
+fn render_tool_views() {
+	use cadenza_app::i18n::{Language, LanguageChoice};
+	use cadenza_app::state::ai::{ChatItem, Running};
+	use cadenza_app::state::layout::CHAT_WIDTH;
+	use cadenza_mcp::tools::project::{GetClipNotesArgs, get_clip_notes};
+	use serde_json::{Value, json};
+
+	let Some(dir) = std::env::var_os("CADENZA_SCREENSHOT_DIR").map(PathBuf::from) else {
+		return;
+	};
+	std::fs::create_dir_all(&dir).unwrap();
+	let complete =
+		|name: &str, args: Value, targets: &[(&str, &str)], result: Value| ChatItem::Tool {
+			name: name.into(),
+			args: args.to_string(),
+			targets: targets.iter().map(|&(k, v)| (k.into(), v.into())).collect(),
+			ok: Some(true),
+			summary: String::new(),
+			result: Some(result.to_string()),
+		};
+
+	// Use the visible song's actual lead part for both directions of the MIDI protocol.
+	let song = app();
+	let project = song.state.project();
+	let lead = project.tracks.iter().find(|t| t.name == "Lead").unwrap();
+	let hook = &lead.clips[0];
+	let notes =
+		get_clip_notes(&song.state.session(), GetClipNotesArgs { clip_id: hook.id }).unwrap();
+	let input: Vec<_> = notes
+		.iter()
+		.map(|note| {
+			json!({
+				"pitch": note.pitch, "velocity": note.velocity,
+				"start": note.start_beats, "length": note.length_beats
+			})
+		})
+		.collect();
+	let track = [("Track", lead.name.as_str())];
+	let clip = [track[0], ("Clip", hook.name.as_str())];
+	let tracks: Vec<_> = project
+		.tracks
+		.iter()
+		.map(|t| json!({"name":t.name, "id":t.id}))
+		.collect();
+	let (min, _, max) = CHAT_WIDTH;
+	let panels = [
+		(
+			"tool_midi_narrow",
+			min,
+			"Add the lead hook and tighten its timing.",
+			["Add MIDI clip", "Quantize notes"],
+			[
+				complete(
+					"add_midi_clip",
+					json!({
+						"track_id":lead.id, "name":hook.name, "start_beat":hook.start.beats(),
+						"length_beats":hook.length.beats(), "notes":input
+					}),
+					&track,
+					json!({"clip_id":hook.id}),
+				),
+				complete(
+					"quantize_notes",
+					json!({
+						"clip_id":hook.id, "grid_beats":0.25, "strength":0.72
+					}),
+					&clip,
+					json!({"ok":true}),
+				),
+			],
+		),
+		(
+			"tool_automation_wide",
+			max,
+			"Bring the lead forward as the hook builds.",
+			["Read clip notes", "Edit automation"],
+			[
+				complete(
+					"get_clip_notes",
+					json!({"clip_id":hook.id}),
+					&clip,
+					json!(notes),
+				),
+				complete(
+					"set_automation",
+					json!({
+						"address":format!("track/{}/volume", lead.id),
+						"points":[
+							{"beat":48,"value":-12,"shape":"smooth"},
+							{"beat":54,"value":-8,"shape":"smooth"},
+							{"beat":59,"value":-9.5,"shape":"smooth"},
+							{"beat":66,"value":-6,"shape":"smooth"},
+							{"beat":71,"value":-7,"shape":"smooth"},
+							{"beat":77,"value":-4.5,"shape":"smooth"},
+							{"beat":80,"value":-9}
+						]
+					}),
+					&track,
+					json!({"ok":true}),
+				),
+			],
+		),
+		(
+			"tool_mix",
+			520.0,
+			"Check the mix and give the lead a little more room.",
+			["Analyze mix", "Adjust mixer channel"],
+			[
+				complete(
+					"analyze_mix",
+					json!({"target_lufs":-14}),
+					&[],
+					json!({
+						"master":{"lufs_integrated":-15.3, "true_peak_db":-1.6, "width_pct":23,
+							"octaves_db":[-15,-4,0,-3,-7,-5,-9,-8,-14,-24]},
+						"duration_seconds":83.5, "tracks":tracks, "issues":[]
+					}),
+				),
+				complete(
+					"set_channel",
+					json!({"track_id":lead.id,"volume_db":-5.5,"pan":0.12}),
+					&track,
+					json!({"ok":true}),
+				),
+			],
+		),
+		(
+			"tool_listening",
+			460.0,
+			"Listen to the hook and check the mix.",
+			["Listen to mix", "Analyze mix"],
+			[
+				complete(
+					"listen_to_mix",
+					json!({"start_beat":16, "end_beat":32}),
+					&[],
+					json!({
+						"start_beat":16, "end_beat":32, "seconds":8.0,
+						"model":"gpt-6.3-astra", "format":"WAV", "source":"master"
+					}),
+				),
+				complete(
+					"analyze_mix",
+					json!({"target_lufs":-14}),
+					&[],
+					json!({
+						"master":{"lufs_integrated":-15.3, "true_peak_db":-1.6, "width_pct":23,
+							"octaves_db":[-15,-4,0,-3,-7,-5,-9,-8,-14,-24]},
+						"issues":[]
+					}),
+				),
+			],
+		),
+		(
+			"tool_export",
+			440.0,
+			"Check the reference if available, then export a WAV.",
+			["Compare mix to reference", "Render mix"],
+			[
+				ChatItem::Tool {
+					name: "compare_to_reference".into(),
+					args: json!({"file":"Daybreak.wav","reference_seconds":30}).to_string(),
+					targets: Vec::new(),
+					ok: Some(false),
+					summary: "The reference file could not be found.".into(),
+					result: None,
+				},
+				ChatItem::Tool {
+					name: "render".into(),
+					args: json!({
+						"path":"First Light.wav","bit_depth":24,"output_sample_rate":48000,
+						"normalize":{"mode":"loudness","lufs":-14,"true_peak_db":-1}
+					})
+					.to_string(),
+					targets: Vec::new(),
+					ok: None,
+					summary: String::new(),
+					result: None,
+				},
+			],
+		),
+	];
+	for (name, width, request, labels, items) in panels {
+		let mut a = app();
+		a.state
+			.set_language(LanguageChoice::Fixed(Language::English));
+		a.state.view.panels.set(PanelKind::Chat, true);
+		a.state.view.panels.chat_pinned = true;
+		let ai = &mut a.state.ai;
+		ai.settings.provider = ProviderKind::Codex;
+		ai.items.push(ChatItem::User(request.into()));
+		ai.items.extend(items);
+		if matches!(ai.items.last(), Some(ChatItem::Tool { ok: None, .. })) {
+			ai.running = Some(Running {
+				provider: ProviderKind::Codex,
+				request: request.into(),
+				started: std::time::Instant::now(),
+				cost_usd: 0.0,
+				estimated: false,
+				stopping: false,
+			});
+		}
+		let mut h = screenshot_harness(a);
+		h.set_size(vec2(1440.0, 1000.0));
+		h.ctx.data_mut(|d| {
+			d.insert_persisted(
+				egui::Id::new("ai-chat"),
+				egui::containers::panel::PanelState {
+					outer_rect: egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 1000.0)),
+				},
+			);
+		});
+		h.run_steps(4);
+		for label in labels {
+			h.get_by_label_contains(label).click();
+			h.run_steps(10);
+		}
+		h.remove_cursor();
+		shot(&mut h, &dir, name);
+	}
+}
+
+#[test]
+fn chat_tool_rows_open_from_the_right_edge_and_keyboard() {
+	use cadenza_app::state::ai::ChatItem;
+
+	let mut a = app();
+	a.state.view.panels.set(PanelKind::Chat, true);
+	a.state.ai.items.push(ChatItem::Tool {
+		name: "create_track".into(),
+		args: r#"{"name":"Bass","kind":"instrument","instrument":{"device":"poly_synth"}}"#.into(),
+		ok: Some(true),
+		targets: Vec::new(),
+		summary: String::new(),
+		result: None,
+	});
+	let mut h = harness(a);
+	h.run_steps(5);
+	let label = "Create track Bass";
+	let header = h.get_by_label_contains(label).rect();
+	assert!(header.width() > 300.);
+	click(&mut h, header.right_center() - vec2(16., 0.));
+	h.run_steps(10);
+	assert!(h.query_by_label("Poly Synth").is_some());
+	let details = h.get_by_label("Technical details").rect();
+	assert!(details.width() > header.width() - 32.);
+	click(&mut h, details.right_center() - vec2(4., 0.));
+	h.run_steps(10);
+	assert!(h.query_by_label("create_track").is_some());
+	h.get_by_label("Technical details").focus();
+	h.run_steps(2);
+	h.key_press(Key::Enter);
+	h.run_steps(10);
+	assert!(h.query_by_label("create_track").is_none());
+	h.get_by_label_contains(label).focus();
+	h.run_steps(2);
+	h.key_press(Key::Enter);
+	h.run_steps(10);
+	assert!(h.query_by_label("Technical details").is_none());
+}
+
+#[test]
+fn long_chat_draft_leaves_the_conversation_and_send_button_accessible() {
+	use cadenza_app::ui::chat::INPUT_ID;
+	let tmp = tempfile::tempdir().unwrap();
+	let mut a = chat_app(chat_turns(), 0, tmp.path());
+	a.state.view.panels.set(PanelKind::Chat, true);
+	a.state
+		.ai
+		.items
+		.push(cadenza_app::state::ai::ChatItem::User(
+			"Pierwsze pytanie".into(),
+		));
+	a.state.ai.input = "Dodaj bas i zostaw miejsce dla perkusji. ".repeat(45);
+	let mut h = harness(a);
+	h.set_size(vec2(1024.0, 700.0));
+	h.run_steps(4);
+	let id = egui::Id::new(INPUT_ID);
+	h.ctx.memory_mut(|m| m.request_focus(id));
+	h.run_steps(2);
+	h.key_press_modifiers(Modifiers::SHIFT, Key::Enter);
+	h.run_steps(2);
+	assert!(h.state().state.ai.input.contains('\n'));
+	assert!(!h.state().state.ai.busy());
+	let send = h.get_by_label("Send").rect();
+	let draft = h.ctx.read_response(id).unwrap().interact_rect;
+	let message = h.get_by_label("Pierwsze pytanie").rect();
+	assert!(message.bottom() < draft.top());
+	assert!(draft.bottom() < send.top());
+	assert!(send.bottom() < 700.0 && send.right() < 1024.0);
+	h.get_by_label("Send").click();
+	wait_ai(&mut h);
+	assert!(h.state().state.ai.input.is_empty());
+	assert!(h.query_by_label_contains("added Bass").is_some());
+}
+
+#[test]
+fn a_producer_suggestion_sends_only_its_label_and_preserves_the_draft() {
+	use cadenza_agent::scripted::ScriptedTurn;
+	use cadenza_app::state::ai::ChatItem;
+
+	let tmp = tempfile::tempdir().unwrap();
+	let mut app = chat_app(
+		vec![
+			ScriptedTurn::text(
+				"Wokal jest czytelny.\nDAW_NEXT: [\"Sprawdź sybilanty\",\"Porównaj refreny\"]",
+			),
+			ScriptedTurn::text("Oba refreny mają ten sam poziom."),
+		],
+		0,
+		tmp.path(),
+	);
+	app.state.view.panels.set(PanelKind::Chat, true);
+	let mut h = harness(app);
+	h.set_size(vec2(1024., 700.));
+	h.run_steps(3);
+	let send = h.get_by_label("Send").rect();
+	assert!(h.state_mut().state.send_ai("Jak brzmi wokal?"));
+	wait_ai(&mut h);
+	h.get_by_label("Wokal jest czytelny.");
+	assert!(h.query_by_label_contains("DAW_NEXT").is_none());
+	assert_eq!(h.get_by_label("Send").rect(), send);
+	let draft = "Dodaj gitarę do drugiej zwrotki.";
+	h.state_mut().state.ai.input = draft.into();
+	h.run_steps(2);
+	h.get_by_label("Sprawdź sybilanty");
+	h.get_by_label("Porównaj refreny").click();
+	h.step();
+	wait_ai(&mut h);
+	h.get_by_label("Oba refreny mają ten sam poziom.");
+	assert!(h.query_by_label("Sprawdź sybilanty").is_none());
+	let ai = &h.state().state.ai;
+	assert_eq!(ai.input, draft);
+	let requests = ai
+		.items
+		.iter()
+		.filter_map(|row| match row {
+			ChatItem::User(t) => Some(t.as_str()),
+			_ => None,
+		})
+		.collect::<Vec<_>>();
+	assert_eq!(requests, ["Jak brzmi wokal?", "Porównaj refreny"]);
+}
+
+#[test]
+fn send_accepts_a_click_immediately_after_a_long_paste() {
+	use cadenza_agent::scripted::ScriptedTurn;
+	use cadenza_app::state::ai::ChatItem;
+	use cadenza_app::ui::chat::INPUT_ID;
+
+	let tmp = tempfile::tempdir().unwrap();
+	let mut app = chat_app(vec![ScriptedTurn::text("Received")], 0, tmp.path());
+	app.state.ai.settings.provider = ProviderKind::Codex;
+	app.state.ai.settings.codex_model = "gpt-6.3-astra".into();
+	app.state.view.panels.set(PanelKind::Chat, true);
+	let mut h = harness(app);
+	h.run_steps(3);
+	h.ctx
+		.memory_mut(|m| m.request_focus(egui::Id::new(INPUT_ID)));
+	h.step();
+	let send = h.get_by_label("Send").rect();
+	let request = "Hold the vocal level through the final chorus. ".repeat(20);
+	h.event(egui::Event::Paste(request.clone()));
+	h.step();
+	assert_eq!(h.get_by_label("Send").rect(), send);
+	h.get_by_label("Send").click();
+	h.step();
+	wait_ai(&mut h);
+	let ai = &h.state().state.ai;
+	assert!(ai.input.is_empty());
+	let sent = ai
+		.items
+		.iter()
+		.filter_map(|item| match item {
+			ChatItem::User(text) => Some(text.as_str()),
+			_ => None,
+		})
+		.collect::<Vec<_>>();
+	assert_eq!(sent, [request.trim()]);
+	h.get_by_label("Received");
+}
+
+#[test]
 fn the_chat_panel_sends_a_request_and_shows_the_reply() {
 	let tmp = tempfile::tempdir().unwrap();
 	let mut h = harness(chat_app(chat_turns(), 0, tmp.path()));
@@ -2475,10 +3313,8 @@ fn the_chat_panel_sends_a_request_and_shows_the_reply() {
 	h.run_steps(2);
 	assert!(h.state().state.view.panels.visible(PanelKind::Chat));
 	assert!(h.query_by_label("AI PRODUCER").is_some());
-	assert!(
-		h.query_by_label("Mix the project").is_some(),
-		"quick actions"
-	);
+	assert!(h.query_by_label("Mix the project").is_none());
+	assert!(h.query_by_label("Continue the arrangement").is_none());
 
 	let tracks = h.state().state.project().tracks.len();
 	h.state_mut().state.ai.input = "add a bass".into();
@@ -2502,15 +3338,31 @@ fn the_chat_panel_sends_a_request_and_shows_the_reply() {
 	assert_eq!(s.project().tracks.len(), tracks + 1);
 	assert_eq!(s.undo_label(), Some("AI: add a bass"));
 	assert!(h.query_by_label_contains("added Bass").is_some());
-	assert!(h.query_by_label_contains("create_track Bass").is_some());
+	assert!(h.query_by_label_contains("Create track Bass").is_some());
+	assert!(h.query_by_label_contains("Add marker Bridge").is_some());
 	assert!(
-		h.query_by_label_contains("add_notes:").is_some(),
+		h.query_by_label_contains("Add notes").is_some(),
 		"failed tool row"
 	);
-	assert!(
-		h.query_by_label_contains("Undo step: AI: add a bass")
-			.is_some()
-	);
+	assert!(h.query_by_label_contains("create_track").is_none());
+	h.get_by_label_contains("Create track Bass").click();
+	h.run_steps(8);
+	assert!(h.query_by_label("Poly Synth").is_some());
+	assert!(h.query_by_label_contains("create_track").is_none());
+	assert!(h.query_by_label_contains("poly_synth").is_none());
+	h.get_by_label_contains("Technical details").click();
+	h.run_steps(8);
+	assert!(h.query_by_label("create_track").is_some());
+	assert!(h.query_by_label_contains("poly_synth").is_some());
+	h.get_by_label_contains("Technical details").click();
+	h.run_steps(8);
+	assert!(h.query_by_label_contains("create_track").is_none());
+	assert!(h.query_by_label_contains("poly_synth").is_none());
+	assert!(h.query_by_label("Poly Synth").is_some());
+	h.get_by_label_contains("Create track Bass").click();
+	h.run_steps(8);
+	assert!(h.query_by_label_contains("Technical details").is_none());
+	assert!(h.query_by_label("Ctrl+Z").is_some());
 
 	// One Ctrl+Z takes the request back.
 	h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
@@ -2959,6 +3811,7 @@ fn render_screens() {
 		std::thread::sleep(std::time::Duration::from_millis(5));
 	}
 	chat.state_mut().state.ai.running = Some(cadenza_app::state::ai::Running {
+		provider: ProviderKind::OpenRouter,
 		request: "make the drums punchier".into(),
 		started: std::time::Instant::now(),
 		cost_usd: 0.0012,
@@ -2975,8 +3828,7 @@ fn render_screens() {
 	chat.run_steps(2);
 	chat.state_mut().state.ai.running = None;
 	chat.state_mut().state.ai.settings_open = true;
-	chat.state_mut().state.ai.settings.provider =
-		cadenza_app::state::ai::settings::ProviderKind::OpenAiCompatible;
+	chat.state_mut().state.ai.settings.provider = ProviderKind::OpenAiCompatible;
 	chat.run_steps(4);
 	chat.render()
 		.unwrap()
@@ -5108,7 +5960,7 @@ fn the_mix_tab_analyzes_the_song_and_fixes_an_issue() {
 	assert!(h.query_by_label("Channels").is_some());
 	assert!(h.query_by_label("Issues").is_some());
 	assert!(
-		h.query_by_label("Fix all · 1").is_none(),
+		h.query_by_label("Fix all (1)").is_none(),
 		"Fix all only for two or more"
 	);
 	let undo = h.state().state.document().history_labels().len();

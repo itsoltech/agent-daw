@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use crate::error::AgentError;
 use crate::observer::{AgentEvent, AgentObserver, clip};
+use crate::session::suggestions;
 
 pub struct Transcript {
 	path: PathBuf,
@@ -30,6 +31,13 @@ impl Transcript {
 
 	pub fn path(&self) -> &Path {
 		&self.path
+	}
+
+	fn record_tool_result(&self, name: &str, ok: bool, summary: &str) {
+		self.record(
+			"tool_result",
+			json!({ "name": name, "ok": ok, "summary": summary }),
+		);
 	}
 
 	/// Appends one record. Write failures are ignored: the transcript is diagnostic and
@@ -57,19 +65,57 @@ impl Transcript {
 pub(crate) struct TeeObserver<'a> {
 	pub user: &'a dyn AgentObserver,
 	pub transcript: &'a Transcript,
+	pub suggestions: Option<Mutex<suggestions::Stream>>,
 }
 
 impl AgentObserver for TeeObserver<'_> {
+	fn before_tool(&self, call: &crate::types::ToolCall) -> Result<(), String> {
+		self.user.before_tool(call)
+	}
+
+	fn on_plan(&self, steps: &[String], completed: usize) -> Result<(), String> {
+		self.user.on_plan(steps, completed)?;
+		self.transcript
+			.record("plan", json!({"steps":steps, "completed":completed}));
+		Ok(())
+	}
+
+	fn on_tool_result(&self, name: &str, summary: &str, result: Option<&Value>) {
+		self.transcript
+			.record_tool_result(name, result.is_some(), summary);
+		self.user.on_tool_result(name, summary, result);
+	}
+
 	fn on_event(&self, event: &AgentEvent<'_>) {
+		// Filter before both the desktop stream and the diagnostic transcript.
+		let clean;
+		let event = match (&self.suggestions, event) {
+			(Some(stream), AgentEvent::TextDelta(delta)) => {
+				let visible = stream.lock().unwrap_or_else(|e| e.into_inner()).push(delta);
+				if !visible.is_empty() {
+					self.user.on_event(&AgentEvent::TextDelta(&visible));
+				}
+				return;
+			}
+			(Some(stream), AgentEvent::Text(text)) => {
+				*stream.lock().unwrap_or_else(|e| e.into_inner()) = suggestions::Stream::default();
+				clean = AgentEvent::Text(suggestions::split(text).0);
+				&clean
+			}
+			(Some(stream), AgentEvent::Retry { .. } | AgentEvent::TurnStarted { .. }) => {
+				*stream.lock().unwrap_or_else(|e| e.into_inner()) = suggestions::Stream::default();
+				event
+			}
+			_ => event,
+		};
 		match event {
 			AgentEvent::ToolCall { name, args } => self.transcript.record(
 				"tool_call",
 				json!({ "name": name, "args": clip(args, 4000) }),
 			),
-			AgentEvent::ToolResult { name, ok, summary } => self.transcript.record(
-				"tool_result",
-				json!({ "name": name, "ok": ok, "summary": summary }),
-			),
+			AgentEvent::ToolResult { name, ok, summary } => {
+				self.transcript.record_tool_result(name, *ok, summary);
+			}
 			AgentEvent::Retry {
 				attempt,
 				wait_ms,

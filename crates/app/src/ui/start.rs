@@ -10,11 +10,12 @@ use std::time::SystemTime;
 use cadenza_library::Item;
 use egui::{
 	Align, Align2, CornerRadius, FontId, Frame, Id, Key, Layout, Margin, Modifiers, Pos2, Rect,
-	RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
+	RichText, Sense, Stroke, Ui, pos2, vec2,
 };
 
 use crate::jobs::FileAction;
 use crate::state::AppState;
+use crate::state::ai::settings::ProviderKind;
 use crate::state::layout::PanelKind;
 use crate::state::safety::{RecoveryReason, age};
 use crate::state::start::{RecentInfo, THUMB_ROWS, when};
@@ -50,12 +51,6 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
 						RichText::new(tr("Start a song"))
 							.font(theme::semibold(28.0))
 							.color(theme::TEXT),
-					);
-					ui.label(
-						RichText::new(tr(
-							"Pick a starting point. Everything can be changed later.",
-						))
-						.color(theme::TEXT_DIM),
 					);
 					ui.add_space(24.0);
 					cards(ui, state, width);
@@ -129,23 +124,17 @@ fn recovery_banner(ui: &mut Ui, state: &mut AppState) {
 	ui.add_space(20.0);
 }
 
-fn card_frame(accent: bool) -> Frame {
+fn card_frame(ui: &mut Ui, width: f32, height: f32, contents: impl FnOnce(&mut Ui)) {
 	Frame::new()
-		.fill(if accent {
-			theme::mix(theme::BG_PANEL, theme::ACCENT, 0.06)
-		} else {
-			theme::BG_PANEL
-		})
-		.stroke(Stroke::new(
-			1.0,
-			if accent {
-				theme::ACCENT_BORDER
-			} else {
-				theme::BORDER
-			},
-		))
+		.fill(theme::BG_PANEL)
 		.corner_radius(theme::RADIUS_LG)
 		.inner_margin(Margin::same(16))
+		.show(ui, |ui| {
+			ui.set_width(width - 32.0);
+			ui.set_height(height - 32.0);
+			ui.spacing_mut().item_spacing.y = 8.0;
+			contents(ui);
+		});
 }
 
 /// Producer prompt, style list, and the empty / demo cards, in three columns.
@@ -153,7 +142,7 @@ fn cards(ui: &mut Ui, state: &mut AppState, width: f32) {
 	let gap = 12.0;
 	let first = (width - 2.0 * gap) * 0.38;
 	let rest = (width - 2.0 * gap - first) / 2.0;
-	let height = 214.0;
+	let height = 192.0;
 	ui.horizontal_top(|ui| {
 		ui.spacing_mut().item_spacing.x = gap;
 		let down = Layout::top_down(Align::Min);
@@ -169,7 +158,7 @@ fn cards(ui: &mut Ui, state: &mut AppState, width: f32) {
 			if action_card(
 				ui,
 				tr("Empty project"),
-				"120 bpm · 4/4",
+				&["120 BPM", "4/4"],
 				"Ctrl N",
 				vec2(rest, h),
 			)
@@ -177,15 +166,7 @@ fn cards(ui: &mut Ui, state: &mut AppState, width: f32) {
 			{
 				state.new_project();
 			}
-			if action_card(
-				ui,
-				tr("Demo song"),
-				tr("First Light · a finished song to explore"),
-				"",
-				vec2(rest, h),
-			)
-			.clicked()
-			{
+			if action_card(ui, tr("Demo song"), &[tr("First Light")], "", vec2(rest, h)).clicked() {
 				state.open_demo();
 			}
 		});
@@ -206,18 +187,12 @@ pub fn avatar(ui: &mut Ui) {
 }
 
 fn producer_card(ui: &mut Ui, state: &mut AppState, width: f32, height: f32) {
-	card_frame(true).show(ui, |ui| {
-		ui.set_width(width - 32.0);
-		ui.set_height(height - 32.0);
-		ui.horizontal(|ui| {
-			avatar(ui);
-			ui.label(
-				RichText::new(tr("Describe it to the producer"))
-					.font(theme::semibold(13.5))
-					.color(theme::TEXT),
-			);
-		});
-		ui.add_space(6.0);
+	card_frame(ui, width, height, |ui| {
+		ui.label(
+			RichText::new(tr("Describe it to the producer"))
+				.font(theme::semibold(13.5))
+				.color(theme::TEXT),
+		);
 		let id = Id::new("start-prompt");
 		let busy = state.ai.busy();
 		let focused = ui.memory(|m| m.has_focus(id));
@@ -231,37 +206,37 @@ fn producer_card(ui: &mut Ui, state: &mut AppState, width: f32, height: f32) {
 					"A chill lo-fi beat at 80 bpm with Rhodes, upright bass and vinyl crackle",
 				)),
 		);
-		ui.add_space(6.0);
 		ui.horizontal(|ui| {
-			ui.label(
-				RichText::new(trf(
-					"{current_model} · up to ${max_cost_usd}",
-					&[
-						("current_model", &state.ai.settings.current_model()),
-						(
-							"max_cost_usd",
-							&crate::i18n::decimal(format!("{:.2}", state.ai.settings.max_cost_usd)),
-						),
-					],
-				))
-				.font(theme::mono(10.5))
-				.color(theme::TEXT_FAINT),
-			);
+			let title = tr("Create project");
+			let font = theme::medium(12.0);
+			if state.ai.settings.provider == ProviderKind::Codex {
+				super::chat::codex_settings_link(ui, state);
+			} else {
+				// Wrap long model names before the localized button.
+				let button = ui
+					.painter()
+					.layout_no_wrap(title.into(), font.clone(), theme::TEXT);
+				let reserved = button.size().x
+					+ 2.0 * ui.spacing().button_padding.x
+					+ ui.spacing().item_spacing.x;
+				let size = vec2(
+					(ui.available_width() - reserved).max(0.0),
+					ui.spacing().interact_size.y,
+				);
+				ui.allocate_ui(size, |ui| super::chat::model_budget(ui, &state.ai.settings));
+			}
 			ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
 				let ready = !busy && !state.start.prompt.trim().is_empty();
-				let create =
-					egui::Button::new(RichText::new(tr("Create")).font(theme::medium(12.0)).color(
-						if ready {
-							theme::TEXT_ON_ACCENT
-						} else {
-							theme::TEXT_FAINT
-						},
-					))
-					.fill(if ready {
-						theme::ACCENT
-					} else {
-						theme::BG_WIDGET
-					});
+				let create = egui::Button::new(RichText::new(title).font(font).color(if ready {
+					theme::TEXT_ON_ACCENT
+				} else {
+					theme::TEXT_FAINT
+				}))
+				.fill(if ready {
+					theme::ACCENT
+				} else {
+					theme::BG_WIDGET
+				});
 				let clicked = ui
 					.add_enabled(ready, create)
 					.on_hover_text(tr(
@@ -290,37 +265,30 @@ fn style_card(ui: &mut Ui, state: &mut AppState, width: f32, height: f32) {
 		})
 		.collect();
 	styles.sort_by(|a, b| a.name.cmp(&b.name));
-	card_frame(false).show(ui, |ui| {
-		ui.set_width(width - 32.0);
-		ui.set_height(height - 32.0);
+	card_frame(ui, width, height, |ui| {
 		ui.label(
 			RichText::new(tr("From a style"))
 				.font(theme::semibold(13.5))
 				.color(theme::TEXT),
 		);
-		ui.label(
-			RichText::new(tr(
-				"Tempo, song form and the style guide the producer follows.",
-			))
-			.font(theme::small())
-			.color(theme::TEXT_DIM),
-		);
-		ui.add_space(6.0);
 		let shown = if state.start.all_styles {
 			styles.len()
 		} else {
 			STYLES_SHOWN
 		};
 		let mut chosen = None;
+		let row_height = 32.0;
+		let gap = 4.0;
 		egui::ScrollArea::vertical()
 			.id_salt("start-styles")
-			.max_height(height - 32.0 - 72.0)
+			.max_height((row_height + gap) * STYLES_SHOWN as f32 - gap)
 			.show(ui, |ui| {
-				ui.spacing_mut().item_spacing.y = 3.0;
-				for (i, s) in styles.iter().take(shown).enumerate() {
-					let color = theme::track_color(Some(theme::TRACK_COLORS[i % 16]));
-					let (rect, resp) =
-						ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::click());
+				ui.spacing_mut().item_spacing.y = gap;
+				for s in styles.iter().take(shown) {
+					let (rect, resp) = ui.allocate_exact_size(
+						vec2(ui.available_width(), row_height),
+						Sense::click(),
+					);
 					resp.widget_info(|| {
 						egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &s.name)
 					});
@@ -328,36 +296,30 @@ fn style_card(ui: &mut Ui, state: &mut AppState, width: f32, height: f32) {
 					p.rect_filled(
 						rect,
 						CornerRadius::same(theme::RADIUS),
-						if resp.hovered() {
+						if resp.hovered() || resp.has_focus() {
 							theme::BG_HOVER
 						} else {
 							theme::BG_RAISED
 						},
 					);
-					p.rect_filled(
-						Rect::from_center_size(
-							pos2(rect.left() + 12.0, rect.center().y),
-							vec2(7.0, 7.0),
-						),
-						CornerRadius::same(2),
-						color,
-					);
-					p.text(
-						pos2(rect.left() + 24.0, rect.center().y),
-						Align2::LEFT_CENTER,
-						&s.name,
-						FontId::proportional(12.0),
-						theme::TEXT,
-					);
-					p.text(
+					let tempo = p.text(
 						pos2(rect.right() - 8.0, rect.center().y),
 						Align2::RIGHT_CENTER,
-						format!("{:.0}–{:.0}", s.tempo.min, s.tempo.max),
-						theme::mono(10.5),
+						format!("{:.0}–{:.0} BPM", s.tempo.min, s.tempo.max),
+						theme::small(),
 						theme::TEXT_FAINT,
 					);
+					let font = FontId::proportional(12.0);
+					let left = rect.left() + 8.0;
+					p.text(
+						pos2(left, rect.center().y),
+						Align2::LEFT_CENTER,
+						super::mixer::elide(ui, &s.name, &font, tempo.left() - left - 8.0),
+						font,
+						theme::TEXT,
+					);
 					if resp.on_hover_text(&s.summary).clicked() {
-						chosen = Some((s.id.clone(), s.forms.first().cloned()));
+						chosen = Some(*s);
 					}
 				}
 			});
@@ -365,41 +327,31 @@ fn style_card(ui: &mut Ui, state: &mut AppState, width: f32, height: f32) {
 			let label = if state.start.all_styles {
 				tr("Fewer styles").to_owned()
 			} else {
-				trf("All {styles} styles →", &[("styles", &styles.len())])
+				trf("All {styles} styles", &[("styles", &styles.len())])
 			};
-			if ui
-				.add(
-					egui::Label::new(
-						RichText::new(label)
-							.font(theme::small())
-							.color(theme::ACCENT_TEXT),
-					)
-					.sense(Sense::click()),
-				)
-				.clicked()
-			{
+			if ui.link(RichText::new(label).font(theme::small())).clicked() {
 				state.start.all_styles = !state.start.all_styles;
 			}
 		}
-		if let Some((style, form)) = chosen {
+		if let Some(style) = chosen {
 			state.new_project();
-			match form {
+			match style.forms.first() {
 				Some(form) => {
-					state.apply_library_form(&form, Some(&style));
+					state.apply_library_form(form, Some(&style.id));
 				}
 				None => state
 					.notices
-					.warn(trf("{style} lists no song form", &[("style", &style)])),
+					.warn(trf("{style} lists no song form", &[("style", &style.name)])),
 			}
 		}
 	});
 }
 
-/// A whole-card button: title, one line under it and a shortcut hint.
+/// A whole-card button with a title, details and an optional shortcut.
 fn action_card(
 	ui: &mut Ui,
 	title: &str,
-	detail: &str,
+	details: &[&str],
 	key: &str,
 	size: egui::Vec2,
 ) -> egui::Response {
@@ -410,43 +362,29 @@ fn action_card(
 	p.rect_filled(
 		rect,
 		r,
-		if resp.hovered() {
+		if resp.hovered() || resp.has_focus() {
 			theme::BG_RAISED
 		} else {
 			theme::BG_PANEL
 		},
 	);
-	p.rect_stroke(
-		rect,
-		r,
-		Stroke::new(
-			1.0,
-			if resp.hovered() {
-				theme::BORDER_STRONG
-			} else {
-				theme::BORDER
-			},
-		),
-		StrokeKind::Inside,
-	);
 	let left = rect.left() + 16.0;
 	p.text(
-		pos2(left, rect.top() + 26.0),
+		pos2(left, rect.top() + 24.0),
 		Align2::LEFT_CENTER,
 		title,
 		theme::semibold(13.5),
 		theme::TEXT,
 	);
-	p.text(
-		pos2(left, rect.top() + 50.0),
-		Align2::LEFT_CENTER,
-		detail,
+	paint_details(
+		p,
+		pos2(left, rect.top() + 48.0),
+		details,
 		FontId::proportional(12.0),
-		theme::TEXT_DIM,
 	);
 	if !key.is_empty() {
 		p.text(
-			pos2(rect.right() - 16.0, rect.top() + 26.0),
+			pos2(rect.right() - 16.0, rect.top() + 24.0),
 			Align2::RIGHT_CENTER,
 			key,
 			theme::mono(10.5),
@@ -454,6 +392,20 @@ fn action_card(
 		);
 	}
 	resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn paint_details(p: &egui::Painter, mut at: Pos2, details: &[&str], font: FontId) -> Pos2 {
+	for &detail in details {
+		let rect = p.text(
+			at,
+			Align2::LEFT_CENTER,
+			detail,
+			font.clone(),
+			theme::TEXT_DIM,
+		);
+		at.x = rect.right() + 12.0;
+	}
+	at
 }
 
 fn recent_list(ui: &mut Ui, state: &mut AppState, recent: &[PathBuf], width: f32) {
@@ -476,7 +428,7 @@ fn recent_list(ui: &mut Ui, state: &mut AppState, recent: &[PathBuf], width: f32
 			}
 		});
 	});
-	ui.add_space(6.0);
+	ui.add_space(4.0);
 	if recent.is_empty() {
 		ui.label(
 			RichText::new(tr("Projects you open or save show up here."))
@@ -486,6 +438,7 @@ fn recent_list(ui: &mut Ui, state: &mut AppState, recent: &[PathBuf], width: f32
 		return;
 	}
 	let now = SystemTime::now();
+	let library = state.library();
 	let mut open = None;
 	ui.spacing_mut().item_spacing.y = 0.0;
 	for path in recent {
@@ -507,17 +460,12 @@ fn recent_list(ui: &mut Ui, state: &mut AppState, recent: &[PathBuf], width: f32
 			egui::WidgetInfo::labeled(
 				egui::WidgetType::Button,
 				exists,
-				format!("{name} — {folder}"),
+				format!("{name}, {folder}"),
 			)
 		});
 		let p = ui.painter();
-		if resp.hovered() && exists {
+		if (resp.hovered() || resp.has_focus()) && exists {
 			p.rect_filled(rect, 0.0, theme::BG_RAISED);
-			p.vline(
-				rect.left() + 1.0,
-				rect.y_range(),
-				Stroke::new(2.0, theme::ACCENT),
-			);
 		}
 		p.hline(
 			rect.x_range(),
@@ -526,49 +474,60 @@ fn recent_list(ui: &mut Ui, state: &mut AppState, recent: &[PathBuf], width: f32
 		);
 		let info = state.start.info(path).and_then(|r| r.as_ref().ok());
 		let thumb = Rect::from_min_size(
-			pos2(rect.left() + 16.0, rect.top() + 9.0),
+			pos2(rect.left() + 16.0, rect.center().y - 18.0),
 			vec2(200.0, 36.0),
 		);
 		paint_thumbnail(p, thumb, info);
 		let text_left = thumb.right() + 16.0;
+		let tempo_left = rect.left() + width * 0.56;
+		let tracks_left = rect.left() + width * 0.79;
+		let text_width = tempo_left - text_left - 16.0;
 		let dim = if exists { 1.0 } else { 0.5 };
 		p.text(
 			pos2(text_left, rect.top() + 18.0),
 			Align2::LEFT_CENTER,
-			&name,
+			super::mixer::elide(ui, &name, &theme::semibold(12.5), text_width),
 			theme::semibold(12.5),
 			theme::TEXT.gamma_multiply(dim),
 		);
 		p.text(
 			pos2(text_left, rect.top() + 36.0),
 			Align2::LEFT_CENTER,
-			if exists {
-				folder.clone()
-			} else {
-				trf("{folder} · missing", &[("folder", &folder)])
-			},
+			super::mixer::elide(ui, &folder, &theme::small(), text_width),
 			theme::small(),
-			if exists {
-				theme::TEXT_FAINT
-			} else {
-				theme::WARNING
-			},
+			theme::TEXT_FAINT,
 		);
-		let col = |f: f32| rect.left() + width * f;
-		if let Some(info) = info {
-			let tempo = match &info.style {
-				Some(s) => format!("{:.0} · {} · {}", info.bpm, info.signature, short_style(s)),
-				None => format!("{:.0} · {}", info.bpm, info.signature),
-			};
+		let status = pos2(rect.right() - 16.0, rect.center().y);
+		if !exists {
 			p.text(
-				pos2(col(0.6), rect.center().y),
-				Align2::LEFT_CENTER,
-				tempo,
-				theme::mono(11.0),
-				theme::TEXT_DIM,
+				status,
+				Align2::RIGHT_CENTER,
+				tr("File missing"),
+				theme::small(),
+				theme::WARNING,
 			);
+		} else if let Some(info) = info {
+			let next = paint_details(
+				p,
+				pos2(tempo_left, rect.center().y),
+				&[&format!("{:.0} BPM", info.bpm), &info.signature],
+				theme::small(),
+			);
+			if let Some(id) = &info.style {
+				let style = library.item(id).map_or_else(
+					|| short_style(id),
+					|item| item.item.common().name.to_owned(),
+				);
+				p.text(
+					next,
+					Align2::LEFT_CENTER,
+					super::mixer::elide(ui, &style, &theme::small(), tracks_left - next.x - 12.0),
+					theme::small(),
+					theme::TEXT_DIM,
+				);
+			}
 			p.text(
-				pos2(col(0.78), rect.center().y),
+				pos2(tracks_left, rect.center().y),
 				Align2::LEFT_CENTER,
 				trn("{n} track", "{n} tracks", info.tracks),
 				theme::small(),
@@ -576,7 +535,7 @@ fn recent_list(ui: &mut Ui, state: &mut AppState, recent: &[PathBuf], width: f32
 			);
 			if let Some(m) = info.modified {
 				p.text(
-					pos2(rect.right() - 16.0, rect.center().y),
+					status,
 					Align2::RIGHT_CENTER,
 					when(m, now),
 					theme::small(),
@@ -600,8 +559,8 @@ fn short_style(id: &str) -> String {
 
 /// The clips of a project as thin bars, one row per track (a dark well while loading).
 fn paint_thumbnail(p: &egui::Painter, rect: Rect, info: Option<&RecentInfo>) {
-	p.rect_filled(rect, CornerRadius::same(theme::RADIUS), theme::BG_DEEP);
 	let Some(info) = info.filter(|i| i.rows > 0) else {
+		p.rect_filled(rect, CornerRadius::same(theme::RADIUS), theme::BG_DEEP);
 		return;
 	};
 	let inner = rect.shrink2(vec2(4.0, 4.0));
@@ -621,42 +580,45 @@ fn paint_thumbnail(p: &egui::Painter, rect: Rect, info: Option<&RecentInfo>) {
 }
 
 fn footer(ui: &mut Ui, state: &mut AppState) {
-	let plugins = state.catalog().descriptors().count();
 	ui.horizontal(|ui| {
-		ui.spacing_mut().item_spacing.x = 18.0;
+		ui.spacing_mut().item_spacing.x = 16.0;
 		let link = |ui: &mut Ui, text: &str| {
-			ui.add(
-				egui::Label::new(
-					RichText::new(text)
-						.font(theme::small())
-						.color(theme::TEXT_FAINT),
-				)
-				.sense(Sense::click()),
+			ui.link(
+				RichText::new(text)
+					.font(theme::small())
+					.color(theme::TEXT_FAINT),
 			)
 		};
 		if link(ui, tr("F1 Keyboard shortcuts")).clicked() {
 			state.view.help = true;
 		}
-		let scanning = state.jobs.scan.is_some();
-		let plugins_text = if scanning {
-			tr("Plugins: scanning…").to_owned()
+		if state.jobs.scan.is_some() {
+			ui.label(
+				RichText::new(tr("Scanning plugins…"))
+					.font(theme::small())
+					.color(theme::TEXT_FAINT),
+			);
 		} else {
-			trf(
-				"Plugins: {plugins} CLAP / VST3 found · Rescan",
-				&[("plugins", &plugins)],
-			)
-		};
-		if link(ui, &plugins_text)
-			.on_hover_text(tr("Scan the system plugin folders for CLAP/VST3 plugins"))
-			.clicked()
-			&& !scanning
-		{
-			state.rescan_plugins();
+			ui.horizontal(|ui| {
+				ui.spacing_mut().item_spacing.x = 8.0;
+				let plugins = state.catalog().descriptors().count();
+				ui.label(
+					RichText::new(format!("{} ({plugins})", tr("Plugins")))
+						.font(theme::small())
+						.color(theme::TEXT_FAINT),
+				);
+				if link(ui, tr("Rescan"))
+					.on_hover_text(tr("Scan the system plugin folders for CLAP/VST3 plugins"))
+					.clicked()
+				{
+					state.rescan_plugins();
+				}
+			});
 		}
 		ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
 			ui.label(
 				RichText::new(format!("v{}", crate::APP_VERSION))
-					.font(theme::mono(10.5))
+					.font(theme::small())
 					.color(theme::TEXT_FAINT),
 			);
 			if !super::updates::chip(ui, state) && link(ui, tr("Check for updates…")).clicked() {

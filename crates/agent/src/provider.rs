@@ -73,6 +73,8 @@ pub struct RequestPreview {
 
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum ProviderError {
+	#[error("Codex app-server requires a live Agent DAW session")]
+	SessionRequired,
 	#[error("missing credentials: {0}")]
 	Credentials(String),
 	#[error("HTTP {status}: {message}")]
@@ -99,7 +101,7 @@ impl ProviderError {
 			Self::Http { status, .. } => retryable_status(i64::from(*status)),
 			Self::Api { code, .. } => retryable_status(*code),
 			Self::Network(_) => true,
-			Self::Credentials(_) | Self::Decode(_) => false,
+			Self::Credentials(_) | Self::Decode(_) | Self::SessionRequired => false,
 		}
 	}
 

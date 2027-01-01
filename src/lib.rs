@@ -251,7 +251,10 @@ fn desktop(home: &Path, r: &Request, launcher: bool) -> Result<ExitCode> {
         "Desktop working copy: {}. Save here before closing to merge into the session.",
         path.display()
     );
-    let update = cadenza_app::run_deferred(Some(path.clone()))?;
+    let folder = home.join("edits").join(format!("studio-epoch-{epoch}"));
+    std::fs::create_dir_all(&folder)?;
+    let update =
+        cadenza_app::run_deferred_for_session(Some(path.clone()), Some(folder.join("Studio.cdz")))?;
     if std::fs::read(&path)? == original {
         if let Some(update) = update {
             update.apply(Some(&path))?;

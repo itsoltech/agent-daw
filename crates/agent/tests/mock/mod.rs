@@ -298,7 +298,7 @@ pub fn setup(
 		"rain",
 	);
 	tweak(&mut config);
-	let provider = config.provider.chat_config().clone();
+	let provider = config.provider.chat_config().unwrap().clone();
 	let session = Session::with_plugin_cache(plugins.path().join("plugins.json"));
 	let agent = Agent::with_parts(
 		config,

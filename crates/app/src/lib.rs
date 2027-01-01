@@ -83,6 +83,14 @@ pub fn run(project: Option<PathBuf>) -> Result<(), AppError> {
 /// Like [`run`], but let the desktop launcher merge its working copy before
 /// replacing any executables or restarting. Drop the update if the merge fails.
 pub fn run_deferred(project: Option<PathBuf>) -> Result<Option<PendingUpdate>, AppError> {
+	run_deferred_for_session(project, None)
+}
+
+/// Attach the launcher's stable project identity to its temporary working copy.
+pub fn run_deferred_for_session(
+	project: Option<PathBuf>,
+	session: Option<PathBuf>,
+) -> Result<Option<PendingUpdate>, AppError> {
 	#[cfg(target_os = "macos")]
 	disable_touch_bar();
 	// Separate GUI preferences for portable installations and automated checks.
@@ -115,7 +123,12 @@ pub fn run_deferred(project: Option<PathBuf>) -> Result<Option<PendingUpdate>, A
 		APP_NAME,
 		options,
 		Box::new(move |cc| {
-			let mut app = CadenzaApp::new(&cc.egui_ctx, cc.storage, project);
+			let mut app = CadenzaApp::new(&cc.egui_ctx, cc.storage, project.clone());
+			if let (Some(path), Some(key)) = (project, session)
+				&& app.state.path() == Some(&path)
+			{
+				app.state.producer_alias(path, key);
+			}
 			app.update_on_exit = Some(tx);
 			Ok(Box::new(app))
 		}),

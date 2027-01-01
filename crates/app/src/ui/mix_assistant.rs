@@ -17,6 +17,7 @@ use egui::{
 use crate::jobs::FileAction;
 use crate::state::AppState;
 use crate::state::ai::ChatItem;
+use crate::state::ai::settings::ProviderKind;
 use crate::state::mix::{self, MixSection, PassPhase, Purpose, TARGET_PRESETS, delta, signed};
 use crate::theme;
 
@@ -75,16 +76,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState) {
 					});
 				}
 				None if state.mix.job.is_none() => empty(ui, state),
-				None => {
-					ui.add_space(28.0);
-					ui.vertical_centered(|ui| {
-						ui.spinner();
-						ui.add_space(6.0);
-						ui.label(faint(tr(
-							"Rendering every channel offline; the report appears here.",
-						)));
-					});
-				}
+				None => {} // The top bar already shows progress and Cancel.
 			}
 		});
 }
@@ -193,41 +185,33 @@ fn section(
 	(open, rect)
 }
 
-/// A small pill: optional colour dot + text.
-fn chip(
-	ui: &mut Ui,
-	dot: Option<Color32>,
-	text: &str,
-	font: FontId,
-	sense: Sense,
-) -> egui::Response {
+/// The track swatch matches the channel in the mixer.
+fn track_button(ui: &mut Ui, color: Color32, text: &str) -> egui::Response {
 	let galley = ui
 		.painter()
-		.layout_no_wrap(text.to_owned(), font, theme::TEXT_DIM);
-	let pad = if dot.is_some() { 18.0 } else { 7.0 };
-	let size = vec2(galley.size().x + pad + 7.0, 18.0);
-	let (rect, resp) = ui.allocate_exact_size(size, sense);
+		.layout_no_wrap(text.to_owned(), theme::small(), theme::TEXT_DIM);
+	let size = vec2(galley.size().x + 28.0, 20.0);
+	let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+	resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), text));
 	let p = ui.painter();
-	let fill = if resp.hovered() && sense.senses_click() {
+	let fill = if resp.hovered() {
 		theme::BG_HOVER
 	} else {
 		theme::BG_WIDGET
 	};
 	p.rect_filled(rect, CornerRadius::same(theme::RADIUS), fill);
-	if let Some(c) = dot {
-		p.rect_filled(
-			Rect::from_center_size(pos2(rect.left() + 9.0, rect.center().y), vec2(7.0, 7.0)),
-			CornerRadius::same(2),
-			c,
-		);
-	}
-	let text_color = if resp.hovered() && sense.senses_click() {
+	p.rect_filled(
+		Rect::from_center_size(pos2(rect.left() + 10.0, rect.center().y), vec2(8.0, 8.0)),
+		CornerRadius::same(2),
+		color,
+	);
+	let text_color = if resp.hovered() {
 		theme::TEXT
 	} else {
 		theme::TEXT_DIM
 	};
 	p.galley_with_override_text_color(
-		pos2(rect.left() + pad, rect.center().y - galley.size().y * 0.5),
+		pos2(rect.left() + 20.0, rect.center().y - galley.size().y * 0.5),
 		galley,
 		text_color,
 	);
@@ -256,34 +240,10 @@ fn top_bar(ui: &mut Ui, state: &mut AppState) {
 		return;
 	}
 	let busy = state.mix.busy() || state.ai.busy();
-	ui.horizontal(|ui| {
-		ui.set_min_height(26.0);
-		let text = match (&state.mix.report, state.mix.analyzed_at) {
-			(Some(r), at) => {
-				let mut s = trf(
-					"Whole song · {clock}",
-					&[("clock", &clock(r.report.duration_seconds))],
-				);
-				if let Some(at) = at {
-					s.push_str(tr(" · analyzed "));
-					s.push_str(&ago(at.elapsed().as_secs()));
-					ui.ctx()
-						.request_repaint_after(std::time::Duration::from_secs(5));
-				}
-				s
-			}
-			(None, _) => tr("Not analyzed yet").into(),
-		};
-		ui.add(
-			egui::Label::new(
-				RichText::new(text)
-					.font(theme::small())
-					.color(theme::TEXT_DIM),
-			)
-			.truncate()
-			.selectable(false),
-		);
-		ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+	ui.allocate_ui_with_layout(
+		vec2(ui.available_width(), 26.0),
+		Layout::right_to_left(Align::Center),
+		|ui| {
 			if state.mix.report.is_some()
 				&& ui
 					.add_enabled(!busy, quiet(tr("Analyze")))
@@ -293,8 +253,26 @@ fn top_bar(ui: &mut Ui, state: &mut AppState) {
 				state.mix_analyze();
 			}
 			target_menu(ui, state);
-		});
-	});
+			ui.with_layout(
+				Layout::left_to_right(Align::Center).with_main_wrap(true),
+				|ui| {
+					ui.spacing_mut().item_spacing.x = 8.0;
+					ui.label(faint(tr("Whole song")));
+					if let Some(report) = &state.mix.report {
+						ui.label(faint(clock(report.report.duration_seconds)));
+						if let Some(at) = state.mix.analyzed_at {
+							ui.label(faint(trf(
+								"Analyzed {time}",
+								&[("time", &ago(at.elapsed().as_secs()))],
+							)));
+							ui.ctx()
+								.request_repaint_after(std::time::Duration::from_secs(5));
+						}
+					}
+				},
+			);
+		},
+	);
 }
 
 /// "Target  Streaming −14 ▾": the loudness target (style, presets or a custom value).
@@ -425,24 +403,22 @@ fn progress_bar(ui: &mut Ui, state: &mut AppState, purpose: Purpose, progress: f
 }
 
 fn empty(ui: &mut Ui, state: &mut AppState) {
-	ui.add_space(28.0);
+	ui.add_space(32.0);
 	ui.vertical_centered(|ui| {
 		ui.label(
 			RichText::new(tr("Measure the mix"))
 				.font(theme::semibold(15.0))
 				.color(theme::TEXT),
 		);
-		ui.add_space(6.0);
+		ui.add_space(4.0);
 		ui.label(
 			RichText::new(tr(
-				"Analyze renders the song offline and checks loudness against the target, \
-				 peaks, tone, stereo image, how every part sits and which parts mask each \
-				 other. Each issue comes with a one-click fix.",
+				"Analyze renders the mix offline to check loudness, peaks, tone, stereo width and masking.",
 			))
 			.font(theme::small())
 			.color(theme::TEXT_DIM),
 		);
-		ui.add_space(14.0);
+		ui.add_space(12.0);
 		let busy = state.mix.busy() || state.ai.busy();
 		let w = ui.available_width().min(260.0);
 		if ui
@@ -468,122 +444,63 @@ fn footer(ui: &mut Ui, state: &mut AppState) {
 		.pass
 		.as_ref()
 		.is_some_and(|p| p.phase == PassPhase::Running);
-	ui.horizontal(|ui| {
-		ui.label(
-			RichText::new(tr("AI sound engineer"))
-				.font(theme::semibold(12.5))
-				.color(theme::TEXT),
-		);
-		ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-			ui.label(faint(trf(
-				"≤ ${max_cost_usd} · session ${total_usd}",
-				&[
-					(
-						"max_cost_usd",
-						&crate::i18n::decimal(format!("{:.2}", state.ai.settings.max_cost_usd)),
-					),
-					(
-						"total_usd",
-						&crate::i18n::decimal(format!("{:.3}", state.ai.total_usd)),
-					),
-				],
-			)))
-			.on_hover_text(tr(
-				"Budget of one request and what this conversation has cost so far",
-			));
-		});
-	});
-	if running {
-		let secs = state
-			.ai
-			.running
-			.as_ref()
-			.map_or(0.0, |r| r.started.elapsed().as_secs_f32());
-		Frame::new()
-			.fill(theme::ACCENT_DIM)
-			.stroke(Stroke::new(1.0, theme::ACCENT_BORDER))
-			.corner_radius(CornerRadius::same(theme::RADIUS_MD))
-			.inner_margin(Margin::symmetric(8, 6))
-			.show(ui, |ui| {
-				ui.set_width(ui.available_width());
-				ui.horizontal(|ui| {
-					ui.spinner();
-					ui.label(
-						RichText::new(trf(
-							"The engineer is mixing… {secs} s",
-							&[("secs", &crate::i18n::decimal(format!("{:.0}", secs)))],
-						))
-						.font(theme::small())
-						.color(theme::TEXT),
+	// Keep provider settings reachable even during a pass. Reserve their width
+	// before laying out a potentially long reference filename.
+	ui.allocate_ui_with_layout(
+		vec2(ui.available_width(), 28.0),
+		Layout::right_to_left(Align::Center),
+		|ui| {
+			if state.ai.settings.provider == ProviderKind::Codex {
+				super::chat::codex_settings_link(ui, state);
+			} else {
+				super::chat::mix_budget(ui, &state.ai.settings, state.ai.total_usd);
+			}
+			ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+				if running {
+					let stop = egui::Button::new(RichText::new(tr("Stop")).color(theme::ERROR))
+						.min_size(vec2(64.0, 28.0))
+						.fill(theme::ERROR_SOFT);
+					if ui
+						.add(stop)
+						.on_hover_text(tr("Stop at the next step; see the chat (Producer tab)"))
+						.clicked()
+					{
+						state.ai.stop();
+					}
+					let secs = state
+						.ai
+						.running
+						.as_ref()
+						.map_or(0.0, |r| r.started.elapsed().as_secs_f32());
+					ui.add(
+						egui::Label::new(faint(trf(
+							"Mixing… {secs} s",
+							&[("secs", &crate::i18n::decimal(format!("{secs:.0}")))],
+						)))
+						.wrap(),
 					);
-					ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-						let stop = egui::Button::new(
-							RichText::new(tr("■ Stop"))
-								.font(theme::medium(12.0))
-								.color(theme::ERROR),
-						)
-						.fill(theme::ERROR_SOFT)
-						.stroke(Stroke::NONE);
-						if ui
-							.add(stop)
-							.on_hover_text(tr("Stop at the next step; see the chat (Producer tab)"))
-							.clicked()
-						{
-							state.ai.stop();
-						}
-					});
-				});
+				} else {
+					reference(ui, state);
+				}
 			});
+		},
+	);
+	if running {
 		ui.ctx()
 			.request_repaint_after(std::time::Duration::from_millis(250));
 		return;
 	}
-	let busy = state.mix.busy() || state.ai.busy();
-	ui.horizontal(|ui| {
-		ui.label(faint(tr("Reference")));
-		if let Some(path) = state.mix.reference.clone() {
-			let name = path
-				.file_name()
-				.map_or_else(String::new, |f| f.to_string_lossy().into_owned());
-			chip(
-				ui,
-				Some(theme::PATTERN),
-				&name,
-				theme::small(),
-				Sense::hover(),
-			)
-			.on_hover_text(path.display().to_string());
-			if ui
-				.small_button("×")
-				.on_hover_text(tr("Forget the reference"))
-				.clicked()
-			{
-				state.mix.reference = None;
-			}
-		} else if ui
-			.add(quiet(tr("Reference…")).small())
-			.on_hover_text(tr(
-				"A finished track the AI mix pass steers tone and loudness toward",
-			))
-			.clicked()
-		{
-			state.file_dialog(FileAction::MixReference);
-		}
-	});
 	ui.add(
 		egui::TextEdit::singleline(&mut state.mix.notes)
 			.hint_text(tr("Brief (optional): punchier drums, warmer vocal…"))
 			.desired_width(f32::INFINITY)
-			.margin(Margin::symmetric(8, 5)),
+			.margin(Margin::symmetric(8, 6)),
 	);
-	ui.add_space(2.0);
+	let busy = state.mix.busy() || state.ai.busy();
 	let w = ui.available_width();
 	if ui
 		.add_enabled_ui(!busy, |ui| {
-			ui.add_sized(
-				vec2(w, 28.0),
-				primary(tr("AI mix pass"), theme::medium(12.5)),
-			)
+			ui.add_sized(vec2(w, 28.0), quiet(tr("AI mix pass")))
 		})
 		.inner
 		.on_hover_text(tr(
@@ -593,6 +510,34 @@ fn footer(ui: &mut Ui, state: &mut AppState) {
 		.clicked()
 	{
 		state.mix_ai_pass();
+	}
+}
+
+fn reference(ui: &mut Ui, state: &mut AppState) {
+	if let Some(path) = &state.mix.reference {
+		ui.label(faint(tr("Reference")));
+		let name = path.file_name().unwrap_or_default().to_string_lossy();
+		// Leave room for the remove button even when the name is truncated.
+		let width = (ui.available_width() - ui.spacing().item_spacing.x - 24.0).max(0.0);
+		ui.allocate_ui(vec2(width, ui.spacing().interact_size.y), |ui| {
+			ui.add(egui::Label::new(RichText::new(name).font(theme::small())).truncate())
+				.on_hover_text(path.display().to_string());
+		});
+		if ui
+			.small_button("×")
+			.on_hover_text(tr("Forget the reference"))
+			.clicked()
+		{
+			state.mix.reference = None;
+		}
+	} else if ui
+		.add(quiet(tr("Reference…")))
+		.on_hover_text(tr(
+			"A finished track the AI mix pass steers tone and loudness toward",
+		))
+		.clicked()
+	{
+		state.file_dialog(FileAction::MixReference);
 	}
 }
 
@@ -856,7 +801,7 @@ fn master_card(ui: &mut Ui, state: &mut AppState, r: &MixAnalysis, height: f32) 
 	} else if on_target {
 		(
 			trf(
-				"✔ on target ({signed} LUFS)",
+				"On target ({signed} LUFS)",
 				&[("signed", &signed(r.targets.lufs, 0))],
 			),
 			theme::PLAYING,
@@ -865,12 +810,12 @@ fn master_card(ui: &mut Ui, state: &mut AppState, r: &MixAnalysis, height: f32) 
 		(
 			if gap > 0.0 {
 				trf(
-					"▲ {abs} LU over target",
+					"{abs} LU over target",
 					&[("abs", &crate::i18n::decimal(format!("{:.1}", gap.abs())))],
 				)
 			} else {
 				trf(
-					"▼ {abs} LU under target",
+					"{abs} LU under target",
 					&[("abs", &crate::i18n::decimal(format!("{:.1}", gap.abs())))],
 				)
 			},
@@ -903,7 +848,7 @@ fn master_card(ui: &mut Ui, state: &mut AppState, r: &MixAnalysis, height: f32) 
 	let peak_over = s.true_peak_db > r.targets.true_peak_db;
 	let low_corr = r.master.stereo.low_correlation;
 	ui.horizontal_wrapped(|ui| {
-		ui.spacing_mut().item_spacing.x = 18.0;
+		ui.spacing_mut().item_spacing.x = 16.0;
 		tile(
 			ui,
 			&signed(s.lufs_integrated, 1),
@@ -959,14 +904,19 @@ fn master_card(ui: &mut Ui, state: &mut AppState, r: &MixAnalysis, height: f32) 
 	ui.add_space(6.0);
 	loudness_bar(ui, s.lufs_integrated, r.targets.lufs, on_target);
 	ui.add_space(2.0);
-	ui.label(faint(trf(
-		"Target {signed} LUFS · {peak} dBTP · from {source}",
-		&[
-			("signed", &signed(r.targets.lufs, 1)),
-			("peak", &signed(r.targets.true_peak_db, 1)),
-			("source", &r.targets.source),
-		],
-	)));
+	ui.horizontal_wrapped(|ui| {
+		ui.spacing_mut().item_spacing.x = 12.0;
+		ui.label(faint(format!(
+			"{} {} LUFS",
+			tr("Target"),
+			signed(r.targets.lufs, 1)
+		)));
+		ui.label(faint(trf(
+			"Ceiling {signed} dBTP",
+			&[("signed", &signed(r.targets.true_peak_db, 1))],
+		)));
+		ui.label(faint(format!("{} {}", tr("Source"), r.targets.source)));
+	});
 }
 
 /// A number over its caption.
@@ -993,7 +943,7 @@ fn loudness_bar(ui: &mut Ui, lufs: f32, target: f32, on_target: bool) {
 	let p = ui.painter_at(rect);
 	let bar = Rect::from_min_size(rect.min + vec2(0.0, 3.0), vec2(w, 8.0));
 	let x = |db: f32| bar.left() + ((db - lo) / (hi - lo)).clamp(0.0, 1.0) * bar.width();
-	p.rect_filled(bar, CornerRadius::same(2), theme::BG_DEEP);
+	p.rect_filled(bar, CornerRadius::ZERO, theme::BG_DEEP);
 	let end = x(lufs);
 	let split = x(target).min(end);
 	// Up to the target the bar runs green -> yellow; past it amber.
@@ -1068,7 +1018,7 @@ fn issues(ui: &mut Ui, state: &mut AppState, r: &MixAnalysis, height: f32) {
 	);
 	// Fix all sits on the header, so it works folded too.
 	if fixable > 1 {
-		let label = trf("Fix all · {fixable}", &[("fixable", &fixable)]);
+		let label = trf("Fix all ({fixable})", &[("fixable", &fixable)]);
 		let galley_w = ui
 			.painter()
 			.layout_no_wrap(label.clone(), theme::medium(11.5), theme::TEXT)
@@ -1093,7 +1043,7 @@ fn issues(ui: &mut Ui, state: &mut AppState, r: &MixAnalysis, height: f32) {
 	}
 	if r.issues.is_empty() {
 		ui.label(
-			RichText::new(tr("✔ No issues: the mix meets its targets"))
+			RichText::new(tr("The mix meets its targets."))
 				.font(theme::small())
 				.color(theme::PLAYING),
 		);
@@ -1116,7 +1066,7 @@ fn issue_card(
 	let color = severity_color(issue.severity);
 	let (head, detail) = mix::issue_parts(&issue.message);
 	let who = names(issue.track_id);
-	let chip_color = track_color(state, issue.track_id);
+	let color_of_track = track_color(state, issue.track_id);
 	let busy = state.mix.busy() || state.ai.busy();
 	let mut open_window = false;
 	let mut fix = false;
@@ -1173,7 +1123,7 @@ fn issue_card(
 					vec2(text_w, 16.0),
 					Layout::top_down(Align::Min),
 					|ui| {
-						ui.spacing_mut().item_spacing.y = 3.0;
+						ui.spacing_mut().item_spacing.y = 4.0;
 						ui.add(
 							egui::Label::new(
 								RichText::new(&head)
@@ -1195,14 +1145,13 @@ fn issue_card(
 						if issue.kind == IssueKind::EngineWarning {
 							ui.label(faint(tr("render warning")));
 						}
-						ui.add_space(1.0);
 						ui.horizontal_wrapped(|ui| {
-							ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+							ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
 							let hint = match issue.track_id {
 								Some(_) => trf("Open {who}'s track window", &[("who", &who)]),
 								None => tr("Open the master channel's window").to_owned(),
 							};
-							if chip(ui, Some(chip_color), &who, theme::small(), Sense::click())
+							if track_button(ui, color_of_track, &who)
 								.on_hover_text(hint)
 								.clicked()
 							{
@@ -1212,7 +1161,11 @@ fn issue_card(
 							for m in &issue.moves {
 								let text = m.describe(names);
 								let text = text.strip_prefix(&prefix).unwrap_or(&text).to_owned();
-								chip(ui, None, &text, theme::mono(10.0), Sense::hover());
+								ui.label(
+									RichText::new(text)
+										.font(theme::small())
+										.color(theme::TEXT_DIM),
+								);
 							}
 						});
 					},
@@ -1220,7 +1173,7 @@ fn issue_card(
 				ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
 					if fixed {
 						ui.label(
-							RichText::new(tr("✔ Fixed"))
+							RichText::new(tr("Fixed"))
 								.font(theme::medium(11.5))
 								.color(theme::PLAYING),
 						)
@@ -1244,8 +1197,8 @@ fn issue_card(
 	}
 }
 
-/// Octave spectrum of the master (filled) over the target tone curve (dashed), the worst
-/// band shaded and labelled.
+/// Octave spectrum of the master (filled) over the target tone curve (dashed).
+/// The shaded band corresponds to the deviation in the section heading.
 fn tone_card(ui: &mut Ui, state: &mut AppState, r: &MixAnalysis, height: f32) {
 	let deviation = mix::tone_deviation(r);
 	let (worst_i, (worst_name, worst)) = deviation
@@ -1281,11 +1234,6 @@ fn tone_card(ui: &mut Ui, state: &mut AppState, r: &MixAnalysis, height: f32) {
 	let w = ui.available_width();
 	let (rect, resp) = ui.allocate_exact_size(vec2(w, 112.0), Sense::hover());
 	let p = ui.painter_at(rect);
-	p.rect_filled(
-		rect,
-		CornerRadius::same(theme::RADIUS_MD),
-		theme::DISPLAY_BG,
-	);
 	let plot = Rect::from_min_max(rect.min + vec2(0.0, 6.0), rect.max - vec2(0.0, 16.0));
 	let (f_lo, f_hi) = (20.0f32.log10(), 20_000.0f32.log10());
 	let fx = |f: f32| plot.left() + (f.log10() - f_lo) / (f_hi - f_lo) * plot.width();
@@ -1326,25 +1274,21 @@ fn tone_card(ui: &mut Ui, state: &mut AppState, r: &MixAnalysis, height: f32) {
 			CornerRadius::ZERO,
 			theme::WARNING.gamma_multiply(0.12),
 		);
-		p.text(
-			pos2(a + 4.0, plot.top() - 2.0),
-			Align2::LEFT_TOP,
-			format!("{} dB", delta(worst, 1)),
-			theme::mono(10.0),
-			theme::WARNING,
-		);
 	}
-	// Mix: a smooth line through the octave levels, filled to the bottom.
-	let points: Vec<egui::Pos2> = sample_curve(&shape, 64)
-		.into_iter()
-		.map(|(f, v)| pos2(fx(f), fy(v)))
-		.collect();
+	// Join measured octave levels directly so the line cannot overshoot between bands.
+	let octave_points = |levels: &[f32]| {
+		OCTAVE_HZ
+			.iter()
+			.zip(levels)
+			.map(|(&f, &db)| pos2(fx(f), fy(db)))
+			.collect::<Vec<_>>()
+	};
+	let points = octave_points(&shape);
 	let mut mesh = Mesh::default();
-	let fill = TONE.gamma_multiply(0.22);
-	let fill_bottom = TONE.gamma_multiply(0.04);
+	let fill = TONE.gamma_multiply(0.12);
 	for pt in &points {
 		mesh.colored_vertex(*pt, fill);
-		mesh.colored_vertex(pos2(pt.x, plot.bottom()), fill_bottom);
+		mesh.colored_vertex(pos2(pt.x, plot.bottom()), fill);
 	}
 	for i in 0..points.len().saturating_sub(1) as u32 {
 		let a = i * 2;
@@ -1354,10 +1298,7 @@ fn tone_card(ui: &mut Ui, state: &mut AppState, r: &MixAnalysis, height: f32) {
 	p.add(Shape::mesh(mesh));
 	p.add(Shape::line(points, Stroke::new(1.5, TONE)));
 	// Target: dashed.
-	let target_pts: Vec<egui::Pos2> = sample_curve(&target, 64)
-		.into_iter()
-		.map(|(f, v)| pos2(fx(f), fy(v)))
-		.collect();
+	let target_pts = octave_points(&target);
 	p.extend(Shape::dashed_line(
 		&target_pts,
 		Stroke::new(1.2, theme::TEXT_DIM),
@@ -1397,40 +1338,6 @@ fn tone_card(ui: &mut Ui, state: &mut AppState, r: &MixAnalysis, height: f32) {
 	});
 }
 
-/// Points of a smooth curve (Catmull-Rom in log frequency) through octave values.
-fn sample_curve(values: &[f32], per_segment: usize) -> Vec<(f32, f32)> {
-	let n = values.len().min(OCTAVE_HZ.len());
-	if n < 2 {
-		return Vec::new();
-	}
-	let lf: Vec<f32> = OCTAVE_HZ[..n].iter().map(|f| f.log10()).collect();
-	let v = |i: isize| values[i.clamp(0, n as isize - 1) as usize];
-	let steps = (per_segment / (n - 1)).max(2);
-	let mut out = Vec::new();
-	for i in 0..n - 1 {
-		let (p0, p1, p2, p3) = (
-			v(i as isize - 1),
-			v(i as isize),
-			v(i as isize + 1),
-			v(i as isize + 2),
-		);
-		for s in 0..steps {
-			let t = s as f32 / steps as f32;
-			let t2 = t * t;
-			let t3 = t2 * t;
-			let y = 0.5
-				* (2.0 * p1
-					+ (-p0 + p2) * t
-					+ (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2
-					+ (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3);
-			let x = lf[i] + (lf[i + 1] - lf[i]) * t;
-			out.push((10f32.powf(x), y));
-		}
-	}
-	out.push((OCTAVE_HZ[n - 1], values[n - 1]));
-	out
-}
-
 fn legend(ui: &mut Ui, color: Color32, dashed: bool, text: &str) {
 	ui.horizontal(|ui| {
 		ui.spacing_mut().item_spacing.x = 4.0;
@@ -1459,7 +1366,7 @@ fn channels(ui: &mut Ui, state: &mut AppState, r: &MixAnalysis, height: f32) {
 	let rows = mix::channel_rows(r);
 	let off = rows.iter().filter(|c| c.out_db != 0.0).count();
 	let summary = if off == 0 {
-		tr("integrated LUFS · band = suggested").to_owned()
+		tr("Suggested range in integrated LUFS").to_owned()
 	} else {
 		trf("{off} outside the suggested band", &[("off", &off)])
 	};
@@ -1501,20 +1408,11 @@ fn channels(ui: &mut Ui, state: &mut AppState, r: &MixAnalysis, height: f32) {
 			color,
 		);
 		let name_w = (w * 0.24).clamp(60.0, 110.0);
-		let name = p.layout(c.name.clone(), theme::small(), theme::TEXT, name_w - 18.0);
-		let name_rows = name.rows.len();
-		let galley = if name_rows > 1 {
-			p.layout_no_wrap(
-				format!("{}…", c.name.chars().take(10).collect::<String>()),
-				theme::small(),
-				theme::TEXT,
-			)
-		} else {
-			name
-		};
-		p.galley(
-			pos2(rect.left() + 16.0, cy - galley.size().y * 0.5),
-			galley,
+		p.text(
+			pos2(rect.left() + 16.0, cy),
+			Align2::LEFT_CENTER,
+			super::mixer::elide(ui, &c.name, &theme::small(), name_w - 24.0),
+			theme::small(),
 			theme::TEXT,
 		);
 		let value_w = 92.0;
@@ -1523,14 +1421,14 @@ fn channels(ui: &mut Ui, state: &mut AppState, r: &MixAnalysis, height: f32) {
 			pos2(rect.right() - value_w, cy + 4.0),
 		);
 		let x = |db: f32| bar.left() + ((db - lo) / (hi - lo)).clamp(0.0, 1.0) * bar.width();
-		p.rect_filled(bar, CornerRadius::same(2), theme::BG_DEEP);
+		p.rect_filled(bar, CornerRadius::ZERO, theme::BG_DEEP);
 		if let Some((b0, b1)) = row.band {
 			let band =
 				Rect::from_x_y_ranges(x(b0)..=x(b1), (bar.top() - 2.0)..=(bar.bottom() + 2.0));
-			p.rect_filled(band, CornerRadius::same(2), theme::BG_HOVER);
+			p.rect_filled(band, CornerRadius::ZERO, theme::BG_HOVER);
 			p.rect_stroke(
 				band,
-				CornerRadius::same(2),
+				CornerRadius::ZERO,
 				Stroke::new(1.0, theme::BORDER_STRONG),
 				StrokeKind::Inside,
 			);
@@ -1543,7 +1441,7 @@ fn channels(ui: &mut Ui, state: &mut AppState, r: &MixAnalysis, height: f32) {
 		if !row.silent {
 			p.rect_filled(
 				Rect::from_x_y_ranges(bar.left()..=x(row.lufs), bar.y_range()),
-				CornerRadius::same(2),
+				CornerRadius::ZERO,
 				level.gamma_multiply(0.9),
 			);
 			p.vline(
@@ -1601,7 +1499,7 @@ fn channels(ui: &mut Ui, state: &mut AppState, r: &MixAnalysis, height: f32) {
 			c.name,
 			crate::i18n::tr_str(c.role.name()),
 			trf(
-				"{lufs} LUFS · peak {peak} dBFS (tick) · crest {crest} dB · width {width}%",
+				"{lufs} LUFS\nPeak {peak} dBFS (tick)\nCrest {crest} dB\nWidth {width}%",
 				&[
 					("lufs", &crate::i18n::num(f64::from(s.lufs_integrated), 1)),
 					("peak", &crate::i18n::num(f64::from(s.peak_db), 1)),
@@ -1653,6 +1551,9 @@ fn masking(ui: &mut Ui, state: &mut AppState, r: &MixAnalysis, height: f32) {
 		let p = ui.painter_at(rect);
 		let cy = rect.center().y;
 		let mut x = rect.left();
+		let meter_x = rect.right() - 52.0 - 5.0 * 14.0;
+		// Two swatches, the separator and gaps share the row with the meter.
+		let name_width = ((meter_x - x - 56.0) * 0.5).max(0.0);
 		for (i, ch) in [a, b].into_iter().enumerate() {
 			if i == 1 {
 				let r = p.text(
@@ -1662,7 +1563,7 @@ fn masking(ui: &mut Ui, state: &mut AppState, r: &MixAnalysis, height: f32) {
 					theme::small(),
 					theme::TEXT_FAINT,
 				);
-				x = r.right() + 5.0;
+				x = r.right() + 6.0;
 			}
 			p.rect_filled(
 				Rect::from_center_size(pos2(x + 4.0, cy), vec2(8.0, 8.0)),
@@ -1672,15 +1573,12 @@ fn masking(ui: &mut Ui, state: &mut AppState, r: &MixAnalysis, height: f32) {
 			let r = p.text(
 				pos2(x + 12.0, cy),
 				Align2::LEFT_CENTER,
-				&ch.name,
+				super::mixer::elide(ui, &ch.name, &theme::small(), name_width),
 				theme::small(),
 				theme::TEXT,
 			);
 			x = r.right() + 6.0;
 		}
-		let meter_w = 5.0 * 14.0;
-		let word_w = 52.0;
-		let meter_x = rect.right() - word_w - meter_w;
 		if x + 70.0 < meter_x {
 			p.text(
 				pos2(x + 2.0, cy),
@@ -1694,7 +1592,7 @@ fn masking(ui: &mut Ui, state: &mut AppState, r: &MixAnalysis, height: f32) {
 			let r = Rect::from_min_size(pos2(meter_x + i as f32 * 14.0, cy - 2.5), vec2(11.0, 5.0));
 			p.rect_filled(
 				r,
-				CornerRadius::same(1),
+				CornerRadius::ZERO,
 				if i < steps {
 					word_color
 				} else {

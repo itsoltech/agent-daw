@@ -6,7 +6,7 @@ Agent DAW to wielościeżkowa stacja do tworzenia muzyki, miksu i masteringu na 
 
 ## Uruchomienie
 
-[Pobierz najnowsze wydanie Agent DAW](https://github.com/itsoltech/agent-daw/releases/latest). Jeśli masz testową wersję 0.1.0, zainstaluj 0.2.0 ręcznie. Wbudowany aktualizator jest dostępny od 0.2.0.
+[Pobierz najnowsze wydanie Agent DAW](https://github.com/itsoltech/agent-daw/releases/latest). Wersję testową 0.1.0 zaktualizuj ręcznie. Od wersji 0.2.0 możesz użyć wbudowanego aktualizatora.
 
 [Instalacja i przenoszenie projektów](docs/platforms.md) zawiera instrukcje dla wszystkich systemów oraz opis testów. W paczce uruchom `agent-daw-gui`, aby otworzyć edytor. Terminal i klienci MCP używają `agent-daw`.
 
@@ -57,6 +57,24 @@ Paczka zawiera przykładowy utwór. Aby otworzyć go bezpośrednio w edytorze, u
 ```
 
 Archiwum `Agent-DAW-source.tar.gz` zawiera kod projektu oraz kopie źródeł zależności Linuksa w `dependencies/`. Pliki `.crate` to archiwa tar.gz. Standardowa kompilacja pobiera przypięte zależności przy pierwszym użyciu Cargo. Aby samodzielnie utworzyć obie paczki z repozytorium Git, wygeneruj poniższy przykład w `.local/demo`, a następnie uruchom `python3 scripts/package-linux.py --demo .local/demo` w Pythonie 3.11 lub nowszym. Paczki trafiają do `dist/`.
+
+## Czat z Codexem w edytorze
+
+1. Zainstaluj [Codex CLI](https://developers.openai.com/codex/cli/) i uruchom w terminalu `codex login`. Edytor musi widzieć polecenie `codex` w `PATH`. Po instalacji uruchom edytor ponownie.
+2. Otwórz projekt i naciśnij **F10** lub wybierz **AI → AI producer chat**. W nowych ustawieniach domyślnie działa Codex. Jeśli masz już zapisanego dostawcę, w **AI → AI settings… → Provider** wybierz **Codex**.
+3. Zaznacz ścieżkę i napisz „Dodaj na tej ścieżce cztery takty basu od kursora. Dopasuj partię do akordów i nie zmieniaj innych ścieżek”. **Enter** wysyła wiadomość, a **Shift+Enter** dodaje nowy wiersz. Aby otrzymywać odpowiedzi po polsku, w **Reply language → Other…** wpisz `polski`.
+
+Pod wiadomością możesz [wyszukać model, zapisać go w ulubionych i zmienić poziom rozumowania](docs/session.md#model-i-poziom-rozumowania). Nazwa dostawcy otwiera pełne ustawienia. W **Audio sharing** sprawdzisz, czy Codex może otrzymywać fragmenty nagrań.
+
+**Własny wokal** możesz dodać wprost z czatu. Kliknij ikonę folderu obok **@**, skopiuj nagranie do otwartego folderu `Audio/Imports` i wybierz je z listy po wpisaniu `@`. Napisz na przykład „Dodaj @Lead Vocal.wav od początku projektu. Ustaw poziom wokalu i sprawdź, czy słychać go w refrenie”. Import odbywa się lokalnie. Odsłuch przez model ma osobne ustawienie zgody.
+
+**Chats** przełącza rozmowy w projekcie. **Memory** przechowuje wskazówki, np. „Zachowaj naturalny oddech wokalisty”. Przy dłuższej pracy możesz otworzyć plan, użyć **Pause** i **Resume**, doprecyzować cel przez **Steer** albo dodać następne polecenie przez **Queue**. **Stop** zatrzymuje pracę i pozostawia kolejkę do ręcznego uruchomienia. **Ctrl+Z** cofa edycje z ostatniego przebiegu. **Checkpoints** pozwala wrócić do wcześniejszego stanu. Projekt zapisujesz samodzielnie.
+
+Edytor udostępnia Codexowi wbudowane narzędzia DAW. Nie musisz uruchamiać serwera ani edytować plików konfiguracyjnych.
+
+Rozwiń operację, żeby zobaczyć jej parametry, podgląd nut, wykres lub pomiary. Modele z wejściem audio, np. GPT-6.3 Astra, mogą [odsłuchiwać fragmenty miksu](docs/session.md#odsłuch-fragmentów-przez-codex). Domyślnie aplikacja pyta o zgodę na każdy nowy fragment. Zmiana zgody zachowuje rozmowę, więc wcześniej wysłany dźwięk może wrócić do dostawcy z historią.
+
+Sprawdzono z Codex CLI 0.180.0. Wymagana jest obsługa `isolatedDynamicTools`. Obowiązują limity konta Codex. [Zakres dostępu, dane wysyłane do modelu i rozwiązywanie problemów](docs/session.md#czat-w-edytorze).
 
 ## Pierwsze nagranie i utwór
 

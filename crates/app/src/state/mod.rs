@@ -747,6 +747,20 @@ impl AppState {
 		let before = std::mem::replace(&mut self.doc, view);
 		self.session_key = key;
 		self.path = path;
+		if epoch_changed {
+			self.mix_cancel();
+			self.mix.reference = None;
+			self.mix.notes.clear();
+			self.mix.report = None;
+			self.mix.pass = None;
+			self.mix.fixed.clear();
+			self.mix.error = None;
+			self.ai_queue.clear();
+			self.ai_snapshot = None;
+			self.producer_project(None);
+		} else {
+			self.producer_changed();
+		}
 		self.follow_history(&before, epoch_changed);
 		// A different document (new/open) has nothing to diff against: reload.
 		self.after_edit((!epoch_changed).then_some(preview.as_ref().unwrap_or(&before.project)));
@@ -855,18 +869,17 @@ impl AppState {
 					.then(|| tr("the master channel").to_owned()),
 			)
 			.collect();
-		let files_root = self
-			.path()
-			.and_then(Path::parent)
-			.map(Path::to_path_buf)
-			.unwrap_or_else(|| self.ai.session_dir().to_path_buf());
+		let files_root = self.producer_files();
 		let loop_beats = (self.view.transport.loop_on)
 			.then_some(self.view.transport.loop_range)
 			.flatten()
 			.map(|(a, b)| (beats(a), beats(b)));
 		cadenza_agent::AppContext {
 			project_path: self.path().map(|p| p.display().to_string()),
-			files_root: files_root.display().to_string(),
+			// A lossy path could point at a different project's media.
+			files_root: files_root.to_str().unwrap_or_default().to_owned(),
+			selected_clip_ids: self.selection.clips.iter().copied().collect(),
+			work_context: String::new(),
 			selected_tracks,
 			selected_clips: self
 				.selection
@@ -879,7 +892,12 @@ impl AppState {
 			open_clip: self.view.piano.clip.and_then(describe_clip),
 			transport_mode: Some(self.view.transport.mode.name().to_lowercase()),
 			recording: self.recording_context(),
-			reference_file: None,
+			reference_file: self
+				.mix
+				.reference
+				.as_deref()
+				.and_then(Path::to_str)
+				.map(str::to_owned),
 			open_device: self
 				.device_editor_target()
 				.and_then(|r| self.describe_device(r)),
@@ -1082,21 +1100,14 @@ impl AppState {
 		}
 	}
 
-	/// Quick requests for the chat, from the selection.
-	pub fn ai_quick_actions(&self) -> Vec<(String, String)> {
-		ai::quick_actions(
-			self.project(),
-			self.selection.track,
-			self.selection.clips.iter().next().copied(),
-		)
-	}
-
 	/// Chat events of the frame; a finished request brings its edits in and releases the
 	/// queued commands.
 	fn poll_ai(&mut self) {
+		let mut next = None;
 		for finished in self.ai.poll() {
 			self.sync_session(true);
 			self.finish_ai_changes(&finished);
+			next = Some(finished.status.clone());
 			if finished.undo_label == cadenza_agent::ENGINEER_UNDO_LABEL {
 				self.mix_pass_finished(&finished);
 			}
@@ -1111,6 +1122,9 @@ impl AppState {
 			for cmd in std::mem::take(&mut self.ai_queue) {
 				self.apply_inner(cmd);
 			}
+		}
+		if let Some(status) = next {
+			self.producer_follow_up(status);
 		}
 	}
 

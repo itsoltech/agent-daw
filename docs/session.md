@@ -41,6 +41,91 @@ Po utracie odpowiedzi ponów identyczne żądanie z tym samym `--request-id`, z 
 
 SQLite nie obejmuje skutków zewnętrznych. Pliki nagrań, kopie mediów, skany, analizy i eksporty mogą pozostać po przerwaniu procesu. Jeśli program przerwano między publikacją pliku a zatwierdzeniem bazy, sprawdź stan pliku i projektu przed kolejną próbą. Eksport wymaga nowej ścieżki. `project save` na bieżącym pliku zachowuje poprzednią wersję jako `.bak`. Użycie `--force` pozwala zastąpić też inny istniejący plik projektu. Baza, historia i kopie robocze edytora rosną wraz z liczbą zmian. Przed porządkowaniem katalogu wykonaj kopię całej sesji i sprawdź powiązania z nagraniami.
 
+## Czat w edytorze
+
+Panel **F10** działa na dokumencie otwartym w oknie, również przed pierwszym zapisem. Narzędzia korzystają z tej samej sesji co aranżacja i mikser. Gdy pracujesz na kopii roboczej z `agent-daw gui`, standardowe zasady zapisu i scalania z sesją CLI pozostają takie same.
+
+Wiersz operacji pokazuje czynność i jej kontekst, np. **Create track · Celesta**. Kliknij go, żeby zobaczyć parametry, stan i wynik. Dla instrumentu zobaczysz nazwę i preset, dla klipu MIDI podgląd nut, a dla analizy miksu pomiary głośności i rozkład energii w pasmach. **Technical details** rozwija identyfikator narzędzia, argumenty i wynik lub komunikat błędu. Długie wyniki mogą być skrócone. Nazwy operacji są tłumaczone zgodnie z językiem interfejsu.
+
+Przewiń w górę, aby czytać wcześniejsze wiadomości. Wróć na dół, żeby znów śledzić odpowiedź na bieżąco. Panel układa tylko widoczne wpisy i niewielki zapas poza ekranem. Pełna historia bieżącej rozmowy pozostaje w pamięci aplikacji.
+
+Po zakończeniu zadania agent może zaproponować do trzech kolejnych kroków, np. „Sprawdź sybilanty w refrenie”. Propozycje powstają w tej samej odpowiedzi i pojawiają się nad polem wiadomości. Kliknięcie wysyła widoczny tekst jako nowe polecenie i zachowuje szkic. Propozycje należą do rozmowy i znikają po rozpoczęciu następnego zadania. Jeśli agent nie proponuje dalszych działań, panel zostawia więcej miejsca na historię.
+
+### Model i poziom rozumowania
+
+Pod tekstem wiadomości kliknij nazwę modelu. Wpisz fragment nazwy, wybierz pozycję strzałkami i zatwierdź przez **Enter**. **Esc** zamyka menu. W obu przypadkach wracasz do szkicu. Sam wybór modelu nie wysyła wiadomości. W edytorze **Enter** wysyła polecenie, a **Shift+Enter** dodaje nowy wiersz.
+
+- Gwiazdka obok nazwy dodaje model do ulubionych. Gwiazdka przy wyszukiwarce filtruje listę. W polu wyszukiwania **Ctrl+1** do **Ctrl+9** wybiera kolejne ulubione modele. Na macOS użyj **⌘** zamiast **Ctrl**.
+- Codex pobiera listę modeli w osobnym procesie lokalnego CLI przez `model/list`. Przy odświeżaniu listy edytor nie tworzy wątku ani nie przekazuje projektu. W razie problemu możesz odświeżyć katalog lub wpisać identyfikator i wybrać **Use model ID**. OpenRouter udostępnia listę propozycji z aplikacji. Przy własnym serwerze możesz wpisać jego identyfikator modelu.
+- Przycisk ze słupkami otwiera suwak rozumowania. Użyj myszy albo strzałek w lewo i w prawo. Dla modelu wybranego z katalogu Codexa dostępne poziomy zależą od danych CLI. Przy **Codex default** wybór modelu zależy od konfiguracji CLI. **Auto** pozostawia poziom rozumowania Codexowi. Okrągła strzałka przywraca ustawienie domyślne.
+- Nazwa dostawcy pod polem otwiera pełne ustawienia. Obok sprawdzisz zasady udostępniania nagrań w Codexie lub budżet żądania u pozostałych dostawców.
+
+Po zmianie modelu Codex rozpoczyna nowy wątek przy kolejnym poleceniu. Historia w edytorze i szkic pozostają widoczne. Jeśli kolejna instrukcja zależy od wcześniejszej decyzji, przypomnij ją w wiadomości. Zmiana samego poziomu rozumowania zachowuje wątek. Wyjątkiem jest powrót do **Auto** po użyciu wybranego poziomu, gdy CLI nie podało pierwotnego ustawienia. Edytor uruchamia wtedy nowy wątek, aby przywrócić domyślne zachowanie Codexa.
+
+### Import i wskazywanie materiału
+
+1. W **F10** kliknij ikonę folderu obok **@**. Edytor utworzy `Audio/Imports` i otworzy go w Finderze, Eksploratorze lub systemowym menedżerze plików. Skopiuj tam nagranie. Dla niezapisanego utworu jest to osobny folder tymczasowego projektu. Po pierwszym zapisie możesz zebrać zewnętrzne media w folderze projektu.
+2. Wpisz `@` i część nazwy. Wybierz pozycję myszą albo strzałkami i **Enter** lub **Tab**. **Esc** zamyka listę. Jeśli plik dopiero się pojawił, użyj **Refresh**. W jednej wiadomości możesz wskazać pliki, ścieżki, klipy, sekcje i kanał master. Lista podpowiada też pliki referencyjne znajdujące się w projekcie.
+3. Napisz np. „Dodaj @Lead Vocal.wav jako osobną ścieżkę od pierwszego taktu. W @Chorus porównaj ją z @Vocal Double i ustaw poziomy”. Wybór z listy wiąże nazwę z identyfikatorem lub ścieżką względną. Jeżeli plik się zmienił albo wybrany obiekt zniknął przed uruchomieniem polecenia z kolejki, sprawdź cel i wskaż go ponownie.
+
+Indeks obejmuje pliki audio bezpośrednio w folderze projektu, podfoldery `Audio`, `Samples`, `Renders` i `References` oraz nagrania projektu w jego katalogu. Ma limit 65 536 pozycji do sprawdzenia i pomija dowiązania. Najpierw przeszukuje `Audio/Imports`. Warto trzymać każdy utwór w oddzielnym katalogu. Narzędzia plikowe działają w obrębie tego katalogu. Gdy plik projektu leży bezpośrednio w katalogu domowym, w którymś z jego katalogów nadrzędnych lub w głównym katalogu dysku, **Open folder** prowadzi do osobnego folderu multimediów dla tego utworu w danych aplikacji. Przy imporcie model dostaje informacje o pliku i wyniku operacji. Samo dodanie pliku nie wysyła próbek dźwięku.
+
+### Rozmowy i dłuższa praca
+
+**Chats** otwiera listę rozmów projektu. **New conversation** zaczyna kolejną. **Memory** pozwala zapisać preferencje muzyczne wspólne dla tych rozmów. Aplikacja dołącza je do kolejnych poleceń, więc nie wpisuj tam kluczy ani haseł. Historia, szkice, plan, kolejka i migawki są przechowywane lokalnie w podkatalogu `producer` danych stanu aplikacji. Nie trafiają do pliku `.cdz`. Zwykłe projekty są rozpoznawane po ścieżce do pliku. **Save As** przenosi kopię historii do nowego projektu. Ręczne przeniesienie pliku w menedżerze plików nie przenosi archiwum. Kopie robocze z `agent-daw gui` korzystają ze wspólnej historii i folderu importu w obrębie jednej epoki sesji CLI.
+
+Po otwarciu zapisanego projektu edytor wczytuje ostatnią rozmowę. Codex korzysta z tymczasowego wątku. Po restarcie edytor dołącza do pierwszego polecenia aktualny kontekst projektu. Jeżeli korzystasz z tego samego dostawcy, dołącza też skrót rozmowy (do 8 KiB). Podczas pracy kontrolki działają następująco.
+
+| Kontrolka | Działanie |
+| --- | --- |
+| **Plan** | Pokazuje etapy i postęp, gdy model opublikuje plan. Kliknij pasek nad wiadomością, aby rozwinąć listę. |
+| **Queue** lub **Enter** | Dodaje osobne polecenie na koniec kolejki. Po udanym przebiegu agent przechodzi do następnego. W kolejce można usunąć wpis lub ręcznie uruchomić następny przez **Run next**. |
+| **Steer** lub **Alt+Enter** | Przerywa bieżący przebieg na granicy operacji i kontynuuje zadanie z dodatkową wskazówką. Podczas pauzy przycisk **Steer & resume** wznawia pracę z tą wskazówką. |
+| **Pause** i **Resume** | Wstrzymują i wznawiają zadanie. Można samodzielnie zmienić utwór. Edytor ostrzega o zmianie i przed dalszą edycją wymaga od agenta odczytu bieżącego projektu. |
+| **Stop** i **Discard task** | Kończą odpowiednio trwający lub wstrzymany przebieg. Wykonane edycje pozostają w projekcie. Kolejka czeka na decyzję użytkownika. |
+| **Checkpoints** | Pozwala zapisać stan ręcznie lub przywrócić wybraną wersję. Edytor zachowuje do 32 migawek. Przywrócenie tworzy kopię stanu sprzed operacji i można je cofnąć przez **Ctrl+Z**. |
+
+Jeżeli w trakcie pauzy podmienisz plik wskazany przez `@`, odśwież listę, wybierz nową wersję z tego samego miejsca i użyj **Steer**. Edytor ponownie sprawdza pliki przed wznowieniem zadania.
+
+Przy kolejnych edycjach edytor zapisuje aktualną wersję roboczą i zachowuje migawki zakończonych etapów. Migawki przechowują ustawienia i odwołania do nagrań. Po usunięciu pliku źródłowego jego dźwięku zabraknie również w starszych wersjach. Zapisuj utwór jak zwykle. Każdy przebieg, również po wznowieniu, ma własny krok cofania.
+
+Jeśli zniknie połączenie z lokalnym Codexem przed pierwszym wywołaniem narzędzia, edytor może spróbować połączyć się ponownie jeden raz. Po edycjach, awarii, wykryciu pętli lub osiągnięciu limitu sprawdź stan utworu i użyj **Resume**. Po awarii najpierw porównaj otwarty projekt z najnowszą migawką. Przy nieznanym wyniku zapisu edytor blokuje powtórzenie zadania. Sprawdź również ewentualny plik wynikowy, użyj **Discard task** i zleć tylko pozostałe czynności. Cofanie projektu nie usuwa wyeksportowanych plików.
+
+### Odsłuch fragmentów przez Codex
+
+Wybierz model z wejściem audio, np. `gpt-6.3-astra`, z listy pod wiadomością w **F10**. Możesz też pozostawić domyślny model Codexa, jeśli obsługuje dźwięk. Zapytaj na przykład „Posłuchaj pierwszych czterech taktów. Czy bas zagłusza stopę?”. Gdy Codex wywołuje **Listen to mix**, aplikacja przygotowuje w pamięci do 15 sekund miksu master w formacie WAV i wysyła je przez Codex do dostawcy modelu. Pozycje w beatach liczą się od zera. Mikrofon i odtwarzanie na żywo pozostają pod kontrolą użytkownika.
+
+Możesz poprosić o sam wokal, klip, szynę, zaznaczone klipy, aktywną pętlę lub referencję. Ścieżkę słychać po tłumiku, przed wysyłkami i obróbką master. Gdy nie zaznaczono klipów, odsłuch zaznaczenia korzysta z pętli. Wybierz referencję w widoku **Mix** lub wskaż plik w projekcie.
+
+Przy poleceniu „Porównaj refren przed i po korekcji” narzędzie `compare_audio` zestawia master z początku bieżącego przebiegu z jego aktualną wersją. Wyrównuje głośność według LUFS lub RMS. Każda wersja może trwać do 15 sekund. W trybie **Ask** trzeba zaakceptować obie, zanim zostanie wysłana którakolwiek. Po wznowieniu punktem odniesienia jest początek nowego przebiegu.
+
+W **Audio sharing** pod wiadomością wybierz tryb udostępniania.
+
+- **Ask** jest domyślny. Przed wysłaniem zobaczysz projekt, zakres, czas trwania, dostawcę i model. **Allow this excerpt** udostępnia wskazany fragment. **Deny** odmawia tego odsłuchu i pozwala agentowi kontynuować pracę. **Stop** przerywa całe polecenie.
+- **Allow all** pozwala na kolejne odsłuchy bez pytań we wszystkich projektach do zmiany ustawienia. Wybór tej opcji w oknie pytania też zapisuje tę preferencję.
+- **Block** blokuje wysyłanie nowych fragmentów. Agent może nadal korzystać z lokalnych pomiarów.
+
+Zmiana trybu zachowuje wątek. Codex może ponownie przesyłać wcześniejsze nagrania z historią przy kolejnych wiadomościach, również po włączeniu **Block**. Aby kontynuować bez poprzedniego kontekstu, możesz samodzielnie wybrać **New conversation**. Dziennik aplikacji zapisuje parametry operacji i podsumowanie, bez próbek audio.
+
+Odsłuch jest dostępny w czacie Codexa, gdy serwer potwierdzi obsługę audio dla wybranego modelu. Tryb **Explain** i projekty zawierające wtyczki zewnętrzne nie obsługują odsłuchu. Do oceny panoramy, szerokości stereo i poziomów używaj też pomiarów miksera, ponieważ model może otrzymać dźwięk przetworzony do mono.
+
+### Co widzi Codex
+
+Po wysłaniu polecenia edytor uruchamia lokalny proces `codex app-server` przez stdio. Logowaniem i połączeniem z dostawcą modelu zajmuje się Codex. W **AI → AI settings…** możesz wybrać model i poziom rozumowania. Puste pole modelu oraz **Codex default** pozostawiają wybór Codexowi. Aplikacja nie ustala limitu wydatków dla tego dostawcy.
+
+Model dostaje treść wiadomości, opis projektu, ścieżki plików, zaznaczenie, położenie kursora, pętlę, otwarty klip lub urządzenie i wyniki wywołanych narzędzi. Weź to pod uwagę przy pracy z poufnymi nagraniami. Menu **☰** w panelu pokazuje ścieżkę do lokalnego pliku `transcript.jsonl`, który zawiera m.in. tekst rozmowy, kontekst i informacje o operacjach. **New conversation** rozpoczyna nową rozmowę. Poprzednią znajdziesz w **Chats**.
+
+### Jak działają ograniczenia
+
+Edytor tworzy tymczasowy wątek z własnymi instrukcjami i listą funkcji pobraną z wbudowanego serwera MCP. Wymaga potwierdzenia izolacji przez `thread/start` przed wysłaniem pierwszej wiadomości. Własne narzędzia Codexa, powłoka, przeglądanie internetu i dodatkowe serwery MCP z konfiguracji użytkownika są wyłączone. Wywołania funkcji trafiają przez `item/tool/call` do lokalnego serwera edytora. Nie trzeba konfigurować osobnego procesu `agent-daw mcp`.
+
+- Agent może np. dodawać ścieżki i klipy, pisać partie MIDI, zmieniać ustawienia wbudowanych urządzeń i analizować miks. **Explain** korzysta z osobnego wątku tylko do odczytu.
+- Otwieranie, zastępowanie i zapis projektu, zarządzanie presetami użytkownika oraz ładowanie wtyczek CLAP i VST3 pozostają po stronie użytkownika. Jeśli projekt zawiera takie wtyczki, operacje wymagające ich uruchomienia do analizy lub renderowania są zablokowane.
+- Narzędzia plikowe działają w folderze projektu, a przed jego zapisaniem w folderze sesji czatu. Mogą też odczytać wybrane nagranie referencyjne i próbki fabryczne. Cofnięcie edycji nie usuwa wyeksportowanych plików.
+- **Stop** przerywa turę i pozostawia wykonane edycje w jednym kroku historii. Po przerwaniu lub utracie połączenia następne polecenie trafi do nowego wątku z aktualnym opisem projektu. Przed ponowieniem sprawdź stan utworu. Aplikacja nie ponawia automatycznie przerwanych edycji.
+
+Jeśli czat nie rusza, sprawdź w terminalu `codex --version` i `codex login status`. Po instalacji lub zmianie `PATH` ponownie uruchom aplikację. W razie braku potwierdzenia izolacji zaktualizuj Codex CLI. Obsługę [protokołu app-server](https://developers.openai.com/codex/app-server/) sprawdzono w wersji 0.180.0.
+
 ## MCP stdio
 
 Uruchom `agent-daw mcp` jako lokalny proces klienta MCP. Przykładowy wpis konfiguracyjny po podstawieniu własnych ścieżek do programu i do katalogu sesji wygląda tak.

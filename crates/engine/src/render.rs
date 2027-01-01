@@ -3,6 +3,8 @@
 //! Renders are latency-compensated: the graph runs `latency_samples` ahead and the leading
 //! latency is trimmed, so the first output sample is the timeline sample at `start`.
 
+use std::collections::HashSet;
+use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -153,6 +155,83 @@ pub fn render_offline(
 		left,
 		right,
 	})
+}
+
+/// Sum the post-fader taps of exactly these tracks/buses, before downstream
+/// routing and master effects. Keep the whole graph running so that bus sends,
+/// sidechains, automation and latency compensation work as in a stem export.
+pub fn render_channels_offline(
+	project: &Project,
+	opts: &RenderOptions,
+	channels: &[TrackId],
+) -> Result<StereoBuffer, EngineError> {
+	let ids: HashSet<_> = channels.iter().copied().collect();
+	let invalid = || EngineError::InvalidOptions("Select distinct audio channels or buses.".into());
+	if ids.is_empty() || ids.len() != channels.len() {
+		return Err(invalid());
+	}
+	let (mut graph, len) = prepare(project, opts)?;
+	let taps: Vec<_> = graph
+		.nodes
+		.iter()
+		.enumerate()
+		.filter_map(|(i, node)| ids.contains(&node.track_id).then_some(i))
+		.collect();
+	if taps.len() != ids.len() {
+		return Err(invalid());
+	}
+	let mut out = StereoBuffer {
+		sample_rate: opts.sample_rate,
+		left: vec![0.0; len],
+		right: vec![0.0; len],
+	};
+	// Each tap at engine frame n carries timeline frame n - node.out_latency.
+	for offset in (0..len + graph.latency_samples() as usize).step_by(QUANTUM) {
+		graph.render_quantum();
+		for &index in &taps {
+			let node = &graph.nodes[index];
+			let latency = node.out_latency as usize;
+			let src = latency.saturating_sub(offset);
+			let dst = offset.saturating_sub(latency);
+			let count = QUANTUM.saturating_sub(src).min(len.saturating_sub(dst));
+			for i in 0..count {
+				out.left[dst + i] += node.buf.l[src + i];
+				out.right[dst + i] += node.buf.r[src + i];
+			}
+		}
+	}
+	Ok(out)
+}
+
+/// Render a range of a standalone audio file using the same sample-rate
+/// conversion and stereo downmix as audio clips. Frames are at the output rate.
+pub fn render_file_range(
+	path: &Path,
+	sample_rate: u32,
+	frames: Range<u64>,
+) -> Result<StereoBuffer, EngineError> {
+	let invalid = || EngineError::InvalidOptions("Invalid file range or sample rate.".into());
+	if frames.is_empty() || !(8_000..=384_000).contains(&sample_rate) {
+		return Err(invalid());
+	}
+	let audio = crate::audio_clip::load(path, sample_rate).map_err(EngineError::Audio)?;
+	if frames.end > audio.frames() as u64 {
+		return Err(invalid());
+	}
+	let len = (frames.end - frames.start) as usize;
+	let mut out = StereoBuffer {
+		sample_rate,
+		left: vec![0.0; len],
+		right: vec![0.0; len],
+	};
+	cadenza_audio_io::render_clip(
+		&audio,
+		&cadenza_audio_io::ClipRegion::whole(&audio),
+		frames.start as i64,
+		&mut out.left,
+		&mut out.right,
+	);
+	Ok(out)
 }
 
 /// Called after every rendered quantum with the graph, the engine position the quantum
@@ -501,4 +580,107 @@ pub fn render_to_file(
 		.map_err(|e| export_err(e.to_string()))?;
 	cadenza_audio_io::export(&buffer, path, export).map_err(|e| export_err(e.to_string()))?;
 	Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use cadenza_model::{Clip, Device, Note, Send, Track};
+
+	#[test]
+	fn post_fader_taps_isolate_sends_and_align_different_latencies() {
+		let mut bus = Track::new("Return", TrackKind::Bus);
+		bus.channel.volume_db = -6.0;
+		bus.channel.inserts.push(
+			Device::builtin("limiter", "Lookahead")
+				.with_param("input_gain", 0.0)
+				.with_param("ceiling", 0.0),
+		);
+		let mut keys = Track::new("Keys", TrackKind::Instrument)
+			.with_instrument(Device::builtin("poly_synth", "Synth"));
+		keys.clips.push(
+			Clip::midi("C", Tick::ZERO, Tick::from_beats(4.0)).with_notes([Note::new(
+				60,
+				Tick::from_beats(1.0),
+				Tick::from_beats(2.0),
+				0.8,
+			)]),
+		);
+		keys.channel.volume_db = -12.0;
+		keys.channel.sends.push(Send::new(bus.id, -3.0));
+		let opts = RenderOptions {
+			sample_rate: 44_100,
+			start: Tick::from_beats(1.0),
+			end: Some(Tick::from_beats(2.0)),
+			..RenderOptions::default()
+		};
+		let mut song = Project::new("Taps");
+		song.tracks.push(keys);
+		let dry = song.tracks[0].id;
+		let reference = render_offline(&song, &opts).unwrap();
+		assert!(reference.left.iter().any(|v| v.abs() > 0.01));
+		let wet = bus.id;
+		song.tracks.push(bus);
+		// An unrelated channel playing in parallel must not leak into either tap.
+		let mut other = Track::new("Other", TrackKind::Instrument)
+			.with_instrument(Device::builtin("poly_synth", "Synth"));
+		other.clips.push(
+			Clip::midi("D", Tick::ZERO, Tick::from_beats(4.0)).with_notes([Note::new(
+				62,
+				Tick::from_beats(1.0),
+				Tick::from_beats(2.0),
+				1.0,
+			)]),
+		);
+		song.tracks.push(other);
+		song.master.volume_db = -60.0;
+		let gain = cadenza_core::db_to_gain(-9.);
+		for (ids, scale) in [
+			(vec![dry], 1.),
+			(vec![wet], gain),
+			(vec![dry, wet], 1. + gain),
+		] {
+			let tap = render_channels_offline(&song, &opts, &ids).unwrap();
+			assert_eq!(tap.len(), 22_050);
+			for (actual, expected) in tap
+				.left
+				.iter()
+				.chain(&tap.right)
+				.zip(reference.left.iter().chain(&reference.right))
+			{
+				assert!((actual - expected * scale).abs() < 1e-5);
+			}
+		}
+		for ids in [vec![], vec![dry, dry], vec![TrackId::new()]] {
+			assert!(render_channels_offline(&song, &opts, &ids).is_err());
+		}
+	}
+
+	#[test]
+	fn reference_frames_are_in_output_samples_and_never_padded() {
+		let temp = tempfile::tempdir().unwrap();
+		let path = temp.path().join("ref.wav");
+		let mut writer = hound::WavWriter::create(
+			&path,
+			hound::WavSpec {
+				channels: 1,
+				sample_rate: 22_050,
+				bits_per_sample: 16,
+				sample_format: hound::SampleFormat::Int,
+			},
+		)
+		.unwrap();
+		for i in 0..22_050 {
+			writer
+				.write_sample(if i < 11_025 { 0i16 } else { 8192i16 })
+				.unwrap();
+		}
+		writer.finalize().unwrap();
+		let excerpt = render_file_range(&path, 44_100, 24_000..42_000).unwrap();
+		assert_eq!(excerpt.len(), 18_000);
+		assert_eq!(excerpt.left, excerpt.right);
+		assert!(excerpt.left.iter().all(|v| (v - 0.25).abs() < 1e-3));
+		assert!(render_file_range(&path, 44_100, 0..44_101).is_err());
+		assert!(render_file_range(&path, 44_100, 2..2).is_err());
+	}
 }

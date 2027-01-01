@@ -5,8 +5,9 @@
 //! [`types`] to any [`provider::LlmProvider`]. The first backend is OpenRouter
 //! ([`openrouter`], OpenAI-compatible Chat Completions). Tools are dispatched in-process
 //! through [`cadenza_mcp::CadenzaServer::call_tool_json`] behind a file-system policy
-//! ([`tools`]), spending is capped by [`budget`], and every session leaves a JSONL audit
-//! trail ([`transcript`]).
+//! ([`tools`]). In the live editor [`codex`] can instead manage its own turns and
+//! conversation. The local spending cap ([`budget`]) applies to Chat Completions.
+//! Every session leaves a JSONL audit trail ([`transcript`]).
 //!
 //! Two modes: [`Agent`] composes a song from a brief into a folder (`cadenza compose`);
 //! [`SessionAgent`] is the in-app producer, a conversation that edits the project the
@@ -15,9 +16,11 @@
 pub mod agent;
 pub mod budget;
 pub mod cancel;
+pub mod codex;
 pub mod config;
 pub mod error;
 pub mod http;
+pub mod listen;
 pub mod observer;
 pub mod openrouter;
 pub mod prompt;
@@ -37,6 +40,6 @@ pub use openrouter::{OpenRouterConfig, OpenRouterProvider};
 pub use prompt::{AppContext, EngineerBrief, TuningBrief};
 pub use provider::LlmProvider;
 pub use session::{
-	ENGINEER_UNDO_LABEL, EXPLAIN_TOOLS, RequestOutcome, RequestStatus, SessionAgent, SessionConfig,
-	TUNING_UNDO_LABEL,
+	ENGINEER_UNDO_LABEL, EXPLAIN_TOOLS, RequestOutcome, RequestStatus, SessionAgent,
+	SessionBackend, SessionConfig, TUNING_UNDO_LABEL,
 };

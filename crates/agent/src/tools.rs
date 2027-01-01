@@ -1,6 +1,5 @@
-//! Bridge from model tool calls to the in-process Agent DAW tools, behind the session's
-//! policies: every file path is confined to the output folder, third-party plugins can be
-//! switched off, and headless-useless tools (audio playback) are not offered.
+//! Bridge from model tool calls to the in-process Agent DAW tools. Session policy limits
+//! model-supplied file paths, third-party plugin operations and access to the transport.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -15,8 +14,28 @@ const HIDDEN_TOOLS: &[&str] = &["play", "stop", "transport_status", "restart_plu
 /// Also hidden when working on the user's open project: replacing the document would
 /// throw away the user's work and its undo history.
 pub const SESSION_HIDDEN_TOOLS: &[&str] = &["new_project", "open_project"];
+/// The isolated live editor leaves saving and project-wide file operations to the GUI.
+/// Preset tools read the global user library even for factory presets. Built-in factory
+/// sounds are still available via get_device_info and create_track / insert_device.
+pub const ISOLATED_HIDDEN_TOOLS: &[&str] = &[
+	"new_project",
+	"open_project",
+	"save_project",
+	"scan_plugins",
+	"capture_plugin_state",
+	"relink_plugins",
+	"list_presets",
+	"load_preset",
+	"save_preset",
+	"collect_files",
+	"relink_files",
+	"pack_project",
+	// These jobs generate additional output paths outside the bridge's path checks.
+	"freeze_track",
+	"export_stems",
+];
 /// Tools that only exist to work with third-party plugins.
-const PLUGIN_TOOLS: &[&str] = &["scan_plugins"];
+const PLUGIN_TOOLS: &[&str] = &["scan_plugins", "capture_plugin_state", "relink_plugins"];
 /// Tools that never change the project (they don't invalidate an earlier save/render).
 const READ_ONLY_TOOLS: &[&str] = &[
 	"get_project",
@@ -52,12 +71,22 @@ const MIDI_EXTENSIONS: &[&str] = &["mid", "midi"];
 pub use cadenza_core::paths::real_path;
 use cadenza_model::files::PROJECT_EXTENSION;
 
-/// A drive-relative (`C:file`) or `..` component: never inside the session folder. An
-/// absolute path's drive prefix is fine (it is checked against the root).
+/// A live editor project must never grant the entire volume, home directory
+/// or a parent of the home directory to file tools. Pass the canonical root.
+pub fn broad_project_root(root: &Path) -> bool {
+	root.parent().is_none()
+		|| cadenza_core::paths::home_dir()
+			.is_some_and(|home| real_path(&home).unwrap_or(home).starts_with(root))
+}
+
+/// Reject parent components, drive-relative paths and Windows alternate streams.
+/// An absolute path's drive prefix is checked against the root.
 fn escapes(raw: &Path) -> bool {
 	raw.components().any(|c| match c {
 		Component::ParentDir => true,
 		Component::Prefix(_) => !raw.is_absolute(),
+		#[cfg(windows)]
+		Component::Normal(name) => name.to_string_lossy().contains(':'),
 		_ => false,
 	})
 }
@@ -68,8 +97,8 @@ pub struct PathPolicy {
 	root: PathBuf,
 	default_project: PathBuf,
 	default_wav: PathBuf,
-	/// Files outside the root the session may read (the user's reference track).
-	extra_reads: Vec<PathBuf>,
+	/// User-selected reference paths and their canonical targets.
+	extra_reads: Vec<(PathBuf, PathBuf)>,
 }
 
 impl PathPolicy {
@@ -141,16 +170,36 @@ impl PathPolicy {
 				.join(", ");
 			return Err(format!("path '{raw}' must end in one of: {list}"));
 		}
-		let parent = path.parent().ok_or_else(outside)?;
-		std::fs::create_dir_all(parent).map_err(|e| format!("cannot create folder: {e}"))?;
-		let real_parent = real_path(parent).map_err(|e| format!("cannot resolve folder: {e}"))?;
-		if !real_parent.starts_with(&self.root) {
-			return Err(outside());
-		}
+		let parent = self.create_inside(path.parent().ok_or_else(outside)?)?;
+		let path = parent.join(path.file_name().ok_or_else(outside)?);
 		if path.is_symlink() {
 			return Err(outside());
 		}
 		Ok(path)
+	}
+
+	/// Check each existing ancestor before creating anything below it. Creating the
+	/// whole tree first would already write through a link by the time we reject it.
+	fn create_inside(&self, path: &Path) -> Result<PathBuf, String> {
+		let outside = || format!("folder '{}' is outside the session folder", path.display());
+		let relative = path.strip_prefix(&self.root).map_err(|_| outside())?;
+		let mut dir = real_path(&self.root).map_err(|e| format!("cannot resolve folder: {e}"))?;
+		if dir != self.root || escapes(relative) {
+			return Err(outside());
+		}
+		for component in relative.components() {
+			dir.push(component);
+			if let Err(e) = std::fs::create_dir(&dir)
+				&& e.kind() != std::io::ErrorKind::AlreadyExists
+			{
+				return Err(format!("cannot create folder: {e}"));
+			}
+			dir = real_path(&dir).map_err(|e| format!("cannot resolve folder: {e}"))?;
+			if !dir.starts_with(&self.root) || !dir.is_dir() {
+				return Err(outside());
+			}
+		}
+		Ok(dir)
 	}
 }
 
@@ -185,26 +234,29 @@ impl PathPolicy {
 		} else {
 			self.root.join(raw_path)
 		};
-		let lexically_inside = joined.starts_with(&self.root) && !escapes(raw_path);
-		if lexically_inside {
-			std::fs::create_dir_all(&joined).map_err(|e| format!("cannot create folder: {e}"))?;
-		}
-		self.resolve_dir(raw)
+		self.create_inside(&joined)
 	}
 
 	/// Lets the session read `path` although it lies outside the root (a reference track
 	/// the user chose). Ignored when it does not exist.
 	pub fn allow_read(&mut self, path: &Path) {
 		if let Ok(real) = real_path(path) {
-			self.extra_reads.push(real);
+			self.extra_reads.push((path.to_owned(), real));
 		}
 	}
 
 	/// An existing file to read: one allowed with [`PathPolicy::allow_read`], else a file in
 	/// the session folder with one of `extensions`.
 	pub fn resolve_read(&self, raw: &str, extensions: &[&str]) -> Result<PathBuf, String> {
-		if let Ok(real) = real_path(Path::new(raw.trim()))
-			&& self.extra_reads.contains(&real)
+		// Avoid probing arbitrary model-supplied paths (including network shares)
+		// before checking whether the user selected them.
+		let candidate = Path::new(raw.trim());
+		if let Some((_, target)) = self
+			.extra_reads
+			.iter()
+			.find(|(selected, real)| candidate == selected || candidate == real)
+			&& let Ok(real) = real_path(candidate)
+			&& &real == target
 		{
 			return Ok(real);
 		}
@@ -221,8 +273,11 @@ impl PathPolicy {
 		let extensions = cadenza_mcp::tools::audio::AUDIO_EXTENSIONS;
 		let candidate = Path::new(raw.trim());
 		if candidate.is_absolute()
-			&& let (Ok(real), Ok(factory)) = (real_path(candidate), real_path(factory))
-			&& real.starts_with(&factory)
+			&& !escapes(candidate)
+			&& let Ok(root) = real_path(factory)
+			&& (candidate.starts_with(factory) || candidate.starts_with(&root))
+			&& let Ok(real) = real_path(candidate)
+			&& real.starts_with(root)
 		{
 			return Ok(real);
 		}
@@ -313,6 +368,12 @@ impl ToolBridge {
 		&self.specs
 	}
 
+	pub(crate) fn add_session_tool(&mut self, spec: ToolSpec) {
+		if let Err(index) = self.specs.binary_search_by(|s| s.name.cmp(&spec.name)) {
+			self.specs.insert(index, spec);
+		}
+	}
+
 	pub fn policy(&self) -> &PathPolicy {
 		&self.policy
 	}
@@ -323,19 +384,33 @@ impl ToolBridge {
 
 	/// Validates, rewrites (paths) and dispatches one call.
 	pub async fn call(&self, call: &ToolCall) -> ToolOutcome {
-		let args = match parse_arguments(&call.arguments) {
-			Ok(args) => args,
-			Err(message) => return self.error(message),
-		};
-		let args = match self.apply_policy(&call.name, args) {
-			Ok(args) => args,
-			Err(message) => return self.error(message),
-		};
-		self.dispatch(&call.name, args).await
+		self.call_with_result(call).await.0
 	}
 
-	/// Dispatches a call the harness itself makes (already policy-conformant).
+	/// Keep the original MCP value until observers have seen it. The model's
+	/// size-limited text can end mid-JSON.
+	pub(crate) async fn call_with_result(&self, call: &ToolCall) -> (ToolOutcome, Option<Value>) {
+		let args = match parse_arguments(&call.arguments) {
+			Ok(args) => args,
+			Err(message) => return (self.error(message), None),
+		};
+		self.dispatch_with_result(&call.name, args).await
+	}
+
+	/// Also apply policy to the harness's automatic final save and render.
 	pub async fn dispatch(&self, name: &str, args: Value) -> ToolOutcome {
+		self.dispatch_with_result(name, args).await.0
+	}
+
+	pub(crate) async fn dispatch_with_result(
+		&self,
+		name: &str,
+		args: Value,
+	) -> (ToolOutcome, Option<Value>) {
+		let args = match self.apply_policy(name, args) {
+			Ok(args) => args,
+			Err(message) => return (self.error(message), None),
+		};
 		let path_arg = args.get("path").and_then(Value::as_str).map(PathBuf::from);
 		match self.server.call_tool_json(name, args).await {
 			Ok(value) => {
@@ -348,19 +423,21 @@ impl ToolBridge {
 					_ if READ_ONLY_TOOLS.contains(&name) => Effect::None,
 					_ => Effect::Mutated,
 				};
+				let content = compact(&value);
 				let summary = match &effect {
 					Effect::Rendered { summary, .. } => summary.clone(),
 					_ if name == "analyze_mix" => loudness_summary(&value),
-					_ => crate::observer::clip(&compact(&value), 140),
+					_ => crate::observer::clip(&content, 140),
 				};
-				ToolOutcome {
-					content: self.truncate(compact(&value)),
+				let outcome = ToolOutcome {
+					content: self.truncate(content),
 					is_error: false,
 					effect,
 					summary,
-				}
+				};
+				(outcome, Some(value))
 			}
-			Err(message) => self.error(message),
+			Err(message) => (self.error(message), None),
 		}
 	}
 
@@ -390,32 +467,109 @@ impl ToolBridge {
 		)
 	}
 
+	fn restrict_plugins(&self, name: &str, args: &mut Value) -> Result<(), String> {
+		// MCP trims device IDs and resolves bare catalog IDs too. Require a recognized
+		// built-in at each selector, including the nested instrument specification.
+		let spec = match name {
+			"create_track" => args.get("instrument").filter(|v| !v.is_null()),
+			"insert_device" | "get_device_info" => Some(&*args),
+			_ => None,
+		};
+		let device = spec
+			.map(|s| {
+				s.get("device")
+					.and_then(Value::as_str)
+					.ok_or("missing 'device'")
+			})
+			.transpose()?;
+		if let Some(id) = device
+			.filter(|id| cadenza_mcp::convert::needs_catalog(id))
+			.or_else(|| find_plugin_id(args))
+		{
+			return Err(format!(
+				"third-party plugins are disabled for this session ('{id}'); use built-in \
+				 devices from list_devices"
+			));
+		}
+		match name {
+			"list_devices" => args["source"] = Value::String("builtin".into()),
+			"save_project" => args["capture_plugin_states"] = Value::Bool(false),
+			_ => {}
+		}
+		// Offline renders instantiate the project's plugins. Ordinary edits on the
+		// same song stay available unless they target a plugin instance directly.
+		let shared = self.server.shared_session();
+		let session = || shared.lock().unwrap_or_else(|e| e.into_inner());
+		let is_plugin = |track, device| {
+			cadenza_mcp::convert::is_plugin_device(session().document().project(), track, device)
+		};
+		let uses_plugin = match name {
+			"render"
+			| "export_stems"
+			| "freeze_track"
+			| "analyze_mix"
+			| "analyze_track"
+			| "compare_to_reference"
+			| "match_eq" => cadenza_mcp::session::uses_plugins(session().document().project()),
+			"list_presets" | "load_preset" | "save_preset" | "remove_device"
+			| "set_device_params" | "set_bypass" | "set_sidechain" | "set_midi_input" => {
+				let track = serde_json::from_value(args["track_id"].clone())
+					.map_err(|_| "invalid 'track_id'")?;
+				let device = serde_json::from_value(args["device_id"].clone())
+					.map_err(|_| "invalid 'device_id'")?;
+				is_plugin(track, device)
+			}
+			"set_param" | "set_automation" => {
+				let address: cadenza_core::ParamAddress =
+					serde_json::from_value(args["address"].clone())
+						.map_err(|_| "invalid parameter address")?;
+				matches!(address.target, cadenza_core::ParamTarget::Device { device, .. }
+					if is_plugin(address.track, device))
+			}
+			"set_output_routes" => {
+				let track = serde_json::from_value(args["track_id"].clone())
+					.map_err(|_| "invalid 'track_id'")?;
+				session()
+					.document()
+					.project()
+					.track(track)
+					.and_then(|t| t.instrument.as_ref())
+					.is_some_and(|d| d.is_plugin())
+			}
+			_ => false,
+		};
+		if uses_plugin {
+			return Err(format!(
+				"'{name}' would use a third-party device in this project; plugins are disabled for this session"
+			));
+		}
+		Ok(())
+	}
+
 	fn apply_policy(&self, name: &str, mut args: Value) -> Result<Value, String> {
 		if !offered(name, self.allow_plugins) || self.hidden.contains(&name) {
 			return Err(format!(
 				"tool '{name}' is not available in this session; use the tools you were given"
 			));
 		}
-		if !self.allow_plugins {
-			if let Some(id) = find_plugin_id(&args) {
-				return Err(format!(
-					"third-party plugins are disabled for this session ('{id}'); use built-in \
-					 devices from list_devices"
-				));
-			}
-			if name == "list_devices" {
-				args["source"] = Value::String("builtin".into());
-			}
+		if args.is_null() {
+			args = Value::Object(Map::new());
+		} else if !args.is_object() {
+			return Err("tool arguments must be a JSON object".into());
 		}
-		let obj = args
-			.as_object_mut()
-			.expect("parse_arguments returns objects");
+		if !self.allow_plugins {
+			self.restrict_plugins(name, &mut args)?;
+		}
+		let obj = args.as_object_mut().expect("checked above");
 		match name {
 			"save_project" => {
-				let path = match obj.get("path").and_then(Value::as_str) {
-					Some(raw) => self.policy.resolve(raw, PROJECT_EXTENSION)?,
-					None => self.policy.default_project.clone(),
-				};
+				let raw = obj.get("path").and_then(Value::as_str).unwrap_or(
+					self.policy
+						.default_project()
+						.to_str()
+						.ok_or("invalid project path")?,
+				);
+				let path = self.policy.resolve(raw, PROJECT_EXTENSION)?;
 				obj.insert("path".into(), path_value(&path));
 			}
 			"open_project" => {
@@ -427,10 +581,28 @@ impl ToolBridge {
 				obj.insert("path".into(), path_value(&path));
 			}
 			"render" => {
-				let path = match obj.get("path").and_then(Value::as_str) {
-					Some(raw) => self.policy.resolve_any(raw, RENDER_EXTENSIONS)?,
-					None => self.policy.default_wav.clone(),
-				};
+				let raw = obj.get("path").and_then(Value::as_str).unwrap_or(
+					self.policy
+						.default_wav()
+						.to_str()
+						.ok_or("invalid render path")?,
+				);
+				let path = self.policy.resolve_any(raw, RENDER_EXTENSIONS)?;
+				// The engine sanitizes the stem and uses a lowercase extension. Check
+				// the file it will actually open as well as the requested path.
+				let stem = path
+					.file_stem()
+					.and_then(|s| s.to_str())
+					.ok_or("invalid render name")?;
+				let stem = cadenza_model::files::sanitize_file_name(stem);
+				let ext = path
+					.extension()
+					.and_then(|e| e.to_str())
+					.expect("validated extension");
+				let output = path.with_file_name(format!("{stem}.{}", ext.to_ascii_lowercase()));
+				if output.is_symlink() {
+					return Err("render output is a symbolic link".into());
+				}
 				obj.insert("path".into(), path_value(&path));
 			}
 			// Audio/MIDI files are read from and written to the session folder only.
@@ -570,9 +742,13 @@ fn parse_arguments(raw: &str) -> Result<Value, String> {
 	}
 }
 
-fn find_plugin_id(value: &Value) -> Option<String> {
+fn find_plugin_id(value: &Value) -> Option<&str> {
 	match value {
-		Value::String(s) if s.starts_with("clap:") || s.starts_with("vst3:") => Some(s.clone()),
+		Value::String(s)
+			if s.trim_start().starts_with("clap:") || s.trim_start().starts_with("vst3:") =>
+		{
+			Some(s)
+		}
 		Value::Array(items) => items.iter().find_map(find_plugin_id),
 		Value::Object(map) => map.values().find_map(find_plugin_id),
 		_ => None,
@@ -764,6 +940,48 @@ mod tests {
 		let outside = tempfile::tempdir().unwrap();
 		std::os::unix::fs::symlink(outside.path(), dir.path().join("link")).unwrap();
 		assert!(policy.resolve("link/x.wav", "wav").is_err());
+		assert!(policy.resolve("link/new/track.wav", "wav").is_err());
+		assert!(policy.resolve_dir_create("link/new/stems").is_err());
+		assert!(!outside.path().join("new").exists());
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn an_allowed_reference_link_must_still_point_to_the_chosen_file() {
+		let (mut policy, _dir) = policy();
+		let outside = tempfile::tempdir().unwrap();
+		let reference = outside.path().join("ref.wav");
+		let link = outside.path().join("chosen.wav");
+		let selected = link.to_str().unwrap();
+		std::fs::write(&reference, b"ref").unwrap();
+		std::os::unix::fs::symlink(&reference, &link).unwrap();
+		policy.allow_read(&link);
+		assert_eq!(
+			policy.resolve_read(selected, &["wav"]).unwrap(),
+			real_path(&reference).unwrap()
+		);
+		std::fs::remove_file(&link).unwrap();
+		std::fs::write(&link, b"different").unwrap();
+		assert!(policy.resolve_read(selected, &["wav"]).is_err());
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn default_and_sanitized_outputs_cannot_follow_links() {
+		let (policy, _dir) = policy();
+		let outside = tempfile::tempdir().unwrap();
+		for path in [policy.default_project(), policy.default_wav()] {
+			std::os::unix::fs::symlink(outside.path().join("target"), path).unwrap();
+		}
+		let bridge = ToolBridge::new(CadenzaServer::new(), policy, false, 10_000);
+		assert!(bridge.apply_policy("save_project", json!({})).is_err());
+		assert!(bridge.apply_policy("render", json!({})).is_err());
+		// The engine turns this into song.wav.
+		assert!(
+			bridge
+				.apply_policy("render", json!({"path": ".song.WAV"}))
+				.is_err()
+		);
 	}
 
 	#[test]
@@ -851,6 +1069,184 @@ mod tests {
 	}
 
 	#[test]
+	fn isolated_bridge_hides_unsafe_tools_and_refuses_direct_requests() {
+		let (policy, _dir) = policy();
+		let bridge = ToolBridge::with_hidden(
+			CadenzaServer::new(),
+			policy,
+			false,
+			10_000,
+			ISOLATED_HIDDEN_TOOLS,
+		);
+		let offered = |name| bridge.specs().iter().any(|s| s.name == name);
+		for &name in SESSION_HIDDEN_TOOLS
+			.iter()
+			.chain(PLUGIN_TOOLS)
+			.chain(ISOLATED_HIDDEN_TOOLS)
+		{
+			assert!(!offered(name), "{name}");
+			let err = bridge.apply_policy(name, json!({})).unwrap_err();
+			assert!(err.contains("not available"), "{name}");
+		}
+		for name in [
+			"get_project",
+			"get_device_info",
+			"create_track",
+			"insert_device",
+			"add_notes",
+			"analyze_mix",
+			"render",
+			"export_midi",
+		] {
+			assert!(offered(name), "{name}");
+		}
+	}
+
+	#[test]
+	fn disabled_plugins_require_recognized_builtin_selectors() {
+		let (policy, _dir) = policy();
+		let bridge = ToolBridge::new(CadenzaServer::new(), policy.clone(), false, 10_000);
+		let check = |name, args| bridge.apply_policy(name, args);
+		for id in [
+			"org.example.synth",
+			"  clap:org.example.synth",
+			"\tvst3:abc",
+			"ABCDEF012345",
+		] {
+			for name in ["get_device_info", "insert_device", "create_track"] {
+				let spec = json!({"device": id});
+				let args = if name == "create_track" {
+					json!({"instrument": spec})
+				} else {
+					spec
+				};
+				let err = check(name, args).unwrap_err();
+				assert!(err.contains("plugins are disabled"), "{name} {id}: {err}");
+			}
+		}
+		let malformed = json!({"instrument":["org.example.synth", {}]});
+		assert!(check("create_track", malformed).is_err());
+		let synth = json!({"instrument":{"device":"poly_synth","preset":"Sub Bass"}});
+		assert!(check("create_track", synth).is_ok());
+		assert!(check("create_track", json!({"kind":"audio"})).is_ok());
+		assert!(check("insert_device", json!({"device":" eq "})).is_ok());
+		let list = check("list_devices", json!({"source":"all"})).unwrap();
+		assert_eq!(list["source"], "builtin");
+		let enabled = ToolBridge::new(CadenzaServer::new(), policy, true, 10_000);
+		let plugin = json!({"device":"clap:org.example.fx"});
+		assert!(enabled.apply_policy("insert_device", plugin).is_ok());
+		let save = enabled.apply_policy("save_project", json!({})).unwrap();
+		assert!(save.get("capture_plugin_states").is_none());
+	}
+
+	#[tokio::test]
+	async fn disabled_plugins_check_the_live_document_and_skip_state_capture() {
+		use cadenza_model::{Device, DeviceKind, Document, Project, Track, TrackKind};
+		let (policy, dir) = policy();
+		let session =
+			cadenza_mcp::Session::with_plugin_cache(dir.path().join("cache")).into_shared();
+		let isolated = ToolBridge::with_hidden(
+			CadenzaServer::with_shared_session(session.clone()),
+			policy.clone(),
+			false,
+			10_000,
+			ISOLATED_HIDDEN_TOOLS,
+		);
+		let bridge = ToolBridge::new(
+			CadenzaServer::with_shared_session(session.clone()),
+			policy,
+			false,
+			10_000,
+		);
+		assert!(bridge.apply_policy("render", json!({})).is_ok());
+		let mut project = Project::new("Live");
+		let mut plugin = Device::builtin("eq", "Effect");
+		plugin.kind = DeviceKind::Clap {
+			plugin_id: "org.example.fx".into(),
+			path: dir.path().join("fixture.clap"),
+		};
+		let id = plugin.id;
+		project.master.inserts.push(plugin);
+		let synth = Device::builtin("poly_synth", "Synth");
+		let builtin = synth.id;
+		let track = Track::new("Keys", TrackKind::Instrument).with_instrument(synth);
+		let keys = track.id;
+		project.tracks.push(track);
+		let mut instrument = Device::builtin("poly_synth", "External");
+		instrument.kind = DeviceKind::Vst3 {
+			class_id: "fixture".into(),
+			path: dir.path().join("fixture.vst3"),
+		};
+		let track = Track::new("External", TrackKind::Instrument).with_instrument(instrument);
+		let external = track.id;
+		project.tracks.push(track);
+		session.lock().unwrap().reset(Document::new(project), None);
+		let blocked = |name, args| {
+			let err = bridge.apply_policy(name, args).unwrap_err();
+			assert!(err.contains("plugins are disabled"), "{name}: {err}");
+		};
+		for name in [
+			"render",
+			"analyze_mix",
+			"analyze_track",
+			"compare_to_reference",
+			"match_eq",
+			"export_stems",
+			"freeze_track",
+		] {
+			blocked(name, json!({}));
+		}
+		for name in [
+			"list_presets",
+			"save_preset",
+			"load_preset",
+			"set_device_params",
+			"set_bypass",
+		] {
+			blocked(name, json!({"device_id": id}));
+		}
+		for name in ["set_param", "set_automation"] {
+			blocked(name, json!({"address": format!("master/device/{id}/gain")}));
+		}
+		blocked(
+			"set_output_routes",
+			json!({"track_id":external,"routes":[]}),
+		);
+		for (name, args) in [
+			("add_marker", json!({"name":"Intro","beat":0})),
+			("set_channel", json!({"track_id":keys,"volume_db":-3.0})),
+			(
+				"add_midi_clip",
+				json!({"track_id":keys,"start_beat":0,"length_beats":4}),
+			),
+			("set_param", json!({"address":"master/volume","value":-1.0})),
+			(
+				"set_bypass",
+				json!({"track_id":keys,"device_id":builtin,"bypass":true}),
+			),
+		] {
+			let result = isolated
+				.call(&ToolCall {
+					id: name.into(),
+					name: name.into(),
+					arguments: args.to_string(),
+				})
+				.await;
+			assert!(!result.is_error, "{name}: {}", result.content);
+		}
+		assert!(bridge.apply_policy("get_project", json!({})).is_ok());
+		for args in [json!({}), json!({"capture_plugin_states": true})] {
+			assert_eq!(
+				bridge.apply_policy("save_project", args).unwrap()["capture_plugin_states"],
+				false
+			);
+		}
+		let saved = bridge.dispatch("save_project", json!({})).await;
+		assert!(!saved.is_error, "{}", saved.content);
+		assert!(!saved.content.contains("captured_plugin_states"));
+	}
+
+	#[test]
 	fn schemas_lose_refs_and_nonstandard_formats() {
 		let schema = json!({
 			"$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -894,7 +1290,7 @@ mod tests {
 	#[test]
 	fn plugin_ids_are_found_anywhere_in_arguments() {
 		assert_eq!(
-			find_plugin_id(&json!({"instrument": {"device": "clap:org.surge"}})).as_deref(),
+			find_plugin_id(&json!({"instrument": {"device": "clap:org.surge"}})),
 			Some("clap:org.surge")
 		);
 		assert_eq!(find_plugin_id(&json!({"device": "poly_synth"})), None);

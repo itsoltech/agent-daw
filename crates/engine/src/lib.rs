@@ -75,8 +75,8 @@ pub use record::{
 };
 pub use render::{
 	DetailedMix, EXPORT_EXTENSIONS, MP3_SUPPORTED, RenderOptions, StereoBuffer, TrackDetail,
-	analyze_mix, analyze_mix_detailed, export_options_for_path, render_offline, render_to_file,
-	render_to_wav,
+	analyze_mix, analyze_mix_detailed, export_options_for_path, render_channels_offline,
+	render_file_range, render_offline, render_to_file, render_to_wav,
 };
 pub use samples::{auto_zone, detect_root};
 

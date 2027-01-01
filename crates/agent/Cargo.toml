@@ -10,6 +10,9 @@ publish.workspace = true
 cadenza-core.workspace = true
 cadenza-mcp.workspace = true
 cadenza-model.workspace = true
+cadenza-engine.workspace = true
+base64.workspace = true
+hound.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -17,6 +20,4 @@ tokio.workspace = true
 reqwest.workspace = true
 futures-util.workspace = true
 async-trait.workspace = true
-
-[dev-dependencies]
 tempfile.workspace = true

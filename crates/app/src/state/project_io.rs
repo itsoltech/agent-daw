@@ -104,6 +104,7 @@ impl AppState {
 	/// with their own state folder).
 	pub fn enable_safety(&mut self, state_dir: PathBuf) {
 		self.safety.enabled = true;
+		self.enable_producer(state_dir.join("producer"));
 		self.safety.state_dir = state_dir;
 		self.take_lock();
 	}
@@ -155,6 +156,7 @@ impl AppState {
 
 	/// The app is quitting.
 	pub fn shutdown(&mut self) {
+		self.ai.flush_chat();
 		self.close_files();
 	}
 
@@ -193,8 +195,13 @@ impl AppState {
 		self.safety.autosaver.written(self.session_key);
 		let project = self.project().clone();
 		let dir = self.autosave_dir();
+		let token = self.path.is_none().then(|| self.producer_token());
 		self.files_jobs.autosave = Some(Job::spawn("autosave", None, move || {
-			safety::write_autosave(&dir, &project, policy.keep, SystemTime::now())
+			let saved = safety::write_autosave(&dir, &project, policy.keep, SystemTime::now())?;
+			if let Some(token) = token {
+				let _ = std::fs::write(dir.join("producer-id"), token);
+			}
+			Ok(saved)
 		}));
 	}
 
@@ -237,6 +244,12 @@ impl AppState {
 				self.stop();
 				self.close_files();
 				self.load_document(Document::new(project), r.project.clone());
+				if self.path.is_none()
+					&& let Some(dir) = &r.cleanup
+					&& let Ok(token) = std::fs::read_to_string(dir.join("producer-id"))
+				{
+					self.producer_project(Some(token));
+				}
 				self.reset_view();
 				self.session().mark_unsaved();
 				self.sync_session(true);
@@ -365,6 +378,7 @@ impl AppState {
 			}
 		}
 		if was.as_deref() != Some(path.as_path()) {
+			self.producer_saved_as();
 			self.take_lock();
 			self.export.reset_project();
 			let layout = ProjectLayout::new(&path);

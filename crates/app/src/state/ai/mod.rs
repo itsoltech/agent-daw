@@ -11,14 +11,25 @@
 //! inside the group would make "undo the AI request" undo user work too, and queueing
 //! arbitrary gestures against a project that changes underneath them is fragile.
 
+pub mod archive;
+pub mod assets;
+pub mod checkpoint;
+mod job;
 pub mod markdown;
+#[cfg(test)]
+mod projects;
+#[cfg(test)]
+mod scenarios;
 pub mod secrets;
 pub mod settings;
+pub(crate) mod targets;
+pub mod work;
 pub mod worker;
 
 use crate::i18n::{tr, trf};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use cadenza_agent::{AppContext, CancelToken, EngineerBrief, RequestStatus, TuningBrief};
@@ -26,11 +37,11 @@ use cadenza_mcp::SharedSession;
 
 use crate::audio::Waker;
 use secrets::{KeySource, SecretStore, SystemSecretStore};
-use settings::AiSettings;
+use settings::{AiSettings, ProviderKind};
 use worker::{Event, Finished, ProviderFactory, Worker, WorkerSetup};
 
 /// One row of the chat.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum ChatItem {
 	User(String),
 	Assistant {
@@ -44,9 +55,13 @@ pub enum ChatItem {
 	Tool {
 		name: String,
 		args: String,
+		/// Target labels and names before the tool edited the project.
+		targets: Vec<(String, String)>,
 		/// `None` while running.
 		ok: Option<bool>,
 		summary: String,
+		/// Compact successful MCP JSON when the summary doesn't already contain it.
+		result: Option<String>,
 	},
 	Notice(String),
 	/// A failure the user can act on; `settings` offers the AI settings.
@@ -56,6 +71,7 @@ pub enum ChatItem {
 	},
 	/// End of a request: what it cost and how it ended.
 	Footer {
+		provider: ProviderKind,
 		status: String,
 		cost_usd: f64,
 		estimated: bool,
@@ -67,6 +83,7 @@ pub enum ChatItem {
 /// The request in flight.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Running {
+	pub provider: ProviderKind,
 	pub request: String,
 	pub started: Instant,
 	pub cost_usd: f64,
@@ -76,7 +93,11 @@ pub struct Running {
 }
 
 pub struct AiChat {
+	pub work: work::Work,
+	storage: work::Storage,
 	pub settings: AiSettings,
+	/// Shared with the active Codex session so a decision affects pending audio requests.
+	pub listening: cadenza_agent::listen::AudioAccess,
 	pub items: Vec<ChatItem>,
 	/// The input box.
 	pub input: String,
@@ -91,6 +112,7 @@ pub struct AiChat {
 	pub settings_open: bool,
 	/// A key typed into the settings dialog (cleared once handed to the worker).
 	pub key_input: String,
+	conversation_id: u64,
 	session_dir: PathBuf,
 	env_dir: PathBuf,
 	worker: Option<Worker>,
@@ -104,6 +126,11 @@ pub struct AiChat {
 /// Linux; see [`cadenza_core::paths`]).
 pub fn sessions_dir() -> PathBuf {
 	cadenza_core::paths::state_dir().join("sessions")
+}
+
+fn next_conversation_id() -> u64 {
+	static NEXT: AtomicU64 = AtomicU64::new(1);
+	NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 impl AiChat {
@@ -132,7 +159,10 @@ impl AiChat {
 		waker: Option<Waker>,
 	) -> Self {
 		Self {
+			work: work::Work::new(),
+			storage: work::Storage::default(),
 			settings: AiSettings::default(),
+			listening: cadenza_agent::listen::AudioAccess::default(),
 			items: Vec::new(),
 			input: String::new(),
 			total_usd: 0.0,
@@ -141,6 +171,7 @@ impl AiChat {
 			key_message: None,
 			settings_open: false,
 			key_input: String::new(),
+			conversation_id: next_conversation_id(),
 			session_dir,
 			env_dir,
 			worker: None,
@@ -151,8 +182,21 @@ impl AiChat {
 		}
 	}
 
+	/// Only the last completed reply in this conversation may offer follow-ups.
+	pub fn suggestions(&self) -> &[String] {
+		if self.busy() || self.work.paused {
+			return &[];
+		}
+		self.work.suggestions.labels()
+	}
+
 	pub fn busy(&self) -> bool {
 		self.running.is_some()
+	}
+
+	/// Process-local identity for UI state tied to the current conversation.
+	pub(crate) fn conversation_id(&self) -> u64 {
+		self.conversation_id
 	}
 
 	/// This chat session's folder (transcript, files of unsaved projects).
@@ -225,33 +269,58 @@ impl AiChat {
 		&mut self,
 		request: &str,
 		pass: worker::Pass,
-		context: AppContext,
+		mut context: AppContext,
 		session: &SharedSession,
 	) -> bool {
 		let request = request.trim().to_owned();
 		if request.is_empty() || self.busy() {
 			return false;
 		}
+		if self.work.paused && !self.work.continuing {
+			return false;
+		}
+		let job = match self.prepare_job(&request, &pass, &mut context) {
+			Ok(job) => job,
+			Err(e) => {
+				self.work.continuing = false;
+				self.work.notice = Some(e);
+				return false;
+			}
+		};
 		self.cancel.reset();
 		self.items.push(ChatItem::User(request.clone()));
 		self.running = Some(Running {
+			provider: self.settings.provider,
 			request: request.clone(),
 			started: Instant::now(),
 			cost_usd: 0.0,
 			estimated: false,
 			stopping: false,
 		});
+		if !self.persist() {
+			self.running = None;
+			self.work.active = false;
+			self.work.paused = true;
+			self.release_job();
+			return false;
+		}
 		let settings = self.settings.clone();
+		self.listening.set_mode(self.settings.audio_permission);
+		let listening = self.listening.clone();
 		let sent = self.worker(session).send(worker::Command::Run {
+			job: Box::new(job),
 			request,
 			pass,
 			context: Box::new(context),
 			settings,
+			listening,
 		});
 		if !sent {
+			self.worker = None;
 			self.running = None;
+			self.end_job(&RequestStatus::Failed(String::new()));
 			self.items.push(ChatItem::Error {
-				text: tr("The AI thread stopped; restart the app to use the chat.").into(),
+				text: tr("Interrupted. Check the project before resuming.").into(),
 				settings: false,
 			});
 		}
@@ -261,6 +330,7 @@ impl AiChat {
 	/// Stops the running request at the next tool boundary.
 	pub fn stop(&mut self) {
 		if let Some(r) = &mut self.running {
+			self.work.stop();
 			r.stopping = true;
 			self.cancel.cancel();
 		}
@@ -271,10 +341,7 @@ impl AiChat {
 		if self.busy() {
 			return;
 		}
-		self.items.clear();
-		if let Some(w) = &self.worker {
-			w.send(worker::Command::Clear);
-		}
+		self.new_chat();
 	}
 
 	/// Asks the worker where the selected provider's key comes from.
@@ -294,24 +361,52 @@ impl AiChat {
 
 	/// Applies the worker's events to the chat; returns the requests that finished.
 	pub fn poll(&mut self) -> Vec<Finished> {
+		self.draft_changed();
 		let mut finished = Vec::new();
 		let Some(w) = &self.worker else {
 			return finished;
 		};
 		let mut events = Vec::new();
-		while let Some(e) = w.poll() {
-			events.push(e);
+		let disconnected = loop {
+			match w.try_poll() {
+				Ok(e) => events.push(e),
+				Err(std::sync::mpsc::TryRecvError::Disconnected) => break true,
+				Err(std::sync::mpsc::TryRecvError::Empty) => break false,
+			}
+		};
+		if disconnected {
+			self.worker = None;
 		}
 		for event in events {
 			if let Some(f) = self.apply(event) {
 				finished.push(f);
 			}
 		}
+		if disconnected && self.busy() {
+			self.interrupted();
+			let error = tr("Interrupted. Check the project before resuming.").to_owned();
+			if let Some(f) = self.apply(Event::Finished(worker::failure(error))) {
+				finished.push(f);
+			}
+		}
 		finished
+	}
+
+	/// Only rows in the current request can receive updates. Search newest first.
+	fn current_request_rev(&mut self) -> impl Iterator<Item = &mut ChatItem> {
+		self.items
+			.iter_mut()
+			.rev()
+			.take_while(|item| !matches!(item, ChatItem::User(_) | ChatItem::Footer { .. }))
 	}
 
 	fn apply(&mut self, event: Event) -> Option<Finished> {
 		match event {
+			Event::Plan(steps, completed) => {
+				self.work.plan = steps;
+				self.work.completed = completed;
+			}
+			Event::Ledger(ledger) => self.ledger(*ledger),
 			Event::TextDelta(t) => match self.items.last_mut() {
 				Some(ChatItem::Assistant {
 					text,
@@ -334,35 +429,50 @@ impl AiChat {
 			},
 			Event::Thinking(full) => self.finish_streamed(full, true),
 			Event::Text(full) => self.finish_streamed(full, false),
-			Event::ToolCall { name, args } => {
+			Event::ToolCall {
+				name,
+				args,
+				targets,
+			} => {
 				self.close_streams();
 				self.items.push(ChatItem::Tool {
 					name,
 					args,
+					targets,
 					ok: None,
 					summary: String::new(),
+					result: None,
 				});
 			}
-			Event::ToolResult { name, ok, summary } => {
-				let slot = self.items.iter_mut().rev().find_map(|item| match item {
+			Event::ToolResult {
+				name,
+				ok,
+				summary,
+				result,
+			} => {
+				let slot = self.current_request_rev().find_map(|item| match item {
 					ChatItem::Tool {
 						name: n,
 						ok: o @ None,
 						summary: s,
+						result: r,
 						..
-					} if *n == name => Some((o, s)),
+					} if *n == name => Some((o, s, r)),
 					_ => None,
 				});
 				match slot {
-					Some((o, s)) => {
+					Some((o, s, r)) => {
 						*o = Some(ok);
 						*s = summary;
+						*r = result;
 					}
 					None => self.items.push(ChatItem::Tool {
 						name,
 						args: String::new(),
+						targets: Vec::new(),
 						ok: Some(ok),
 						summary,
+						result,
 					}),
 				}
 			}
@@ -396,12 +506,25 @@ impl AiChat {
 					&[("reason", &reason)],
 				)));
 			}
+			Event::Notice(text) if self.work.pausing && text.starts_with("stopped:") => (),
 			Event::Notice(text) => self.items.push(ChatItem::Notice(text)),
 			Event::KeyStatus(source) => self.key_source = Some(source),
 			Event::KeyStored(result) => self.key_message = Some(result),
 			Event::Finished(f) => {
 				self.close_streams();
-				self.running = None;
+				if f.status == RequestStatus::Completed
+					&& self.running.as_ref().is_some_and(|r| !r.stopping)
+					&& f.suggestions
+						.labels()
+						.iter()
+						.all(|s| archive::safe_text(s) == s)
+				{
+					self.work.suggestions = f.suggestions.clone();
+				}
+				let provider = self
+					.running
+					.take()
+					.map_or(self.settings.provider, |r| r.provider);
 				self.total_usd += f.cost_usd;
 				if let Some(text) = &f.error {
 					self.items.push(ChatItem::Error {
@@ -414,6 +537,7 @@ impl AiChat {
 				}
 				let status = match &f.status {
 					RequestStatus::Completed => "done",
+					RequestStatus::Cancelled if self.work.pausing => tr("Paused"),
 					RequestStatus::Cancelled => "stopped",
 					RequestStatus::BudgetExhausted => tr("budget reached"),
 					RequestStatus::MaxTurns => tr("turn limit reached"),
@@ -421,12 +545,14 @@ impl AiChat {
 					RequestStatus::Failed(_) => "failed",
 				};
 				self.items.push(ChatItem::Footer {
+					provider,
 					status: status.into(),
 					cost_usd: f.cost_usd,
 					estimated: f.estimated,
 					total_usd: self.total_usd,
 					undo_label: f.edited.then(|| f.undo_label.clone()),
 				});
+				self.end_job(&f.status);
 				return Some(f);
 			}
 		}
@@ -435,38 +561,31 @@ impl AiChat {
 
 	/// The complete text of a turn replaces what streamed in (or is added if nothing did).
 	fn finish_streamed(&mut self, full: String, thinking: bool) {
-		let pos = self.items.iter().rposition(|item| match item {
+		let slot = self.current_request_rev().find(|item| match item {
 			ChatItem::Thinking { streaming, .. } if thinking => *streaming,
 			ChatItem::Assistant { streaming, .. } if !thinking => *streaming,
 			_ => false,
 		});
-		match pos {
-			Some(i) => {
-				self.items[i] = if thinking {
-					ChatItem::Thinking {
-						text: full,
-						streaming: false,
-					}
-				} else {
-					ChatItem::Assistant {
-						text: full,
-						streaming: false,
-					}
-				}
+		let item = if thinking {
+			ChatItem::Thinking {
+				text: full,
+				streaming: false,
 			}
-			None if thinking => self.items.push(ChatItem::Thinking {
+		} else {
+			ChatItem::Assistant {
 				text: full,
 				streaming: false,
-			}),
-			None => self.items.push(ChatItem::Assistant {
-				text: full,
-				streaming: false,
-			}),
+			}
+		};
+		if let Some(slot) = slot {
+			*slot = item;
+		} else {
+			self.items.push(item);
 		}
 	}
 
 	fn close_streams(&mut self) {
-		for item in &mut self.items {
+		for item in self.current_request_rev() {
 			if let ChatItem::Assistant { streaming, .. } | ChatItem::Thinking { streaming, .. } =
 				item
 			{
@@ -476,46 +595,69 @@ impl AiChat {
 	}
 }
 
-/// Quick requests offered above the input, built from what is selected.
-pub fn quick_actions(
-	project: &cadenza_model::Project,
-	selected_track: Option<cadenza_core::TrackId>,
-	selected_clip: Option<cadenza_core::ClipId>,
-) -> Vec<(String, String)> {
-	let mut out = Vec::new();
-	if let Some(track) = selected_track.and_then(|t| project.track(t)) {
-		match track.kind {
-			cadenza_model::TrackKind::Instrument => {
-				out.push((
-					trf("Bassline for {name}", &[("name", &track.name)]),
-					trf(
-						"Write a bassline for the selected track \"{name}\" that fits the song",
-						&[("name", &track.name)],
-					),
-				));
-			}
-			_ => out.push((
-				trf("Mix {name}", &[("name", &track.name)]),
-				trf(
-					"Improve the mix of the selected track \"{name}\"",
-					&[("name", &track.name)],
-				),
-			)),
-		}
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::state::tests::ai_chat::{chat_state, wait};
+	use cadenza_agent::scripted::ScriptedTurn;
+
+	#[test]
+	fn conversation_id_changes_on_creation_and_only_when_clear_succeeds() {
+		let mut chat = chat_state(vec![ScriptedTurn::text("Done")], 0, true);
+		let state = &mut chat.state;
+		let id = state.ai.conversation_id();
+		let other = AiChat::new(None).conversation_id();
+		assert_ne!(id, other);
+
+		assert!(state.send_ai("Hello"));
+		state.ai.clear();
+		assert_eq!(state.ai.conversation_id(), id);
+		wait(state);
+		assert_eq!(state.ai.conversation_id(), id);
+		state.ai.clear();
+		assert!(state.ai.items.is_empty());
+		assert_ne!(state.ai.conversation_id(), id);
+		assert_ne!(state.ai.conversation_id(), other);
 	}
-	if let Some((_, clip)) = selected_clip.and_then(|c| project.find_clip(c)) {
-		out.push((
-			trf("Vary {name}", &[("name", &clip.name)]),
-			trf(
-				"Write a variation of the selected clip \"{name}\"",
-				&[("name", &clip.name)],
-			),
+
+	#[test]
+	fn events_leave_unfinished_rows_from_previous_requests_alone() {
+		let mut chat = AiChat::new(None);
+		chat.items.push(ChatItem::User("First".into()));
+		chat.apply(Event::ToolCall {
+			name: "get_project".into(),
+			args: "{}".into(),
+			targets: Vec::new(),
+		});
+		chat.apply(Event::TextDelta("Partial".into()));
+		chat.apply(Event::ThinkingDelta("Partial thought".into()));
+		let history = chat.items.clone();
+
+		chat.items.push(ChatItem::User("Second".into()));
+		chat.apply(Event::Text("Answer".into()));
+		chat.apply(Event::ToolResult {
+			name: "get_project".into(),
+			ok: true,
+			summary: "OK".into(),
+			result: Some("{}".into()),
+		});
+		chat.apply(Event::ThinkingDelta("New thought".into()));
+		chat.close_streams();
+		assert_eq!(chat.items[..history.len()], history);
+		assert!(matches!(
+			&chat.items[history.len()..],
+			[
+				ChatItem::User(_),
+				ChatItem::Assistant {
+					streaming: false,
+					..
+				},
+				ChatItem::Tool { ok: Some(true), result: Some(value), .. },
+				ChatItem::Thinking {
+					streaming: false,
+					..
+				},
+			] if value == "{}"
 		));
 	}
-	out.push((tr("Mix the project").into(), tr("Mix the project").into()));
-	out.push((
-		tr("Continue the arrangement").into(),
-		tr("Continue the arrangement: add the next section after the last one").into(),
-	));
-	out
 }

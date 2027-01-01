@@ -90,7 +90,9 @@ pub fn run(args: ComposeArgs) -> Result<()> {
 	let provider = match args.provider {
 		Provider::Openrouter => {
 			let mut config = ProviderConfig::openrouter_from_env(&args.model, &args.api_key_env);
-			let c = config.chat_config_mut();
+			let c = config
+				.chat_config_mut()
+				.context("missing OpenRouter config")?;
 			c.reasoning_effort = match args.reasoning_effort.to_ascii_lowercase().as_str() {
 				"none" | "off" | "" => None,
 				effort @ ("minimal" | "low" | "medium" | "high" | "xhigh") => {

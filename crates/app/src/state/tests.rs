@@ -1041,16 +1041,21 @@ pub(crate) mod ai_chat {
 		let store = MemorySecretStore::default();
 		if with_key {
 			store
-				.set(ProviderKind::OpenRouter.account(), "test-key")
+				.set(ProviderKind::OpenRouter.account().unwrap(), "test-key")
 				.unwrap();
 		}
 		state.ai = AiChat::with_parts(
-			Arc::new(move |_, _| Ok(Box::new(provider.clone()))),
+			Arc::new(move |_| {
+				Ok(cadenza_agent::SessionBackend::Chat(Box::new(
+					provider.clone(),
+				)))
+			}),
 			Arc::new(store),
 			dir.path().join("session"),
 			dir.path().to_path_buf(),
 			None,
 		);
+		state.ai.settings.provider = ProviderKind::OpenRouter;
 		Chat { state, _dir: dir }
 	}
 
@@ -1131,6 +1136,7 @@ pub(crate) mod ai_chat {
 					None,
 					&[
 						("get_project", "{}"),
+						("analyze_mix", r#"{"end_beat":0.1}"#),
 						("create_track", r#"{"name":"Nope","kind":"audio"}"#),
 					],
 				),
@@ -1158,7 +1164,78 @@ pub(crate) mod ai_chat {
 		assert!(items.iter().any(|i| matches!(i,
 			ChatItem::Assistant { text, .. } if text.contains("cutoff is fairly open"))));
 		assert!(items.iter().any(|i| matches!(i,
-			ChatItem::Tool { name, ok: Some(false), .. } if name == "create_track")));
+			ChatItem::Tool { name, ok: Some(false), result: None, .. } if name == "create_track")));
+		let details = |tool: &str| {
+			items
+				.iter()
+				.find_map(|i| match i {
+					ChatItem::Tool {
+						name,
+						ok: Some(true),
+						summary,
+						result: Some(result),
+						..
+					} if name == tool => Some((summary, result)),
+					_ => None,
+				})
+				.unwrap_or_else(|| panic!("missing {tool} details"))
+		};
+		let (summary, result) = details("get_project");
+		let project: serde_json::Value = serde_json::from_str(result).unwrap();
+		assert_eq!(project["tracks"][0]["name"], "Keys");
+		assert_eq!(*summary, cadenza_agent::observer::clip(result, 140));
+		let (levels, result) = details("analyze_mix");
+		let analysis: serde_json::Value = serde_json::from_str(result).unwrap();
+		assert!(levels.contains("LUFS"));
+		assert!(analysis["master"]["lufs_integrated"].is_number());
+		let transcript = std::fs::read_to_string(s.ai.transcript_path()).unwrap();
+		let records: Vec<serde_json::Value> = transcript
+			.lines()
+			.map(|line| serde_json::from_str(line).unwrap())
+			.filter(|record: &serde_json::Value| record["kind"] == "tool_result")
+			.collect();
+		assert_eq!(records.len(), 3);
+		assert_eq!(records[0]["summary"], *summary);
+		assert_eq!(records[1]["summary"], *levels);
+		assert!(records.iter().all(|r| r.get("result").is_none()));
+	}
+
+	#[test]
+	fn chat_keeps_project_counts_past_the_model_limit_and_names_before_deletion() {
+		let mut project = Project::new("Live set");
+		project.tracks = (0..100)
+			.map(|i| Track::new(format!("Take {i}"), TrackKind::Audio))
+			.collect();
+		let args = format!(r#"{{"track_id":"{}"}}"#, project.tracks[0].id);
+		assert!(serde_json::to_string(&project.summary()).unwrap().len() > 16_000);
+		let mut chat = chat_state(
+			vec![
+				ScriptedTurn::tools(None, &[("get_project", "{}"), ("delete_track", &args)]),
+				ScriptedTurn::text("Done"),
+			],
+			0,
+			true,
+		);
+		let s = &mut chat.state;
+		s.load_document(Document::new(project), None);
+		assert!(s.send_ai("Delete the first take"));
+		wait(s);
+		assert_eq!(s.project().tracks.len(), 99);
+		let ChatItem::Tool {
+			result: Some(result),
+			..
+		} = &s.ai.items[1]
+		else {
+			panic!("missing project counts");
+		};
+		let details: serde_json::Value = serde_json::from_str(result).unwrap();
+		assert_eq!(details["truncated"], true);
+		assert_eq!(details["tracks_count"], 100);
+		assert_eq!(details["name"], "Live set");
+		assert!(details.get("tracks").is_none());
+		assert!(matches!(&s.ai.items[2],
+			ChatItem::Tool { targets, ok: Some(true), result: None, .. }
+				if targets == &[("Track".to_owned(), "Take 0".to_owned())]));
 	}
 
 	#[test]
@@ -1412,9 +1489,7 @@ pub(crate) mod ai_chat {
 		assert!(ctx.selected_tracks[0].contains("Synth"));
 		assert_eq!(ctx.project_path, None);
 		assert_eq!(ctx.files_root, s.ai.session_dir().display().to_string());
-		let actions = s.ai_quick_actions();
-		assert_eq!(actions[0].0, "Bassline for Keys");
-		assert!(actions.iter().any(|(l, _)| l == "Mix the project"));
+		assert!(s.ai.suggestions().is_empty());
 	}
 }
 

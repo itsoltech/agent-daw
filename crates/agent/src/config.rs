@@ -39,6 +39,8 @@ pub const OPENAI_KEY_ENV: &str = "OPENAI_API_KEY";
 /// Which LLM backend drives the session, with its settings.
 #[derive(Debug, Clone)]
 pub enum ProviderConfig {
+	/// An agent that manages its own model loop inside a live editor session.
+	Codex(crate::codex::CodexConfig),
 	OpenRouter(OpenRouterConfig),
 	/// Any OpenAI-compatible Chat Completions endpoint (OpenAI, Ollama, LM Studio...);
 	/// same wire code as OpenRouter, without its extensions (see [`crate::openrouter`]).
@@ -54,31 +56,39 @@ impl ProviderConfig {
 	}
 
 	pub fn model(&self) -> &str {
-		&self.chat_config().model
-	}
-
-	/// The Chat Completions settings behind either provider.
-	pub fn chat_config(&self) -> &OpenRouterConfig {
 		match self {
-			Self::OpenRouter(c) | Self::OpenAiCompatible(c) => c,
+			Self::Codex(c) => &c.model,
+			Self::OpenRouter(c) | Self::OpenAiCompatible(c) => &c.model,
 		}
 	}
 
-	pub fn chat_config_mut(&mut self) -> &mut OpenRouterConfig {
+	/// The Chat Completions settings, if the provider uses that protocol.
+	pub fn chat_config(&self) -> Option<&OpenRouterConfig> {
 		match self {
-			Self::OpenRouter(c) | Self::OpenAiCompatible(c) => c,
+			Self::OpenRouter(c) | Self::OpenAiCompatible(c) => Some(c),
+			Self::Codex(_) => None,
 		}
 	}
 
-	/// Creates the provider.
+	pub fn chat_config_mut(&mut self) -> Option<&mut OpenRouterConfig> {
+		match self {
+			Self::OpenRouter(c) | Self::OpenAiCompatible(c) => Some(c),
+			Self::Codex(_) => None,
+		}
+	}
+
+	/// Creates a single-completion provider. Agent runtimes use SessionBackend.
 	pub fn build(
 		&self,
 	) -> Result<Box<dyn crate::provider::LlmProvider>, crate::provider::ProviderError> {
-		let mut config = self.chat_config().clone();
-		config.flavor = match self {
-			Self::OpenRouter(_) => crate::openrouter::ApiFlavor::OpenRouter,
-			Self::OpenAiCompatible(_) => crate::openrouter::ApiFlavor::OpenAiCompatible,
+		use crate::openrouter::ApiFlavor;
+		let (config, flavor) = match self {
+			Self::OpenRouter(c) => (c, ApiFlavor::OpenRouter),
+			Self::OpenAiCompatible(c) => (c, ApiFlavor::OpenAiCompatible),
+			Self::Codex(_) => return Err(crate::provider::ProviderError::SessionRequired),
 		};
+		let mut config = config.clone();
+		config.flavor = flavor;
 		Ok(Box::new(crate::openrouter::OpenRouterProvider::new(
 			config,
 		)?))

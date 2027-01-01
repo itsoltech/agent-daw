@@ -54,7 +54,10 @@ pub fn resolve_key(
 	start_dir: &Path,
 	store: &dyn SecretStore,
 ) -> (Option<String>, KeySource) {
-	let env = provider.key_env();
+	let (Some(env), Some(account)) = (provider.key_env(), provider.account()) else {
+		// Codex authenticates in its own CLI. Do not inspect .env or the keyring.
+		return (None, KeySource::Missing);
+	};
 	if let Ok(value) = std::env::var(env)
 		&& !value.trim().is_empty()
 	{
@@ -68,7 +71,7 @@ pub fn resolve_key(
 	{
 		return (Some(value), KeySource::DotEnv(file));
 	}
-	match store.get(provider.account()) {
+	match store.get(account) {
 		Ok(Some(key)) if !key.trim().is_empty() => (Some(key), KeySource::Stored(store.name())),
 		_ => (None, KeySource::Missing),
 	}
@@ -293,9 +296,27 @@ mod tests {
 	}
 
 	#[test]
+	fn codex_ignores_app_credentials() {
+		let provider = ProviderKind::Codex;
+		assert!(!provider.needs_key());
+		assert_eq!(provider.key_env(), None);
+		assert_eq!(provider.account(), None);
+		let dir = tempfile::tempdir().unwrap();
+		std::fs::write(dir.path().join(".env"), "OPENAI_API_KEY=from-file\n").unwrap();
+		let store = MemorySecretStore::default();
+		store
+			.set(ProviderKind::OpenAiCompatible.account().unwrap(), "stored")
+			.unwrap();
+		assert_eq!(
+			resolve_key(provider, dir.path(), &store),
+			(None, KeySource::Missing)
+		);
+	}
+
+	#[test]
 	fn resolution_prefers_env_then_dotenv_then_the_store() {
 		// The OpenAI-compatible variable is not set in the test environment.
-		if std::env::var_os(ProviderKind::OpenAiCompatible.key_env()).is_some() {
+		if std::env::var_os(ProviderKind::OpenAiCompatible.key_env().unwrap()).is_some() {
 			return;
 		}
 		let dir = tempfile::tempdir().unwrap();
@@ -305,7 +326,7 @@ mod tests {
 			resolve_key(p, dir.path(), &store),
 			(None, KeySource::Missing)
 		);
-		store.set(p.account(), "stored").unwrap();
+		store.set(p.account().unwrap(), "stored").unwrap();
 		let (key, source) = resolve_key(p, dir.path(), &store);
 		assert_eq!(key.as_deref(), Some("stored"));
 		assert_eq!(source, KeySource::Stored("memory".into()));

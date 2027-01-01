@@ -271,8 +271,12 @@ impl CadenzaApp {
 			if self.state.view.start_screen || self.state.confirm.is_some() {
 				self.state.cancel_humanize();
 			}
-		} else if !humanize::HumanizeUi::captured_input(ui.ctx()) {
-			// A session edit during logic() can dismiss the modal before this
+		} else if !self.state.ai.settings_open
+			&& self.state.ai.listening.pending().is_none()
+			&& !humanize::HumanizeUi::captured_input(ui.ctx())
+		{
+			// Let AI settings handle Escape before the chat drawer can consume it.
+			// A session edit during logic() can dismiss Humanize before this
 			// frame draws. Keys typed for it must not reach the editor underneath.
 			self.shortcuts(ui.ctx());
 		}
@@ -289,6 +293,7 @@ impl CadenzaApp {
 		// The start screen is a page of its own: no workspace behind it.
 		if state.view.start_screen {
 			egui::CentralPanel::no_frame().show(ui, |ui| start::show(ui, state));
+			self.chat.settings_dialog(ui.ctx(), state);
 			toasts(ui.ctx(), state);
 			unsaved_prompt(ui.ctx(), state);
 			project_dialogs::show(ui.ctx(), state);
@@ -297,6 +302,7 @@ impl CadenzaApp {
 			updates::window(ui.ctx(), state);
 			report::window(ui.ctx(), state);
 			busy_overlay(ui.ctx(), state);
+			chat::permission::show(ui.ctx(), &mut state.ai);
 			return;
 		}
 		Panel::top("transport")
@@ -584,6 +590,7 @@ impl CadenzaApp {
 		report::window(ui.ctx(), state);
 		help_overlay(ui.ctx(), state);
 		busy_overlay(ui.ctx(), state);
+		chat::permission::show(ui.ctx(), &mut state.ai);
 	}
 
 	/// The side panels drawn over the workspace in narrow windows (design 12a): the browser
@@ -611,7 +618,7 @@ impl CadenzaApp {
 			.stroke(egui::Stroke::new(1.0, theme::BORDER_STRONG))
 			.shadow(theme::FLOATING_SHADOW)
 			.inner_margin(Margin::symmetric(8, 4));
-		let show = |ctx: &egui::Context, id: &str, rect: Rect, add: &mut dyn FnMut(&mut Ui)| {
+		let show = |id: &str, rect: Rect, disabled: bool, add: &mut dyn FnMut(&mut Ui)| {
 			egui::Area::new(egui::Id::new(("overlay", id)))
 				.order(egui::Order::Middle)
 				.fixed_pos(rect.min)
@@ -623,7 +630,7 @@ impl CadenzaApp {
 						let inner = rect.size() - vec2(16.0, 8.0) - vec2(2.0, 2.0);
 						ui.set_min_size(inner);
 						ui.set_max_size(inner);
-						if locked {
+						if disabled {
 							ui.disable();
 						}
 						add(ui);
@@ -646,7 +653,8 @@ impl CadenzaApp {
 			);
 			let chat = &mut self.chat;
 			let state = &mut self.state;
-			let r = show(ctx, "chat", rect, &mut |ui| chat.show(ui, state));
+			// Like the docked chat, keep Stop and the conversation available during edits.
+			let r = show("chat", rect, false, &mut |ui| chat.show(ui, state));
 			right = rect.left();
 			rects.insert(0, (PanelKind::Chat, r));
 		}
@@ -657,7 +665,9 @@ impl CadenzaApp {
 				egui::pos2(right, body.bottom()),
 			);
 			let state = &mut self.state;
-			let r = show(ctx, "inspector", rect, &mut |ui| inspector::show(ui, state));
+			let r = show("inspector", rect, locked, &mut |ui| {
+				inspector::show(ui, state)
+			});
 			rects.insert(0, (PanelKind::Inspector, r));
 		}
 		if which.browser {
@@ -674,7 +684,7 @@ impl CadenzaApp {
 			);
 			let browser = &mut self.browser;
 			let state = &mut self.state;
-			let r = show(ctx, "browser", rect, &mut |ui| browser.show(ui, state));
+			let r = show("browser", rect, locked, &mut |ui| browser.show(ui, state));
 			rects.insert(0, (PanelKind::Browser, r));
 			// A press on the workspace (not the rail, a popup or a window) closes it.
 			if !dragging
@@ -724,6 +734,10 @@ impl CadenzaApp {
 	}
 
 	fn shortcuts(&mut self, ctx: &egui::Context) {
+		// Escape belongs to the topmost popup even when it has no text field.
+		if egui::Popup::is_any_open(ctx) && ctx.input(|i| i.key_pressed(Key::Escape)) {
+			return;
+		}
 		let typing = ctx.egui_wants_keyboard_input();
 		let cmd = Modifiers::COMMAND;
 		let shift_cmd = Modifiers::COMMAND | Modifiers::SHIFT;

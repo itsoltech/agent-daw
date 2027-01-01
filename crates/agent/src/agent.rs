@@ -177,6 +177,7 @@ impl Agent {
 		let tee = TeeObserver {
 			user: observer,
 			transcript: &transcript,
+			suggestions: None,
 		};
 		transcript.record(
 			"session_start",
@@ -297,13 +298,9 @@ impl Agent {
 						name: &call.name,
 						args: &call.arguments,
 					});
-					let outcome = self.tools.call(call).await;
+					let (outcome, result) = self.tools.call_with_result(call).await;
 					deliverables.apply(&outcome.effect, self.tools.policy());
-					tee.on_event(&AgentEvent::ToolResult {
-						name: &call.name,
-						ok: !outcome.is_error,
-						summary: &outcome.summary,
-					});
+					tee.on_tool_result(&call.name, &outcome.summary, result.as_ref());
 					results.push(ToolResult {
 						call_id: call.id.clone(),
 						name: call.name.clone(),
@@ -426,17 +423,20 @@ impl Agent {
 		let policy = self.tools.policy();
 		if deliverables.saved.is_none() {
 			let path = policy.default_project().display().to_string();
-			let outcome = self
+			let (outcome, result) = self
 				.tools
-				.dispatch("save_project", json!({ "path": path }))
+				.dispatch_with_result("save_project", json!({ "path": path }))
 				.await;
-			report(observer, "save_project", &outcome);
+			observer.on_tool_result("save_project", &outcome.summary, result.as_ref());
 			deliverables.apply(&outcome.effect, policy);
 		}
 		if deliverables.rendered.is_none() {
 			let path = policy.default_wav().display().to_string();
-			let outcome = self.tools.dispatch("render", json!({ "path": path })).await;
-			report(observer, "render", &outcome);
+			let (outcome, result) = self
+				.tools
+				.dispatch_with_result("render", json!({ "path": path }))
+				.await;
+			observer.on_tool_result("render", &outcome.summary, result.as_ref());
 			deliverables.apply(&outcome.effect, policy);
 		}
 	}
@@ -510,12 +510,4 @@ pub(crate) async fn send_request(
 		}),
 	);
 	Ok(response)
-}
-
-fn report(observer: &dyn AgentObserver, name: &str, outcome: &crate::tools::ToolOutcome) {
-	observer.on_event(&AgentEvent::ToolResult {
-		name,
-		ok: !outcome.is_error,
-		summary: &outcome.summary,
-	});
 }
