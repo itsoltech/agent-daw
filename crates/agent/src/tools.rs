@@ -1065,8 +1065,9 @@ mod tests {
 			album["paths"],
 			json!([root.join("one.wav"), root.join("two.flac")])
 		);
-		assert_eq!(album["output_dir"], json!(root.join("masters/album")));
-		assert!(!root.join("masters/album").exists());
+		let destination = root.join("masters").join("album");
+		assert_eq!(album["output_dir"], json!(destination));
+		assert!(!destination.exists());
 		let preview = bridge
 			.apply_policy("preview_codec", json!({"path":"one.wav"}))
 			.unwrap();
