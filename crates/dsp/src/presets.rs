@@ -232,7 +232,7 @@ pub struct FactoryZone {
 	/// Velocity range (0..1) this layer answers.
 	pub vel_low: f32,
 	pub vel_high: f32,
-	/// Round-robin group 1..=16 (zones of a group matching a note take turns), 0 = none.
+	/// Round-robin group 1..=128 (zones of a group matching a note take turns), 0 = none.
 	pub round_robin: u8,
 	/// Semitones.
 	pub tune: f32,

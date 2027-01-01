@@ -52,15 +52,15 @@ const fn sustained(mut zone: FactoryZone, points: (f64, f64, f64)) -> FactoryZon
 	zone
 }
 
-/// For each recorded key, order the takes from soft to loud, A then B within
-/// each layer. Assign a separate counter per key so a chord or an alternating
-/// bass line still cycles both performances. Velocity endpoints are inclusive.
+/// For each recorded key, group the takes by dynamic from soft to loud.
+/// A separate counter per root cycles through its performances even in chords
+/// and alternating bass lines. Velocity endpoints are inclusive.
 const fn articulated<const N: usize>(
 	mut zones: [FactoryZone; N],
 	splits: &[u8],
 	takes: usize,
 ) -> [FactoryZone; N] {
-	assert!(takes == 1 || takes == 2);
+	assert!(takes > 0);
 	let width = (splits.len() + 1) * takes;
 	assert!(N.is_multiple_of(width));
 	let mut i = 0;
@@ -84,7 +84,7 @@ const fn articulated<const N: usize>(
 		zones[i] = zones[i].vel(low, high);
 		if takes > 1 {
 			let group = i / width + 1;
-			assert!(group <= 16);
+			assert!(group <= crate::instruments::sample_voice::MAX_ROUND_ROBIN as usize);
 			zones[i] = zones[i].rr(group as u8);
 		}
 		i += 1;
@@ -102,6 +102,7 @@ pub(super) const UPRIGHT_PIANO: FactoryPreset = sampled(
 		("amp_release", 380.0),
 		("velocity_sensitivity", 92.0),
 		("polyphony", 32.0),
+		("variation", 13.0),
 	],
 	&articulated(
 		[
@@ -153,6 +154,7 @@ pub(super) const CONCERT_HARP: FactoryPreset = sampled(
 		("filter_type", 1.0),
 		("filter_cutoff", 5100.0),
 		("filter_velocity", 38.0),
+		("variation", 21.0),
 	],
 	&keymap(
 		[
@@ -191,6 +193,7 @@ pub(super) const CHAMBER_VIOLINS: FactoryPreset = sampled(
 		("filter_type", 1.0),
 		("filter_cutoff", 3600.0),
 		("filter_velocity", 53.0),
+		("variation", 27.0),
 	],
 	&keymap(
 		[
@@ -223,6 +226,7 @@ pub(super) const CHAMBER_CELLOS: FactoryPreset = sampled(
 		("filter_type", 1.0),
 		("filter_cutoff", 3100.0),
 		("filter_velocity", 55.0),
+		("variation", 27.0),
 	],
 	&keymap(
 		[
@@ -255,21 +259,33 @@ pub(super) const PIZZICATO_VIOLINS: FactoryPreset = sampled(
 		("filter_type", 1.0),
 		("filter_cutoff", 4600.0),
 		("filter_velocity", 46.0),
+		("variation", 34.0),
 	],
-	&keymap(
+	&articulated(
 		[
 			recording("Pizzicato Violins 55.flac", 55, -4.57, 0.0),
+			recording("Pizzicato Violins 55 B.flac", 55, -3.49, 0.0),
 			recording("Pizzicato Violins 59.flac", 59, -2.67, 0.0),
+			recording("Pizzicato Violins 59 B.flac", 59, -2.96, 0.0),
 			recording("Pizzicato Violins 62.flac", 62, -3.31, 0.0),
+			recording("Pizzicato Violins 62 B.flac", 62, -3.55, 0.0),
 			recording("Pizzicato Violins 66.flac", 66, -2.69, 0.0),
+			recording("Pizzicato Violins 66 B.flac", 66, -3.88, 0.0),
 			recording("Pizzicato Violins 69.flac", 69, -0.17, 0.0),
+			recording("Pizzicato Violins 69 B.flac", 69, -3.46, 0.0),
 			recording("Pizzicato Violins 72.flac", 72, -3.37, 0.0),
+			recording("Pizzicato Violins 72 B.flac", 72, -2.52, 0.0),
 			recording("Pizzicato Violins 76.flac", 76, -2.02, 0.0),
+			recording("Pizzicato Violins 76 B.flac", 76, -1.91, 0.0),
 			recording("Pizzicato Violins 79.flac", 79, -1.95, 0.0),
+			recording("Pizzicato Violins 79 B.flac", 79, -0.16, 0.0),
 			recording("Pizzicato Violins 83.flac", 83, -2.08, 0.0),
+			recording("Pizzicato Violins 83 B.flac", 83, -0.01, 0.0),
 			recording("Pizzicato Violins 86.flac", 86, -0.58, 0.0),
+			recording("Pizzicato Violins 86 B.flac", 86, -1.44, 0.0),
 		],
-		None,
+		&[],
+		2,
 	),
 )
 .category("Acoustic");
@@ -287,21 +303,33 @@ pub(super) const PIZZICATO_BASS: FactoryPreset = sampled(
 		("filter_type", 1.0),
 		("filter_cutoff", 2800.0),
 		("filter_velocity", 52.0),
+		("variation", 34.0),
 	],
-	&keymap(
+	&articulated(
 		[
 			recording("Pizzicato Bass 28.flac", 28, -0.88, 0.0),
+			recording("Pizzicato Bass 28 B.flac", 28, -0.53, 0.0),
 			recording("Pizzicato Bass 31.flac", 31, -0.91, 0.0),
+			recording("Pizzicato Bass 31 B.flac", 31, -0.42, 0.0),
 			recording("Pizzicato Bass 34.flac", 34, -2.37, 0.0),
+			recording("Pizzicato Bass 34 B.flac", 34, -1.43, 0.0),
 			recording("Pizzicato Bass 36.flac", 36, -1.37, 0.0),
+			recording("Pizzicato Bass 36 B.flac", 36, -0.82, 0.0),
 			recording("Pizzicato Bass 40.flac", 40, -0.17, 0.0),
+			recording("Pizzicato Bass 40 B.flac", 40, 0.0, 0.0),
 			recording("Pizzicato Bass 44.flac", 44, -3.01, 0.0),
+			recording("Pizzicato Bass 44 B.flac", 44, -3.61, 0.0),
 			recording("Pizzicato Bass 49.flac", 49, -0.52, 0.0),
+			recording("Pizzicato Bass 49 B.flac", 49, -0.28, 0.0),
 			recording("Pizzicato Bass 52.flac", 52, -0.89, 0.0),
+			recording("Pizzicato Bass 52 B.flac", 52, -0.58, 0.0),
 			recording("Pizzicato Bass 56.flac", 56, -2.48, 0.0),
+			recording("Pizzicato Bass 56 B.flac", 56, -2.88, 0.0),
 			recording("Pizzicato Bass 59.flac", 59, -2.32, 0.0),
+			recording("Pizzicato Bass 59 B.flac", 59, -2.96, 0.0),
 		],
-		None,
+		&[],
+		2,
 	),
 )
 .category("Acoustic");
@@ -319,6 +347,8 @@ pub(super) const CONCERT_FLUTE: FactoryPreset = sampled(
 		("filter_type", 1.0),
 		("filter_cutoff", 4600.0),
 		("filter_velocity", 43.0),
+		("variation", 31.0),
+		("vibrato", 8.0),
 	],
 	&keymap(
 		[
@@ -350,6 +380,8 @@ pub(super) const OBOE: FactoryPreset = sampled(
 		("filter_type", 1.0),
 		("filter_cutoff", 3700.0),
 		("filter_velocity", 52.0),
+		("variation", 27.0),
+		("vibrato", 5.0),
 	],
 	&keymap(
 		[
@@ -381,6 +413,8 @@ pub(super) const CLARINET: FactoryPreset = sampled(
 		("filter_type", 1.0),
 		("filter_cutoff", 3300.0),
 		("filter_velocity", 54.0),
+		("variation", 30.0),
+		("vibrato", 3.0),
 	],
 	&keymap(
 		[
@@ -412,6 +446,8 @@ pub(super) const FRENCH_HORN: FactoryPreset = sampled(
 		("filter_type", 1.0),
 		("filter_cutoff", 2400.0),
 		("filter_velocity", 66.0),
+		("variation", 30.0),
+		("vibrato", 3.0),
 	],
 	&keymap(
 		[
@@ -443,6 +479,8 @@ pub(super) const SOLO_TRUMPET: FactoryPreset = sampled(
 		("filter_type", 1.0),
 		("filter_cutoff", 2900.0),
 		("filter_velocity", 62.0),
+		("variation", 33.0),
+		("vibrato", 7.0),
 	],
 	&keymap(
 		[
@@ -473,6 +511,7 @@ pub(super) const MARIMBA: FactoryPreset = sampled(
 		("filter_type", 1.0),
 		("filter_cutoff", 4400.0),
 		("filter_velocity", 44.0),
+		("variation", 34.0),
 	],
 	&keymap(
 		[
@@ -504,6 +543,7 @@ pub(super) const XYLOPHONE: FactoryPreset = sampled(
 		("filter_type", 1.0),
 		("filter_cutoff", 6200.0),
 		("filter_velocity", 37.0),
+		("variation", 35.0),
 	],
 	&keymap(
 		[
@@ -533,6 +573,7 @@ pub(super) const GLOCKENSPIEL: FactoryPreset = sampled(
 		("filter_type", 1.0),
 		("filter_cutoff", 7200.0),
 		("filter_velocity", 33.0),
+		("variation", 20.0),
 	],
 	&keymap(
 		[
@@ -561,6 +602,8 @@ pub(super) const ALTO_SAX: FactoryPreset = sampled(
 		("filter_type", 1.0),
 		("filter_cutoff", 3200.0),
 		("filter_velocity", 52.0),
+		("variation", 39.0),
+		("vibrato", 12.0),
 	],
 	&keymap(
 		[
@@ -596,6 +639,8 @@ pub(super) const TENOR_SAX: FactoryPreset = sampled(
 		("filter_type", 1.0),
 		("filter_cutoff", 2700.0),
 		("filter_velocity", 58.0),
+		("variation", 41.0),
+		("vibrato", 11.0),
 	],
 	&keymap(
 		[
@@ -632,6 +677,7 @@ pub(super) const NYLON_GUITAR: FactoryPreset = sampled(
 		("filter_type", 1.0),
 		("filter_cutoff", 5500.0),
 		("filter_velocity", 39.0),
+		("variation", 33.0),
 	],
 	&keymap(
 		[
@@ -672,28 +718,47 @@ pub(super) const ARCHTOP_GUITAR: FactoryPreset = sampled(
 		("filter_type", 1.0),
 		("filter_cutoff", 6800.0),
 		("filter_velocity", 36.0),
+		("variation", 33.0),
 	],
-	&keymap(
+	&articulated(
 		[
 			recording("Archtop Guitar 37.flac", 37, 0.0, -0.05),
+			recording("Archtop Guitar 37 B.flac", 37, -0.03, -0.053),
 			recording("Archtop Guitar 40.flac", 40, -3.0, 0.013),
+			recording("Archtop Guitar 40 B.flac", 40, -3.03, 0.012),
 			recording("Archtop Guitar 42.flac", 42, -0.01, 0.041),
+			recording("Archtop Guitar 42 B.flac", 42, -0.06, 0.019),
 			recording("Archtop Guitar 45.flac", 45, 0.0, 0.013),
+			recording("Archtop Guitar 45 B.flac", 45, -0.05, 0.019),
 			recording("Archtop Guitar 48.flac", 48, -0.38, 0.059),
+			recording("Archtop Guitar 48 B.flac", 48, -0.17, 0.056),
 			recording("Archtop Guitar 51.flac", 51, -1.91, 0.027),
+			recording("Archtop Guitar 51 B.flac", 51, -1.23, 0.026),
 			recording("Archtop Guitar 54.flac", 54, -1.27, -0.013),
+			recording("Archtop Guitar 54 B.flac", 54, -2.2, -0.018),
 			recording("Archtop Guitar 57.flac", 57, -1.08, 0.029),
+			recording("Archtop Guitar 57 B.flac", 57, -1.3, 0.023),
 			recording("Archtop Guitar 60.flac", 60, -3.58, 0.025),
+			recording("Archtop Guitar 60 B.flac", 60, -4.66, 0.028),
 			recording("Archtop Guitar 63.flac", 63, -2.89, 0.014),
+			recording("Archtop Guitar 63 B.flac", 63, -2.16, 0.02),
 			recording("Archtop Guitar 66.flac", 66, -2.21, -0.028),
+			recording("Archtop Guitar 66 B.flac", 66, -2.25, -0.026),
 			recording("Archtop Guitar 69.flac", 69, -1.65, 0.024),
+			recording("Archtop Guitar 69 B.flac", 69, -1.6, 0.027),
 			recording("Archtop Guitar 72.flac", 72, -1.83, 0.035),
+			recording("Archtop Guitar 72 B.flac", 72, -1.04, 0.038),
 			recording("Archtop Guitar 75.flac", 75, -4.1, 0.012),
+			recording("Archtop Guitar 75 B.flac", 75, -4.04, -0.001),
 			recording("Archtop Guitar 78.flac", 78, -0.14, -0.01),
+			recording("Archtop Guitar 78 B.flac", 78, -0.13, -0.008),
 			recording("Archtop Guitar 81.flac", 81, -2.28, 0.001),
+			recording("Archtop Guitar 81 B.flac", 81, -2.46, -0.003),
 			recording("Archtop Guitar 84.flac", 84, -2.55, 0.02),
+			recording("Archtop Guitar 84 B.flac", 84, -1.66, 0.016),
 		],
-		None,
+		&[],
+		2,
 	),
 )
 .category("Guitar");
@@ -711,30 +776,89 @@ pub(super) const ELECTRIC_GUITAR: FactoryPreset = sampled(
 		("filter_type", 1.0),
 		("filter_cutoff", 7500.0),
 		("filter_velocity", 29.0),
+		("variation", 35.0),
 	],
-	&keymap(
+	&articulated(
 		[
 			recording("Electric Guitar 36.flac", 36, -0.05, 0.034),
+			recording("Electric Guitar 36 B.flac", 36, -1.34, -0.009),
+			recording("Electric Guitar 36 C.flac", 36, -2.15, 0.066),
+			recording("Electric Guitar 36 D.flac", 36, -0.73, 0.045),
 			recording("Electric Guitar 40.flac", 40, -1.35, -0.016),
+			recording("Electric Guitar 40 B.flac", 40, -1.08, -0.008),
+			recording("Electric Guitar 40 C.flac", 40, -1.48, -0.02),
+			recording("Electric Guitar 40 D.flac", 40, -0.17, 0.004),
 			recording("Electric Guitar 41.flac", 41, -0.33, 0.02),
+			recording("Electric Guitar 41 B.flac", 41, -1.53, -0.008),
+			recording("Electric Guitar 41 C.flac", 41, -1.11, 0.006),
+			recording("Electric Guitar 41 D.flac", 41, -1.4, 0.031),
 			recording("Electric Guitar 45.flac", 45, -2.17, -0.034),
+			recording("Electric Guitar 45 B.flac", 45, -0.58, -0.01),
+			recording("Electric Guitar 45 C.flac", 45, -0.61, -0.011),
+			recording("Electric Guitar 45 D.flac", 45, -0.82, -0.014),
 			recording("Electric Guitar 48.flac", 48, -0.63, 0.005),
+			recording("Electric Guitar 48 B.flac", 48, -0.45, -0.012),
+			recording("Electric Guitar 48 C.flac", 48, -0.52, 0.031),
+			recording("Electric Guitar 48 D.flac", 48, -0.79, 0.002),
 			recording("Electric Guitar 50.flac", 50, -1.12, 0.02),
+			recording("Electric Guitar 50 B.flac", 50, -1.2, -0.008),
+			recording("Electric Guitar 50 C.flac", 50, -2.28, -0.021),
+			recording("Electric Guitar 50 D.flac", 50, -0.75, -0.019),
 			recording("Electric Guitar 52.flac", 52, -0.68, -0.046),
+			recording("Electric Guitar 52 B.flac", 52, -0.54, -0.024),
+			recording("Electric Guitar 52 C.flac", 52, -0.7, -0.023),
+			recording("Electric Guitar 52 D.flac", 52, -1.89, -0.054),
 			recording("Electric Guitar 55.flac", 55, -0.44, -0.002),
+			recording("Electric Guitar 55 B.flac", 55, -0.33, 0.002),
+			recording("Electric Guitar 55 C.flac", 55, -0.61, 0.063),
+			recording("Electric Guitar 55 D.flac", 55, -0.81, -0.006),
 			recording("Electric Guitar 59.flac", 59, -1.42, -0.047),
+			recording("Electric Guitar 59 B.flac", 59, -2.31, -0.041),
+			recording("Electric Guitar 59 C.flac", 59, -2.39, -0.04),
+			recording("Electric Guitar 59 D.flac", 59, -2.1, -0.039),
 			recording("Electric Guitar 61.flac", 61, -2.85, -0.015),
+			recording("Electric Guitar 61 B.flac", 61, -0.03, 0.021),
+			recording("Electric Guitar 61 C.flac", 61, -0.32, 0.008),
+			recording("Electric Guitar 61 D.flac", 61, -0.88, 0.004),
 			recording("Electric Guitar 64.flac", 64, -1.47, 0.01),
+			recording("Electric Guitar 64 B.flac", 64, -2.75, 0.016),
+			recording("Electric Guitar 64 C.flac", 64, -2.16, 0.018),
+			recording("Electric Guitar 64 D.flac", 64, -1.54, 0.019),
 			recording("Electric Guitar 67.flac", 67, -1.49, -0.005),
+			recording("Electric Guitar 67 B.flac", 67, -1.22, -0.009),
+			recording("Electric Guitar 67 C.flac", 67, -1.51, -0.001),
+			recording("Electric Guitar 67 D.flac", 67, -2.44, 0.002),
 			recording("Electric Guitar 71.flac", 71, -3.65, -0.002),
+			recording("Electric Guitar 71 B.flac", 71, -4.37, -0.006),
+			recording("Electric Guitar 71 C.flac", 71, -4.08, -0.001),
+			recording("Electric Guitar 71 D.flac", 71, -4.53, -0.007),
 			recording("Electric Guitar 72.flac", 72, -3.26, 0.01),
+			recording("Electric Guitar 72 B.flac", 72, -3.32, 0.01),
+			recording("Electric Guitar 72 C.flac", 72, -2.25, 0.006),
+			recording("Electric Guitar 72 D.flac", 72, -1.2, 0.004),
 			recording("Electric Guitar 74.flac", 74, -3.66, -0.034),
+			recording("Electric Guitar 74 B.flac", 74, -4.19, -0.035),
+			recording("Electric Guitar 74 C.flac", 74, -4.71, -0.034),
+			recording("Electric Guitar 74 D.flac", 74, -3.29, -0.043),
 			recording("Electric Guitar 77.flac", 77, -5.01, -0.018),
+			recording("Electric Guitar 77 B.flac", 77, -5.29, -0.024),
+			recording("Electric Guitar 77 C.flac", 77, -4.38, -0.019),
+			recording("Electric Guitar 77 D.flac", 77, -3.03, -0.018),
 			recording("Electric Guitar 80.flac", 80, -4.34, 0.006),
+			recording("Electric Guitar 80 B.flac", 80, -3.08, 0.0),
+			recording("Electric Guitar 80 C.flac", 80, -4.94, 0.001),
+			recording("Electric Guitar 80 D.flac", 80, -3.98, -0.01),
 			recording("Electric Guitar 82.flac", 82, -4.53, -0.005),
+			recording("Electric Guitar 82 B.flac", 82, -1.66, -0.003),
+			recording("Electric Guitar 82 C.flac", 82, -5.56, -0.028),
+			recording("Electric Guitar 82 D.flac", 82, -3.71, -0.016),
 			recording("Electric Guitar 85.flac", 85, -1.88, 0.018),
+			recording("Electric Guitar 85 B.flac", 85, -0.37, 0.032),
+			recording("Electric Guitar 85 C.flac", 85, -3.27, -0.008),
+			recording("Electric Guitar 85 D.flac", 85, -3.97, 0.033),
 		],
-		None,
+		&[],
+		4,
 	),
 )
 .category("Guitar");
@@ -752,31 +876,53 @@ pub(super) const MUTED_GUITAR: FactoryPreset = sampled(
 		("filter_type", 1.0),
 		("filter_cutoff", 6900.0),
 		("filter_velocity", 38.0),
+		("variation", 45.0),
 	],
-	&keymap(
+	&articulated(
 		[
 			recording("Muted Guitar 40.flac", 40, -3.58, -0.066),
+			recording("Muted Guitar 40 B.flac", 40, -3.39, -0.182),
 			recording("Muted Guitar 41.flac", 41, -3.61, -0.067),
+			recording("Muted Guitar 41 B.flac", 41, -3.0, -0.182),
 			recording("Muted Guitar 44.flac", 44, -3.59, -0.015),
+			recording("Muted Guitar 44 B.flac", 44, -2.79, -0.104),
 			recording("Muted Guitar 45.flac", 45, -0.29, -0.025),
+			recording("Muted Guitar 45 B.flac", 45, -1.0, -0.072),
 			recording("Muted Guitar 49.flac", 49, -1.04, -0.019),
+			recording("Muted Guitar 49 B.flac", 49, -1.81, -0.058),
 			recording("Muted Guitar 50.flac", 50, -0.64, 0.003),
+			recording("Muted Guitar 50 B.flac", 50, -1.62, -0.02),
 			recording("Muted Guitar 51.flac", 51, 0.0, -0.018),
+			recording("Muted Guitar 51 B.flac", 51, -1.46, -0.117),
 			recording("Muted Guitar 54.flac", 54, 0.0, 0.024),
+			recording("Muted Guitar 54 B.flac", 54, -0.28, -0.034),
 			recording("Muted Guitar 56.flac", 56, -0.17, -0.056),
+			recording("Muted Guitar 56 B.flac", 56, -0.58, -0.225),
 			recording("Muted Guitar 59.flac", 59, -0.11, -0.012),
+			recording("Muted Guitar 59 B.flac", 59, -0.94, -0.073),
 			recording("Muted Guitar 60.flac", 60, -1.27, -0.125),
+			recording("Muted Guitar 60 B.flac", 60, -1.65, -0.058),
 			recording("Muted Guitar 63.flac", 63, -0.56, -0.048),
+			recording("Muted Guitar 63 B.flac", 63, -0.93, -0.021),
 			recording("Muted Guitar 66.flac", 66, -1.37, -0.041),
+			recording("Muted Guitar 66 B.flac", 66, -1.06, 0.004),
 			recording("Muted Guitar 68.flac", 68, 0.0, -0.092),
+			recording("Muted Guitar 68 B.flac", 68, -0.42, -0.008),
 			recording("Muted Guitar 71.flac", 71, -1.5, -0.042),
+			recording("Muted Guitar 71 B.flac", 71, -1.8, -0.011),
 			recording("Muted Guitar 74.flac", 74, -0.89, -0.023),
+			recording("Muted Guitar 74 B.flac", 74, -1.72, 0.007),
 			recording("Muted Guitar 77.flac", 77, -0.71, -0.014),
+			recording("Muted Guitar 77 B.flac", 77, -0.87, 0.107),
 			recording("Muted Guitar 80.flac", 80, -2.78, -0.017),
+			recording("Muted Guitar 80 B.flac", 80, -3.51, -0.015),
 			recording("Muted Guitar 83.flac", 83, -2.36, -0.071),
+			recording("Muted Guitar 83 B.flac", 83, -3.01, -0.067),
 			recording("Muted Guitar 86.flac", 86, -3.14, -0.026),
+			recording("Muted Guitar 86 B.flac", 86, -3.0, 0.002),
 		],
-		None,
+		&[],
+		2,
 	),
 )
 .category("Guitar");
@@ -794,27 +940,77 @@ pub(super) const ELECTRIC_BASS: FactoryPreset = sampled(
 		("filter_type", 1.0),
 		("filter_cutoff", 2900.0),
 		("filter_velocity", 54.0),
+		("variation", 32.0),
 	],
-	&keymap(
+	&articulated(
 		[
 			recording("Electric Bass 28.flac", 28, 0.0, 0.033),
+			recording("Electric Bass 28 B.flac", 28, -0.18, 0.028),
+			recording("Electric Bass 28 C.flac", 28, 0.03, 0.039),
+			recording("Electric Bass 28 D.flac", 28, -0.07, 0.031),
 			recording("Electric Bass 31.flac", 31, -1.34, 0.119),
+			recording("Electric Bass 31 B.flac", 31, -1.8, 0.111),
+			recording("Electric Bass 31 C.flac", 31, -1.49, 0.12),
+			recording("Electric Bass 31 D.flac", 31, -1.43, 0.152),
 			recording("Electric Bass 34.flac", 34, -0.84, 0.013),
+			recording("Electric Bass 34 B.flac", 34, -0.87, 0.018),
+			recording("Electric Bass 34 C.flac", 34, -0.72, 0.081),
+			recording("Electric Bass 34 D.flac", 34, -0.94, 0.061),
 			recording("Electric Bass 37.flac", 37, -2.46, 0.033),
+			recording("Electric Bass 37 B.flac", 37, -3.05, 0.035),
+			recording("Electric Bass 37 C.flac", 37, -3.12, 0.035),
+			recording("Electric Bass 37 D.flac", 37, -2.95, 0.037),
 			recording("Electric Bass 40.flac", 40, -2.26, 0.034),
+			recording("Electric Bass 40 B.flac", 40, -2.17, 0.039),
+			recording("Electric Bass 40 C.flac", 40, -1.89, 0.034),
+			recording("Electric Bass 40 D.flac", 40, -2.24, 0.042),
 			recording("Electric Bass 43.flac", 43, -2.19, -0.019),
+			recording("Electric Bass 43 B.flac", 43, -2.65, -0.023),
+			recording("Electric Bass 43 C.flac", 43, -2.48, -0.022),
+			recording("Electric Bass 43 D.flac", 43, -2.08, -0.022),
 			recording("Electric Bass 46.flac", 46, -3.06, -0.002),
+			recording("Electric Bass 46 B.flac", 46, -2.99, 0.0),
+			recording("Electric Bass 46 C.flac", 46, -3.01, -0.006),
+			recording("Electric Bass 46 D.flac", 46, -3.17, -0.002),
 			recording("Electric Bass 49.flac", 49, -2.79, 0.049),
+			recording("Electric Bass 49 B.flac", 49, -2.86, 0.052),
+			recording("Electric Bass 49 C.flac", 49, -2.42, 0.047),
+			recording("Electric Bass 49 D.flac", 49, -2.07, 0.049),
 			recording("Electric Bass 52.flac", 52, -3.72, -0.016),
+			recording("Electric Bass 52 B.flac", 52, -3.98, -0.018),
+			recording("Electric Bass 52 C.flac", 52, -4.15, -0.013),
+			recording("Electric Bass 52 D.flac", 52, -4.14, -0.016),
 			recording("Electric Bass 55.flac", 55, -3.72, 0.022),
+			recording("Electric Bass 55 B.flac", 55, -2.84, 0.026),
+			recording("Electric Bass 55 C.flac", 55, -2.83, 0.027),
+			recording("Electric Bass 55 D.flac", 55, -2.97, 0.027),
 			recording("Electric Bass 58.flac", 58, -4.45, 0.036),
+			recording("Electric Bass 58 B.flac", 58, -4.95, 0.033),
+			recording("Electric Bass 58 C.flac", 58, -4.82, 0.035),
+			recording("Electric Bass 58 D.flac", 58, -5.05, 0.033),
 			recording("Electric Bass 61.flac", 61, -5.98, -0.005),
+			recording("Electric Bass 61 B.flac", 61, -6.08, -0.006),
+			recording("Electric Bass 61 C.flac", 61, -6.23, -0.002),
+			recording("Electric Bass 61 D.flac", 61, -6.3, -0.006),
 			recording("Electric Bass 64.flac", 64, -5.47, -0.005),
+			recording("Electric Bass 64 B.flac", 64, -5.81, -0.007),
+			recording("Electric Bass 64 C.flac", 64, -5.64, -0.006),
+			recording("Electric Bass 64 D.flac", 64, -5.6, -0.006),
 			recording("Electric Bass 67.flac", 67, -6.27, -0.015),
+			recording("Electric Bass 67 B.flac", 67, -6.36, -0.018),
+			recording("Electric Bass 67 C.flac", 67, -6.85, -0.019),
+			recording("Electric Bass 67 D.flac", 67, -6.64, -0.015),
 			recording("Electric Bass 70.flac", 70, -5.24, 0.002),
+			recording("Electric Bass 70 B.flac", 70, -5.54, 0.002),
+			recording("Electric Bass 70 C.flac", 70, -5.27, 0.002),
+			recording("Electric Bass 70 D.flac", 70, -5.51, 0.005),
 			recording("Electric Bass 73.flac", 73, -3.15, 0.002),
+			recording("Electric Bass 73 B.flac", 73, -2.97, 0.011),
+			recording("Electric Bass 73 C.flac", 73, -2.22, 0.001),
+			recording("Electric Bass 73 D.flac", 73, -2.23, 0.006),
 		],
-		None,
+		&[],
+		4,
 	),
 )
 .category("Guitar");
@@ -832,28 +1028,81 @@ pub(super) const PICKED_BASS: FactoryPreset = sampled(
 		("filter_type", 1.0),
 		("filter_cutoff", 4100.0),
 		("filter_velocity", 50.0),
+		("variation", 35.0),
 	],
-	&keymap(
+	&articulated(
 		[
 			recording("Picked Bass 25.flac", 25, 0.0, 0.058),
+			recording("Picked Bass 25 B.flac", 25, 0.12, 0.105),
+			recording("Picked Bass 25 C.flac", 25, 0.07, 0.092),
+			recording("Picked Bass 25 D.flac", 25, -0.22, 0.055),
 			recording("Picked Bass 28.flac", 28, -0.74, -0.03),
+			recording("Picked Bass 28 B.flac", 28, -0.97, -0.057),
+			recording("Picked Bass 28 C.flac", 28, -1.12, -0.045),
+			recording("Picked Bass 28 D.flac", 28, -1.02, -0.052),
 			recording("Picked Bass 31.flac", 31, 0.0, -0.019),
+			recording("Picked Bass 31 B.flac", 31, -0.31, -0.031),
+			recording("Picked Bass 31 C.flac", 31, -0.13, -0.033),
+			recording("Picked Bass 31 D.flac", 31, -0.41, -0.047),
 			recording("Picked Bass 34.flac", 34, -0.57, 0.033),
+			recording("Picked Bass 34 B.flac", 34, -0.24, 0.026),
+			recording("Picked Bass 34 C.flac", 34, -0.37, -0.001),
+			recording("Picked Bass 34 D.flac", 34, -0.35, 0.026),
 			recording("Picked Bass 37.flac", 37, 0.0, -0.021),
+			recording("Picked Bass 37 B.flac", 37, -0.02, -0.019),
+			recording("Picked Bass 37 C.flac", 37, 0.05, -0.018),
+			recording("Picked Bass 37 D.flac", 37, -0.17, -0.017),
 			recording("Picked Bass 40.flac", 40, -0.15, -0.016),
+			recording("Picked Bass 40 B.flac", 40, 0.12, -0.023),
+			recording("Picked Bass 40 C.flac", 40, 0.08, -0.019),
+			recording("Picked Bass 40 D.flac", 40, 0.21, -0.02),
 			recording("Picked Bass 43.flac", 43, 0.0, -0.019),
+			recording("Picked Bass 43 B.flac", 43, 0.15, -0.023),
+			recording("Picked Bass 43 C.flac", 43, 0.1, -0.02),
+			recording("Picked Bass 43 D.flac", 43, 0.12, -0.018),
 			recording("Picked Bass 46.flac", 46, -0.16, -0.03),
+			recording("Picked Bass 46 B.flac", 46, -0.07, -0.046),
+			recording("Picked Bass 46 C.flac", 46, -0.3, -0.033),
+			recording("Picked Bass 46 D.flac", 46, -0.3, -0.036),
 			recording("Picked Bass 49.flac", 49, -0.21, -0.008),
+			recording("Picked Bass 49 B.flac", 49, -0.54, 0.006),
+			recording("Picked Bass 49 C.flac", 49, -0.98, -0.003),
+			recording("Picked Bass 49 D.flac", 49, -0.59, 0.005),
 			recording("Picked Bass 52.flac", 52, -0.19, 0.009),
+			recording("Picked Bass 52 B.flac", 52, 0.13, 0.009),
+			recording("Picked Bass 52 C.flac", 52, -0.91, 0.005),
+			recording("Picked Bass 52 D.flac", 52, -0.13, 0.009),
 			recording("Picked Bass 55.flac", 55, -1.17, 0.008),
+			recording("Picked Bass 55 B.flac", 55, -0.59, 0.006),
+			recording("Picked Bass 55 C.flac", 55, -0.6, 0.009),
+			recording("Picked Bass 55 D.flac", 55, -0.12, 0.007),
 			recording("Picked Bass 58.flac", 58, -0.82, -0.043),
+			recording("Picked Bass 58 B.flac", 58, -1.47, -0.046),
+			recording("Picked Bass 58 C.flac", 58, -1.31, -0.05),
+			recording("Picked Bass 58 D.flac", 58, -0.7, -0.046),
 			recording("Picked Bass 61.flac", 61, -1.34, -0.058),
+			recording("Picked Bass 61 B.flac", 61, -0.45, -0.042),
+			recording("Picked Bass 61 C.flac", 61, -0.45, -0.037),
+			recording("Picked Bass 61 D.flac", 61, -0.9, -0.042),
 			recording("Picked Bass 64.flac", 64, -5.76, 0.071),
+			recording("Picked Bass 64 B.flac", 64, -6.12, 0.074),
+			recording("Picked Bass 64 C.flac", 64, -6.64, 0.074),
+			recording("Picked Bass 64 D.flac", 64, -6.5, 0.075),
 			recording("Picked Bass 67.flac", 67, -3.14, 0.012),
+			recording("Picked Bass 67 B.flac", 67, -3.24, 0.013),
+			recording("Picked Bass 67 C.flac", 67, -3.05, 0.005),
+			recording("Picked Bass 67 D.flac", 67, -2.92, 0.014),
 			recording("Picked Bass 70.flac", 70, -3.37, 0.061),
+			recording("Picked Bass 70 B.flac", 70, -3.57, 0.062),
+			recording("Picked Bass 70 C.flac", 70, -3.37, 0.053),
+			recording("Picked Bass 70 D.flac", 70, -3.54, 0.059),
 			recording("Picked Bass 73.flac", 73, -4.35, 0.008),
+			recording("Picked Bass 73 B.flac", 73, -4.83, 0.014),
+			recording("Picked Bass 73 C.flac", 73, -4.53, 0.014),
+			recording("Picked Bass 73 D.flac", 73, -4.88, 0.011),
 		],
-		None,
+		&[],
+		4,
 	),
 )
 .category("Guitar");
@@ -868,6 +1117,7 @@ pub(super) const GRAND_PIANO: FactoryPreset = sampled(
 		("amp_release", 420.0),
 		("velocity_sensitivity", 91.0),
 		("polyphony", 40.0),
+		("variation", 11.0),
 	],
 	&articulated(
 		[
@@ -1060,6 +1310,8 @@ pub(super) const SOLO_VIOLIN: FactoryPreset = sampled(
 		("filter_type", 1.0),
 		("filter_cutoff", 4500.0),
 		("filter_velocity", 46.0),
+		("variation", 33.0),
+		("vibrato", 4.0),
 	],
 	&keymap(
 		[
@@ -1134,6 +1386,7 @@ pub(super) const CHAMBER_VIOLAS: FactoryPreset = sampled(
 		("filter_type", 1.0),
 		("filter_cutoff", 3300.0),
 		("filter_velocity", 46.0),
+		("variation", 30.0),
 	],
 	&keymap(
 		[
@@ -1207,6 +1460,8 @@ pub(super) const BOWED_BASS: FactoryPreset = sampled(
 		("filter_type", 1.0),
 		("filter_cutoff", 2200.0),
 		("filter_velocity", 46.0),
+		("variation", 35.0),
+		("vibrato", 3.0),
 	],
 	&keymap(
 		[
@@ -1276,6 +1531,7 @@ pub(super) const STACCATO_VIOLINS: FactoryPreset = sampled(
 		("filter_type", 1.0),
 		("filter_cutoff", 5900.0),
 		("filter_velocity", 46.0),
+		("variation", 43.0),
 	],
 	&articulated(
 		[
@@ -1320,6 +1576,7 @@ pub(super) const STACCATO_CELLOS: FactoryPreset = sampled(
 		("filter_type", 1.0),
 		("filter_cutoff", 4600.0),
 		("filter_velocity", 46.0),
+		("variation", 41.0),
 	],
 	&articulated(
 		[
@@ -1366,6 +1623,7 @@ pub(super) const PIZZICATO_CELLOS: FactoryPreset = sampled(
 		("filter_type", 1.0),
 		("filter_cutoff", 5200.0),
 		("filter_velocity", 46.0),
+		("variation", 35.0),
 	],
 	&articulated(
 		[
@@ -1413,6 +1671,8 @@ pub(super) const PICCOLO: FactoryPreset = sampled(
 		("filter_type", 1.0),
 		("filter_cutoff", 6500.0),
 		("filter_velocity", 46.0),
+		("variation", 26.0),
+		("vibrato", 5.0),
 	],
 	&keymap(
 		[
@@ -1455,6 +1715,8 @@ pub(super) const BASSOON: FactoryPreset = sampled(
 		("filter_type", 1.0),
 		("filter_cutoff", 3650.0),
 		("filter_velocity", 46.0),
+		("variation", 34.0),
+		("vibrato", 5.0),
 	],
 	&keymap(
 		[
@@ -1529,6 +1791,8 @@ pub(super) const TENOR_TROMBONE: FactoryPreset = sampled(
 		("filter_type", 1.0),
 		("filter_cutoff", 2900.0),
 		("filter_velocity", 46.0),
+		("variation", 31.0),
+		("vibrato", 4.0),
 	],
 	&keymap(
 		[
@@ -1594,6 +1858,8 @@ pub(super) const TUBA: FactoryPreset = sampled(
 		("filter_type", 1.0),
 		("filter_cutoff", 2350.0),
 		("filter_velocity", 46.0),
+		("variation", 33.0),
+		("vibrato", 2.0),
 	],
 	&keymap(
 		[
@@ -1652,6 +1918,7 @@ pub(super) const STACCATO_TRUMPET: FactoryPreset = sampled(
 		("filter_type", 1.0),
 		("filter_cutoff", 4900.0),
 		("filter_velocity", 46.0),
+		("variation", 42.0),
 	],
 	&articulated(
 		[
@@ -1697,6 +1964,7 @@ pub(super) const STACCATO_HORN: FactoryPreset = sampled(
 		("filter_type", 1.0),
 		("filter_cutoff", 3400.0),
 		("filter_velocity", 46.0),
+		("variation", 42.0),
 	],
 	&articulated(
 		[
@@ -1739,6 +2007,7 @@ pub(super) const TIMPANI: FactoryPreset = sampled(
 		("amp_release", 1350.0),
 		("velocity_sensitivity", 90.0),
 		("polyphony", 12.0),
+		("variation", 36.0),
 	],
 	&articulated(
 		[
@@ -1779,6 +2048,7 @@ pub(super) const DAN_TRANH: FactoryPreset = sampled(
 		("amp_release", 620.0),
 		("velocity_sensitivity", 87.0),
 		("polyphony", 18.0),
+		("variation", 28.0),
 	],
 	&keymap(
 		[
@@ -1810,6 +2080,7 @@ pub(super) const STRUMSTICK: FactoryPreset = sampled(
 		("amp_attack", 0.4),
 		("amp_release", 445.0),
 		("velocity_sensitivity", 87.0),
+		("variation", 41.0),
 	],
 	&keymap(
 		[
@@ -1846,6 +2117,7 @@ pub(super) const PLUCKED_PSALTERY: FactoryPreset = sampled(
 		("filter_type", 1.0),
 		("filter_cutoff", 5300.0),
 		("filter_velocity", 46.0),
+		("variation", 27.0),
 	],
 	&keymap(
 		[

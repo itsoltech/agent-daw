@@ -1,7 +1,8 @@
 //! `sampler`: multi-zone sample player (key/velocity zones, loops, amp + filter envelopes).
 
 use super::sample_voice::{
-	KillFade, Playhead, SlotInfo, ZoneEnv, ZoneRt, pick_slot, select_zones, velocity_gain,
+	KillFade, Playhead, RR_COUNTERS, SlotInfo, ZoneEnv, ZoneRt, pick_slot, select_zones,
+	velocity_gain,
 };
 use super::voice_readings::{self, HeldNotes, NewestVoices, VoiceReading};
 use crate::processor::{DeviceInfo, DeviceRole, MidiEvent, ParamInfo, Processor, Transport};
@@ -10,7 +11,7 @@ use crate::util::envelope::Adsr;
 use crate::util::expression::{Expression, ExpressionAction};
 use crate::util::smoother::Smoother;
 use crate::util::svf::{Svf, SvfCoeffs};
-use crate::util::{ParamValues, db_to_gain, event_spans, one_pole_coeff};
+use crate::util::{ParamValues, Rng, db_to_gain, event_spans, one_pole_coeff};
 
 pub const P_GAIN: usize = 0;
 pub const P_POLYPHONY: usize = 1;
@@ -34,7 +35,9 @@ pub const P_FILTER_KEY_TRACK: usize = 18;
 pub const P_GLIDE: usize = 19;
 pub const P_LEGATO: usize = 20;
 pub const P_TRANSPOSE: usize = 21;
-pub const N_PARAMS: usize = 22;
+pub const P_VARIATION: usize = 22;
+pub const P_VIBRATO: usize = 23;
+pub const N_PARAMS: usize = 24;
 
 /// Most voices a sampler can play at once (the `polyphony` param's maximum).
 pub const MAX_POLYPHONY: usize = 64;
@@ -241,6 +244,26 @@ static PARAMS: [ParamInfo; N_PARAMS] = [
 		"semitones",
 		"Pitch offset of every zone.",
 	),
+	ParamInfo::new(
+		"variation",
+		"Variation",
+		0.0,
+		100.0,
+		0.0,
+		"%",
+		"Vary the strength, attack, release, filter and fine tuning of each new strike. \
+		 Repetitions are reproducible. MIDI timing and velocity layers stay intact.",
+	),
+	ParamInfo::new(
+		"vibrato",
+		"Vibrato",
+		0.0,
+		40.0,
+		0.0,
+		"cents",
+		"Depth of a gradual, independent vibrato on held notes. Adds to the mod wheel. \
+		 Use small amounts on recordings with natural vibrato.",
+	),
 ];
 
 pub static INFO: DeviceInfo = DeviceInfo {
@@ -254,8 +277,10 @@ pub static INFO: DeviceInfo = DeviceInfo {
 		(one file is mapped across the keyboard at its detected root key) and edit zones \
 		with set_zone. Acoustic presets include recorded pianos, pipe organ, solo and section \
 		strings, woodwinds, brass, percussion and plucked strings. Grand Piano has three \
-		dynamics. Staccato strings and brass, Pizzicato Cellos and Timpani alternate takes \
-		on repeated notes. Guitar presets include acoustic and electric \
+		dynamics. Staccato strings and brass, pizzicato, timpani, archtop and muted guitars \
+		alternate two takes. Electric Guitar, Electric Bass and Picked Bass cycle four. \
+		Use variation for subtle changes on each attack and vibrato \
+		for long woodwind and string notes. Guitar presets include acoustic and electric \
 		guitars, palm mutes and electric bass. Add guitar_amp after a clean electric guitar. \
 		Also includes synthesized keys, pads and 808s.",
 	params: &PARAMS,
@@ -290,6 +315,63 @@ const STEAL_MS: f32 = 5.0;
 const CHOKE_MS: f32 = 4.0;
 const ALL_OFF_MS: f32 = 10.0;
 
+/// One performance per strike, shared by simultaneous layers. A stronger strike
+/// has a faster attack, more level and a brighter filter. Velocity mapping still
+/// sees the unmodified MIDI value. Pitch and release have independent variation.
+#[derive(Clone, Copy, Default)]
+struct Performance {
+	strength: f32,
+	release: f32,
+	tuning: f32,
+	scoop: f32,
+	age: f32,
+	delay: f32,
+	phase: f32,
+	rate: f32,
+	depth: f32,
+}
+
+impl Performance {
+	fn strike(pitch: u8, repetition: u32, amount: f32) -> Self {
+		// Independent streams per key: changing a chord's voicing or inserting
+		// another layer must not alter an unrelated note's performance.
+		let seed =
+			(u32::from(pitch) + 1).wrapping_mul(0x9e37_79b9) ^ repetition.wrapping_mul(0x85eb_ca6b);
+		let mut rng = Rng::new(super::scramble(seed));
+		Self {
+			strength: rng.bipolar() * amount,
+			release: rng.bipolar() * amount,
+			tuning: 0.03 * rng.bipolar() * amount,
+			scoop: 0.05 * rng.bipolar() * amount,
+			delay: 0.18 + 0.12 * rng.unipolar(),
+			phase: rng.unipolar(),
+			rate: 5.3 + 0.55 * rng.bipolar(),
+			..Self::default()
+		}
+	}
+
+	/// Advance at the voice control rate, independently of host buffer sizes.
+	/// Keep this clock through note-off so the pitch never jumps on release.
+	fn pitch(&mut self, dt: f32, cents: f32) -> f32 {
+		let age = self.age;
+		self.age = (age + dt).min(1.0);
+		let settle = (1.0 - age / 0.095).max(0.0);
+		let offset = self.tuning + self.scoop * settle * settle;
+		if age < self.delay {
+			return offset;
+		}
+		self.depth += (cents - self.depth) * (dt * 55.0).min(1.0);
+		if self.depth < 1e-5 && cents == 0.0 {
+			self.depth = 0.0;
+			return offset;
+		}
+		let fade = ((age - self.delay) / 0.32).min(1.0);
+		let wave = (self.phase * std::f32::consts::TAU).sin();
+		self.phase = (self.phase + self.rate * dt).fract();
+		offset + 0.01 * self.depth * wave * fade * fade * (3.0 - 2.0 * fade)
+	}
+}
+
 #[derive(Clone, Copy, Default)]
 struct Voice {
 	slot: SlotInfo,
@@ -305,6 +387,7 @@ struct Voice {
 	target: f32,
 	velocity: f32,
 	vel_gain: f32,
+	performance: Performance,
 	ratio: f64,
 	counter: u32,
 	svf: [Svf; 2],
@@ -334,7 +417,8 @@ pub struct Sampler {
 	gain: Smoother,
 	clock: u64,
 	last_pitch: Option<f32>,
-	rr: [u32; 17],
+	strikes: [u32; 128],
+	rr: [u32; RR_COUNTERS],
 	/// Longest playable region without a loop (seconds), for one-shot tails.
 	longest: f32,
 	expr: Expression,
@@ -362,7 +446,8 @@ impl Sampler {
 			sample_rate: 48_000.0,
 			clock: 0,
 			last_pitch: None,
-			rr: [0; 17],
+			strikes: [0; 128],
+			rr: [0; RR_COUNTERS],
 			longest: 0.0,
 			expr: Expression::default(),
 			pitch_offset: 0.0,
@@ -403,10 +488,10 @@ impl Sampler {
 		let p = &self.params;
 		v.amp.set_sample_rate(self.sample_rate);
 		v.amp.set_params(
-			p.get(P_AMP_ATTACK),
+			p.get(P_AMP_ATTACK) * (1.0 - 0.48 * v.performance.strength),
 			p.get(P_AMP_DECAY),
 			p.get(P_AMP_SUSTAIN) * 0.01,
-			p.get(P_AMP_RELEASE),
+			p.get(P_AMP_RELEASE) * (1.0 + 0.22 * v.performance.release),
 		);
 		v.filter_env.set_sample_rate(self.sample_rate);
 		v.filter_env.set_params(
@@ -457,14 +542,24 @@ impl Sampler {
 				n += 1;
 			}
 		});
+		let count = &mut self.strikes[usize::from(pitch.min(127))];
+		let performance = Performance::strike(pitch, *count, self.params.get(P_VARIATION) * 0.01);
+		if n > 0 {
+			*count = count.wrapping_add(1);
+		}
 		for &zone in &chosen[..n] {
-			if self.zones[zone].sample.is_some() {
-				self.start_voice(zone, pitch, velocity, start_pitch);
-			}
+			self.start_voice(zone, pitch, velocity, start_pitch, performance);
 		}
 	}
 
-	fn start_voice(&mut self, zone: usize, pitch: u8, velocity: f32, start_pitch: f32) {
+	fn start_voice(
+		&mut self,
+		zone: usize,
+		pitch: u8,
+		velocity: f32,
+		start_pitch: f32,
+		performance: Performance,
+	) {
 		let sr = self.sample_rate;
 		let choke = self.zones[zone].choke;
 		if choke > 0 {
@@ -507,7 +602,8 @@ impl Sampler {
 				velocity,
 				p.get(P_VELOCITY) * 0.01,
 				p.get(P_VELOCITY_CURVE) * 0.01,
-			),
+			) * db_to_gain(performance.strength * 2.0),
+			performance,
 			ratio: 1.0,
 			counter: 0,
 			svf: [Svf::default(); 2],
@@ -577,14 +673,17 @@ impl Sampler {
 			+ zone.tune
 			+ p.get(P_TRANSPOSE)
 			+ self.pitch_offset
-			+ self.expr.note_bend(v.note);
+			+ self.expr.note_bend(v.note)
+			+ v.performance
+				.pitch(CONTROL as f32 / self.sample_rate, p.get(P_VIBRATO));
 		v.ratio = 2.0_f64.powf(f64::from(semis) / 12.0) * f64::from(self.rt[v.zone].sample_rate)
 			/ f64::from(self.sample_rate);
 		if p.choice(P_FILTER_TYPE) != 0 {
 			let offset = v.filter_env.level() * p.get(P_FILTER_ENV_AMOUNT)
 				+ v.velocity * 48.0 * p.get(P_FILTER_VELOCITY) * 0.01
 				+ (v.pitch - 60.0) * p.get(P_FILTER_KEY_TRACK) * 0.01
-				+ self.expr.filter_semitones(v.note);
+				+ self.expr.filter_semitones(v.note)
+				+ 4.0 * v.performance.strength;
 			let cutoff = p.get(P_FILTER_CUTOFF) * 2.0_f32.powf(offset / 12.0);
 			v.coeffs = SvfCoeffs::new(cutoff, p.get(P_FILTER_RESONANCE) * 0.01, self.sample_rate);
 		}
@@ -719,13 +818,16 @@ impl Processor for Sampler {
 		}
 		self.gain.snap();
 		self.last_pitch = None;
-		self.rr = [0; 17];
+		self.strikes.fill(0);
+		self.rr = [0; RR_COUNTERS];
 		self.held.clear();
 		self.expr = Expression::default();
 	}
 
 	fn tail_seconds(&self) -> f32 {
-		let release = self.params.get(P_AMP_RELEASE) * 0.0014 + 0.05;
+		let release = self.params.get(P_AMP_RELEASE)
+			* 0.0014 * (1.0 + 0.0022 * self.params.get(P_VARIATION))
+			+ 0.05;
 		let one_shot = if self.one_shot() { self.longest } else { 0.0 };
 		(release + one_shot).min(30.0)
 	}
@@ -772,7 +874,8 @@ impl Processor for Sampler {
 			})
 			.fold(0.0, f32::max);
 		self.zones = zones;
-		self.rr = [0; 17];
+		self.strikes.fill(0);
+		self.rr = [0; RR_COUNTERS];
 		true
 	}
 }
@@ -854,6 +957,116 @@ mod tests {
 		x.windows(2)
 			.map(|w| (w[1] - w[0]).abs())
 			.fold(0.0, f32::max)
+	}
+
+	#[test]
+	fn successive_attacks_do_not_accent_the_same_keys_in_lockstep() {
+		for i in 0..16 {
+			// A linear seed can make neighboring repetitions nearly identical
+			// or inverted across the entire keyboard.
+			let mut product = 0.0;
+			let mut energy = [0.0, 0.0];
+			for key in 0..128 {
+				let a = Performance::strike(key, i, 1.0).strength;
+				let b = Performance::strike(key, i + 1, 1.0).strength;
+				product += a * b;
+				energy[0] += a * a;
+				energy[1] += b * b;
+			}
+			assert!(product.abs() < 0.4 * (energy[0] * energy[1]).sqrt());
+		}
+	}
+
+	#[test]
+	fn expression_is_repeatable_and_independent_of_host_block_size() {
+		let mut s = sampler(vec![Zone::new(sine(440.0, SR, 1.0), 0, 127, 69)]);
+		let retrigger = 28_501;
+		let events = [(11, on(69, 0)), (retrigger, on(69, 0))];
+		let render = |s: &mut Sampler, size: usize| {
+			s.reset();
+			let mut out = vec![0.0; 60_000];
+			for (block, left) in out.chunks_mut(size).enumerate() {
+				let start = block * size;
+				let midi: Vec<_> = events
+					.iter()
+					.filter(|(f, _)| (start..start + left.len()).contains(f))
+					.map(|(f, e)| e.with_offset((f - start) as u32))
+					.collect();
+				let mut right = vec![0.0; left.len()];
+				s.process(left, &mut right, &midi, &Transport::default());
+			}
+			out
+		};
+		let dry = render(&mut s, 256);
+		s.set_param(P_VARIATION, 85.0);
+		s.set_param(P_VIBRATO, 19.0);
+		let a = render(&mut s, 256);
+		assert!(a == render(&mut s, 79));
+		assert!(a == render(&mut s, 256));
+		// During the retrigger fade two sines can add in phase. Outside that
+		// interval the 0.5 source can gain at most 85% of the 2 dB range.
+		let fade = retrigger..retrigger + (STEAL_MS * SR * 0.001).ceil() as usize;
+		let single = 0.5 * db_to_gain(1.7) + 1e-4;
+		for (i, &v) in a.iter().enumerate() {
+			let bound = if fade.contains(&i) {
+				2.0 * single
+			} else {
+				single
+			};
+			assert!(v.abs() <= bound, "sample {i} is {v} (bound {bound})");
+		}
+		assert!(
+			a[1_000..6_000]
+				.iter()
+				.zip(&a[29_490..])
+				.any(|(x, y)| (x - y).abs() > 0.02)
+		);
+		s.set_param(P_VARIATION, 0.0);
+		s.set_param(P_VIBRATO, 0.0);
+		assert!(dry == render(&mut s, 79));
+	}
+
+	#[test]
+	fn vibrato_enters_after_the_attack_and_leaves_the_pitch_center_intact() {
+		let mut s = sampler(vec![Zone::new(sine(440.0, SR, 2.0), 0, 127, 69)]);
+		let dry = run(&mut s, &[(0, on(69, 0))], 72_000);
+		s.reset();
+		s.set_param(P_VIBRATO, 24.0);
+		let held = run(&mut s, &[(0, on(69, 0))], 72_000);
+		assert!(held[..8_000] == dry[..8_000]);
+		let cents = |v: &[f32]| 1200.0 * (frequency(v) / 440.0).log2();
+		let tail = &held[32_000..70_400];
+		assert!(cents(tail).abs() < 2.5);
+		let deviations: Vec<_> = tail.as_chunks::<960>().0.iter().map(|v| cents(v)).collect();
+		assert!(deviations.iter().any(|d| *d > 20.0));
+		assert!(deviations.iter().any(|d| *d < -20.0));
+		assert!(deviations.iter().all(|d| d.abs() < 24.1));
+	}
+
+	#[test]
+	fn variation_keeps_stacked_layers_together_and_keys_independent() {
+		let base = Zone::new(sine(440.0, SR, 0.5), 0, 127, 69);
+		let mut s = sampler(vec![base.clone(), base]);
+		s.set_param(P_VARIATION, 100.0);
+		let strike = |s: &mut Sampler| {
+			s.note_on(69, 0.7);
+			let notes: Vec<_> = s
+				.voices
+				.iter()
+				.filter(|v| v.slot.active && !v.slot.fading && v.note == 69)
+				.collect();
+			assert_eq!(notes.len(), 2);
+			assert_eq!(notes[0].performance.tuning, notes[1].performance.tuning);
+			assert_eq!(notes[0].vel_gain, notes[1].vel_gain);
+			(notes[0].performance.tuning, notes[0].vel_gain)
+		};
+		let first = strike(&mut s);
+		let second = strike(&mut s);
+		assert_ne!(first, second);
+		s.reset();
+		assert_eq!(first, strike(&mut s));
+		s.note_on(65, 0.9);
+		assert_eq!(second, strike(&mut s));
 	}
 
 	#[test]

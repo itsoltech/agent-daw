@@ -44,6 +44,9 @@ fn profile_name(profile: Profile) -> &'static str {
 		Profile::Guitar => tr("Guitar"),
 		Profile::Strings => tr("Strings"),
 		Profile::Melody => tr("Melody"),
+		Profile::Strumming => tr("Strumming"),
+		Profile::Winds => tr("Winds"),
+		Profile::Bowing => tr("Bowing"),
 	}
 }
 
@@ -247,8 +250,10 @@ fn options(ui: &mut Ui, settings: &mut Settings) {
 		.show(ui, |ui| {
 			ui.horizontal_wrapped(|ui| {
 				theme::section_label(ui, tr("Profile"));
+				let row_height = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
 				egui::ComboBox::from_id_salt("humanize-profile")
 					.width(132.0)
+					.height(row_height * Profile::ALL.len() as f32)
 					.selected_text(profile_name(settings.profile))
 					.show_ui(ui, |ui| {
 						for profile in Profile::ALL {
@@ -532,5 +537,51 @@ impl Chart {
 				ui.label(RichText::new(format!("{label}  {value}")).color(theme::TEXT_DIM));
 			}
 		});
+	}
+}
+
+#[test]
+fn all_profiles_can_be_selected_at_minimum_window_size() {
+	use cadenza_core::{PPQ, Tick};
+	use cadenza_model::{Clip, Document, Note, Project, Track, TrackKind};
+	use egui_kittest::{Harness, kittest::Queryable};
+
+	let mut state = AppState::headless();
+	let mut project = Project::new("Take");
+	let mut track = Track::new("Part", TrackKind::Instrument);
+	let clip = Clip::midi("Intro", Tick::ZERO, Tick(4 * PPQ)).with_notes([Note::new(
+		60,
+		Tick(PPQ),
+		Tick(PPQ),
+		0.6,
+	)]);
+	let id = clip.id;
+	track.clips.push(clip);
+	project.tracks.push(track);
+	state.load_document(Document::new(project), None);
+	assert!(state.open_humanize(id, Default::default()));
+	state.audition_humanize(Audition::A).unwrap();
+	let mut dialog = HumanizeUi::default();
+	let mut h = Harness::builder()
+		.with_size(vec2(960.0, 600.0))
+		.build_ui_state(
+			move |ui, state| {
+				if theme::needs_apply(ui.ctx()) {
+					theme::apply(ui.ctx());
+					ui.ctx().request_discard("fonts");
+					return;
+				}
+				dialog.show(ui.ctx(), state);
+			},
+			state,
+		);
+	h.run_steps(4);
+	for profile in Profile::ALL.into_iter().rev() {
+		let current = h.state().humanize_settings(Audition::A).profile;
+		h.get_by_value(profile_name(current)).click();
+		h.run_steps(3);
+		h.get_by_label(profile_name(profile)).click();
+		h.run_steps(3);
+		assert_eq!(h.state().humanize_settings(Audition::A).profile, profile);
 	}
 }

@@ -112,11 +112,13 @@ Poniższy przykład tworzy nowy projekt bez dodatkowych wtyczek. Nuty zapisano j
 
 ## Instrumenty akustyczne i gitary
 
-Wbudowany sampler oferuje [34 brzmienia akustyczne i sześć gitarowych](docs/mixer.md#instrumenty-akustyczne). Aplikacja i repozytorium zawierają 625 nagrań instrumentów w formacie FLAC (około 54 MB) w katalogu `assets/samples`. Brzmienia i efekty działają offline.
+Wbudowany sampler oferuje [34 brzmienia akustyczne i sześć gitarowych](docs/mixer.md#instrumenty-akustyczne). W `assets/samples` znajdziesz 838 nagrań instrumentów w formacie FLAC (około 75 MB) oraz 256 próbek zestawów perkusyjnych. Brzmienia i efekty działają offline.
 
-Naciśnij **F6** i wybierz **Devices → Acoustic** lub **Guitar**. W sekcji **Acoustic** instrumenty są pogrupowane w rodziny. Możesz szukać po polsku, np. `skrzypce`, `fortepian` lub `kotły`. Przeciągnij instrument pod ostatnią ścieżkę, żeby utworzyć nową, albo na ścieżkę MIDI, żeby zmienić jej brzmienie.
+W przeglądarce (**F6**) wybierz **Devices → Acoustic** lub **Guitar**. W sekcji **Acoustic** instrumenty są pogrupowane w rodziny. Możesz szukać po polsku, np. `skrzypce`, `fortepian` lub `kotły`. Przeciągnij instrument pod ostatnią ścieżkę, żeby utworzyć nową, albo na ścieżkę MIDI, żeby zmienić jej brzmienie.
 
-W edytorze nut (**F7**) ustaw dla trzech kolejnych nut **Grand Piano** siłę uderzenia (velocity) na 40, 75 i 105, żeby usłyszeć trzy różne ataki młoteczka. Na **Staccato Violins** powtórz kilka razy ten sam dźwięk. Usłyszysz na przemian dwa pociągnięcia smyczka.
+Zaznacz ścieżkę **Grand Piano** i naciśnij **F7**. Na pustej ścieżce otworzy się nowy, jednotaktowy klip. Naciśnij **P** i kliknij trzy razy w tym samym wierszu siatki. Przytrzymaj **Alt** i obracaj kółkiem myszy nad kolejnymi nutami. Ustaw siłę uderzenia (velocity) na około 30%, 60% i 85%, żeby usłyszeć trzy różne ataki młoteczka.
+
+W 13 brzmieniach powtórzenia tej samej nuty uruchamiają na zmianę różne nagrania. Na **Staccato Violins** usłyszysz dwa pociągnięcia smyczka, na **Electric Guitar** cztery uderzenia w strunę. W [ustawieniach samplera](docs/mixer.md#ustawienia-samplera) możesz też zróżnicować ataki (**Variation**) i dodać wibrato do długich nut (**Vibrato**).
 
 Na początek wybierz **Electric Guitar** i dodaj na tej samej ścieżce **Effects → Guitar Amp**. Porównaj **Clean Combo** z **British Crunch**. Do rytmicznego grania wstaw **Wah** przed wzmacniaczem. [Gitary i przykładowe ustawienia efektów](docs/mixer.md#gitary-i-efekty-gitarowe).
 
@@ -137,7 +139,9 @@ W otwartym edytorze **Notes** zaznacz nutę i napisz w czacie „Przenieś drug�
 
 ## Porównanie wykonań MIDI
 
-W piano roll kliknij **Humanize** obok **Quantize**. Przełączaj **Original**, **A** i **B** podczas gry. Każdy wariant ma własny profil, parametry i ziarno. **Apply** zapisuje wybrany wariant w jednym kroku. W [przykładzie „Kalka”](docs/humanize.md) możesz usłyszeć wpływ swingu, opóźnienia werbla i zmiennych akcentów na tle tej samej partii basu.
+Zaznacz klip MIDI, otwórz piano roll (**F7**) i kliknij **Humanize** obok **Quantize**. Program dobiera [profil wariantu A](docs/humanize.md#profile) do każdego z 40 brzmień. **Strumming** zmienia kierunek uderzeń kostki, **Winds** zostawia czas na oddech, a **Bowing** rozróżnia legato i oddzielne pociągnięcia smyczka. Wariant **B** zaczyna od **Tight**.
+
+Naciśnij spację i przełączaj **Original**, **A** i **B**. Dobierz siłę zmian suwakiem **Amount** i zatwierdź wybrane wykonanie przez **Apply A** lub **Apply B**. W [przykładzie „Kalka”](docs/humanize.md) usłyszysz wpływ swingu, opóźnienia werbla i zmiennych akcentów na tle tej samej partii basu.
 
 ```sh
 python3 examples/humanize.py --out .local/kalka

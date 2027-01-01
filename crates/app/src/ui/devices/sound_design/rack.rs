@@ -100,7 +100,7 @@ pub(super) fn rack(
 		1 => piano(ui, state, layer),
 		2 if section == 0 => {
 			let h = if p.cx.salt != DOCK {
-				devices::sampler::compact_height(ui.available_width())
+				devices::sampler::compact_zones_height(ui.available_width())
 			} else if ui.available_width() >= 800. {
 				ui.available_height().clamp(240., 420.)
 			} else {
@@ -579,6 +579,8 @@ fn sample(ui: &mut Ui, state: &mut AppState, p: Patch) {
 			("filter_key_track", mark("Key track")),
 			("velocity_sensitivity", mark("Velocity")),
 			("velocity_curve", mark("Velocity Curve")),
+			("variation", tr("Variation")),
+			("vibrato", tr("Vibrato")),
 			("gain", mark("Gain")),
 		],
 		color,

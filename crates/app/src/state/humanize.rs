@@ -7,7 +7,7 @@ use crate::i18n::tr;
 use cadenza_core::{ClipId, NoteId, Tick};
 use cadenza_mcp::McpError;
 use cadenza_model::humanize::{Plan, Profile, Settings, frozen_track, plan};
-use cadenza_model::{Document, Project};
+use cadenza_model::{Document, Project, Track};
 use std::cell::OnceCell;
 use std::collections::BTreeSet;
 
@@ -61,6 +61,42 @@ impl Comparison {
 
 const CLOSED: &str = "The humanize dialog is closed";
 
+fn initial_profile(track: &Track) -> Option<Profile> {
+	if super::library::is_kit(track) {
+		return Some(Profile::BoomBap);
+	}
+	let device = track.instrument.as_ref()?;
+	if device.builtin_id() != Some("sampler") || device.zones.is_empty() {
+		return None;
+	}
+
+	// Collect Files preserves the original sample names even on collisions.
+	// Accept reordered or trimmed maps, but leave mixed instruments alone.
+	let samples: Vec<_> = device
+		.zones
+		.iter()
+		.map(|z| z.sample.display_name())
+		.collect();
+	let preset = cadenza_dsp::factory_presets("sampler").iter().find(|p| {
+		matches!(p.category, "Acoustic" | "Guitar")
+			&& samples
+				.iter()
+				.all(|sample| p.zones.iter().any(|z| z.sample == sample.as_str()))
+	})?;
+	let family = super::browser::instrument_family(preset.name);
+	Some(match (family, preset.name) {
+		(_, "Electric Bass" | "Picked Bass" | "Pizzicato Bass") => Profile::Bass,
+		(_, "Pizzicato Violins" | "Pizzicato Cellos") => Profile::Strings,
+		("Strings", _) => Profile::Bowing,
+		("Woodwinds" | "Brass", _) => Profile::Winds,
+		("Guitar", _) | (_, "Strumstick") => Profile::Strumming,
+		("Plucked strings", _) => Profile::Guitar,
+		(_, "Timpani") => Profile::Natural,
+		("Keys" | "Percussion", _) => Profile::Keys,
+		_ => return None,
+	})
+}
+
 impl AppState {
 	/// A shorter linked instance can still have hidden notes in a Select All.
 	/// Keep the editor's selection intact and never expand an empty intersection.
@@ -111,9 +147,8 @@ impl AppState {
 				));
 				return false;
 			}
-			if super::library::is_kit(track) {
-				comparison.variants[Audition::A as usize].settings =
-					Settings::preset(Profile::BoomBap);
+			if let Some(profile) = initial_profile(track) {
+				comparison.variants[Audition::A as usize].settings = Settings::preset(profile);
 			}
 		}
 		match comparison.plan(self.project(), Audition::Original) {
@@ -337,7 +372,7 @@ mod tests {
 	use super::*;
 	use crate::state::RELOAD_DEBOUNCE;
 	use cadenza_core::{LinkId, PPQ};
-	use cadenza_model::{Clip, Command, Device, Note, Track, TrackKind};
+	use cadenza_model::{Clip, Command, Device, Note, SampleZone, TrackKind};
 	use std::time::Instant;
 
 	fn song() -> (AppState, ClipId, NoteId) {
@@ -371,6 +406,76 @@ mod tests {
 			bias_ms: ms,
 			..Settings::default()
 		}
+	}
+
+	#[test]
+	fn only_recorded_sampler_presets_get_instrument_profiles() {
+		let mut track = Track::new("Renamed", TrackKind::Instrument);
+		let mut mapped = std::collections::BTreeMap::new();
+		for preset in cadenza_dsp::factory_presets("sampler") {
+			let mut sampler = Device::builtin("sampler", "Sampler");
+			sampler.zones = preset
+				.zones
+				.iter()
+				.rev()
+				.map(|z| SampleZone::full_keyboard(format!("Samples/{}", z.sample), z.root_key))
+				.collect();
+			track.instrument = Some(sampler);
+			let profile = initial_profile(&track);
+			if matches!(preset.category, "Acoustic" | "Guitar") {
+				let profile = profile.expect(preset.name);
+				assert_ne!(profile, Profile::BoomBap, "{}", preset.name);
+				mapped.insert(preset.name, profile);
+			} else {
+				assert_eq!(profile, None, "{}", preset.name);
+			}
+		}
+		assert_eq!(mapped.len(), 40);
+		for (name, expected) in [
+			("Grand Piano", Profile::Keys),
+			("Pipe Organ", Profile::Keys),
+			("Solo Violin", Profile::Bowing),
+			("Bowed Bass", Profile::Bowing),
+			("Staccato Cellos", Profile::Bowing),
+			("Pizzicato Violins", Profile::Strings),
+			("Pizzicato Bass", Profile::Bass),
+			("Picked Bass", Profile::Bass),
+			("Alto Sax", Profile::Winds),
+			("Solo Trumpet", Profile::Winds),
+			("Nylon Guitar", Profile::Strumming),
+			("Strumstick", Profile::Strumming),
+			("Concert Harp", Profile::Guitar),
+			("Timpani", Profile::Natural),
+		] {
+			assert_eq!(mapped[name], expected, "{name}");
+		}
+	}
+
+	#[test]
+	fn collected_samples_choose_only_a_and_mixed_maps_keep_the_default() {
+		let (mut s, clip, _) = song();
+		let mut project = s.project().clone();
+		let track = &mut project.tracks[0];
+		track.name = "Grand Piano".into();
+		let mut sampler = Device::builtin("sampler", "Grand Piano");
+		let mut renamed = SampleZone::full_keyboard("Concert Flute 60.flac", 60);
+		renamed.sample.path = "Samples/Concert Flute 60 (2).flac".into();
+		let mut unnamed = SampleZone::full_keyboard("Samples/Concert Flute 64.flac", 64);
+		unnamed.sample.name.clear();
+		sampler.zones = vec![renamed, unnamed];
+		track.instrument = Some(sampler.clone());
+		s.load_document(Document::new(project.clone()), None);
+		assert!(s.open_humanize(clip, BTreeSet::new()));
+		assert_eq!(s.humanize_settings(A), Settings::preset(Profile::Winds));
+		assert_eq!(s.humanize_settings(B), Settings::preset(Profile::Tight));
+
+		sampler
+			.zones
+			.push(SampleZone::full_keyboard("Concert Flute solo.flac", 60));
+		project.tracks[0].instrument = Some(sampler);
+		s.load_document(Document::new(project), None);
+		assert!(s.open_humanize(clip, BTreeSet::new()));
+		assert_eq!(s.humanize_settings(A), Settings::default());
 	}
 
 	#[test]

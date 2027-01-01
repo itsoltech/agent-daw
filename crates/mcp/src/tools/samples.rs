@@ -423,7 +423,7 @@ pub struct ZonePatch {
 	/// 0 = main output, 1..=8 = extra output (drum_sampler) for its own mixer bus.
 	#[serde(default)]
 	pub output: Option<u8>,
-	/// Round-robin group 1..=16 (0 = none): matching zones of a group take turns.
+	/// Round-robin group 1..=128 (0 = none): matching zones of a group take turns.
 	#[serde(default)]
 	pub round_robin: Option<u8>,
 	/// Velocity range 0..=1 of this zone (velocity layers).

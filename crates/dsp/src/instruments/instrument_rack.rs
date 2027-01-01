@@ -1030,6 +1030,8 @@ mod tests {
 		assert_eq!(macro_code("synth_level"), 1.);
 		assert_eq!(macro_code("ep_brightness"), 161.);
 		assert_eq!(macro_code("sample_gain"), 289.);
+		assert_eq!(macro_code("sample_variation"), 311.);
+		assert_eq!(macro_code("sample_vibrato"), 312.);
 		assert_eq!(macro_code("drum_level"), 385.);
 		for (i, child) in CHILDREN.iter().enumerate() {
 			for param in child.params {

@@ -353,22 +353,28 @@ pub fn pick_slot(slots: &[SlotInfo], polyphony: usize) -> (usize, Option<usize>)
 	(slot, steal)
 }
 
+/// The sampler can alternate takes independently for every MIDI root.
+pub const MAX_ROUND_ROBIN: u8 = 128;
+pub const RR_COUNTERS: usize = MAX_ROUND_ROBIN as usize + 1;
+
 /// Picks which zones a note-on starts: every matching zone with `round_robin == 0`, and
-/// one matching zone per round-robin group, in turn (`counters` per group 1..=16).
+/// one matching zone per round-robin group, in turn (`counters` per group 1..=128).
+/// Missing files stay mapped but cannot take a turn away from a playable take.
 /// Calls `start` with each chosen zone index. Realtime safe.
 pub fn select_zones(
 	zones: &[Zone],
 	pitch: u8,
 	velocity: f32,
-	counters: &mut [u32; 17],
+	counters: &mut [u32; RR_COUNTERS],
 	mut start: impl FnMut(usize),
 ) {
-	let mut seen = [false; 17];
+	let mut seen = [false; RR_COUNTERS];
+	let playable = |z: &Zone| z.sample.is_some() && z.matches(pitch, velocity);
 	for (i, z) in zones.iter().enumerate() {
-		if !z.matches(pitch, velocity) {
+		if !playable(z) {
 			continue;
 		}
-		let g = usize::from(z.round_robin.min(16));
+		let g = usize::from(z.round_robin.min(MAX_ROUND_ROBIN));
 		if g == 0 {
 			start(i);
 			continue;
@@ -377,18 +383,13 @@ pub fn select_zones(
 			continue;
 		}
 		seen[g] = true;
-		let members = zones
-			.iter()
-			.filter(|o| o.round_robin.min(16) as usize == g && o.matches(pitch, velocity))
-			.count() as u32;
-		let pick = counters[g] % members;
+		let mut members =
+			zones.iter().enumerate().skip(i).filter(|(_, o)| {
+				usize::from(o.round_robin.min(MAX_ROUND_ROBIN)) == g && playable(o)
+			});
+		let pick = counters[g] % members.clone().count() as u32;
 		counters[g] = counters[g].wrapping_add(1);
-		if let Some((j, _)) = zones
-			.iter()
-			.enumerate()
-			.filter(|(_, o)| o.round_robin.min(16) as usize == g && o.matches(pitch, velocity))
-			.nth(pick as usize)
-		{
+		if let Some((j, _)) = members.nth(pick as usize) {
 			start(j);
 		}
 	}
@@ -456,10 +457,10 @@ mod tests {
 
 	#[test]
 	fn round_robin_takes_turns_and_layers_all_play() {
-		let mut zones = vec![Zone::default(); 3];
+		let mut zones = vec![ramp_zone(100); 3];
 		zones[0].round_robin = 1;
 		zones[1].round_robin = 1;
-		let mut counters = [0; 17];
+		let mut counters = [0; RR_COUNTERS];
 		let mut picks = Vec::new();
 		for _ in 0..4 {
 			let mut now = Vec::new();
@@ -467,6 +468,48 @@ mod tests {
 			picks.push(now);
 		}
 		assert_eq!(picks, vec![vec![0, 2], vec![1, 2], vec![0, 2], vec![1, 2]]);
+	}
+
+	#[test]
+	fn missing_files_never_consume_a_turn_or_silence_a_playable_group() {
+		let mut zones = vec![ramp_zone(100); 128];
+		for zone in &mut zones {
+			zone.round_robin = 128;
+		}
+		let mut counters = [0; RR_COUNTERS];
+		for index in 0..128 {
+			let mut picks = Vec::new();
+			select_zones(&zones, 60, 0.5, &mut counters, |i| picks.push(i));
+			assert_eq!(picks, [index]);
+		}
+		for (i, zone) in zones.iter_mut().enumerate() {
+			if i != 5 && i != 126 {
+				zone.sample = None;
+			}
+		}
+		for index in [5, 126, 5, 126] {
+			let mut picks = Vec::new();
+			select_zones(&zones, 60, 0.5, &mut counters, |i| picks.push(i));
+			assert_eq!(picks, [index]);
+		}
+		zones[5].sample = None;
+		zones[126].sample = None;
+		select_zones(&zones, 60, 0.5, &mut counters, |_| panic!("empty group"));
+		assert_eq!(counters[128], 132);
+	}
+
+	#[test]
+	fn large_keymaps_keep_separate_take_counters() {
+		let mut zones = vec![ramp_zone(100); 6];
+		for (z, g) in zones.iter_mut().zip([16, 16, 17, 17, 128, 128]) {
+			z.round_robin = g;
+		}
+		let mut counters = [0; RR_COUNTERS];
+		for expected in [[0, 2, 4], [1, 3, 5]] {
+			let mut picks = Vec::new();
+			select_zones(&zones, 60, 0.6, &mut counters, |i| picks.push(i));
+			assert_eq!(picks, expected);
+		}
 	}
 
 	#[test]

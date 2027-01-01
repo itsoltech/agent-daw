@@ -23,10 +23,13 @@ pub enum Profile {
 	Guitar,
 	Strings,
 	Melody,
+	Strumming,
+	Winds,
+	Bowing,
 }
 
 impl Profile {
-	pub const ALL: [Self; 8] = [
+	pub const ALL: [Self; 11] = [
 		Self::Natural,
 		Self::BoomBap,
 		Self::Tight,
@@ -35,6 +38,9 @@ impl Profile {
 		Self::Guitar,
 		Self::Strings,
 		Self::Melody,
+		Self::Strumming,
+		Self::Winds,
+		Self::Bowing,
 	];
 
 	pub fn id(self) -> &'static str {
@@ -47,6 +53,9 @@ impl Profile {
 			Self::Guitar => "guitar",
 			Self::Strings => "strings",
 			Self::Melody => "melody",
+			Self::Strumming => "strumming",
+			Self::Winds => "winds",
+			Self::Bowing => "bowing",
 		}
 	}
 }
@@ -72,7 +81,8 @@ pub struct Settings {
 	pub accents: f64,
 	/// Maximum length variation in percent.
 	pub length_pct: f64,
-	/// Total spread in milliseconds. Negative reverses the order.
+	/// Total spread in milliseconds. Negative reverses the order (the first
+	/// stroke of each phrase for Strumming).
 	pub strum_ms: f64,
 	/// Additional shift for GM snare hits in the Boom bap profile.
 	pub snare_ms: f64,
@@ -161,6 +171,28 @@ impl Settings {
 				accents: 0.65,
 				length_pct: 8.0,
 				group_chords: false,
+				..base
+			},
+			Profile::Strumming => Self {
+				timing_ms: 4.0,
+				velocity: 3,
+				strum_ms: 32.0,
+				accents: 0.8,
+				length_pct: 12.0,
+				..base
+			},
+			Profile::Winds => Self {
+				timing_ms: 6.0,
+				velocity: 3,
+				accents: 0.8,
+				length_pct: 18.0,
+				..base
+			},
+			Profile::Bowing => Self {
+				timing_ms: 5.0,
+				velocity: 2,
+				accents: 0.75,
+				length_pct: 10.0,
 				..base
 			},
 		}

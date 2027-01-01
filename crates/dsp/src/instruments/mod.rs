@@ -12,6 +12,16 @@ pub mod sample_voice;
 pub mod sampler;
 pub mod voice_readings;
 
+/// Mix key and strike count before seeding xorshift so adjacent keys and
+/// successive strikes have independent attacks.
+fn scramble(mut x: u32) -> u32 {
+	x ^= x >> 16;
+	x = x.wrapping_mul(0x7feb_352d);
+	x ^= x >> 15;
+	x = x.wrapping_mul(0x846c_a68b);
+	x ^ (x >> 16)
+}
+
 /// Bookkeeping every polyphonic voice carries for allocation/stealing.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct VoiceSlot {

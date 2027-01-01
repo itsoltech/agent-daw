@@ -123,7 +123,7 @@ pub struct Zone {
 	pub choke: u8,
 	/// 0 = main output; 1..=n = extra (aux) stereo output n of devices that have them.
 	pub output: u8,
-	/// Round-robin group 1..=16: zones matching the same note in one group take turns
+	/// Round-robin group 1..=128: zones matching the same note in one group take turns
 	/// (one per note-on). 0 = every matching zone plays (layers).
 	pub round_robin: u8,
 }

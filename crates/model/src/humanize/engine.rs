@@ -235,6 +235,92 @@ fn visibility_boundaries(project: &Project, clip: &Clip) -> Vec<i64> {
 	ends
 }
 
+// Each distinct attack is one stroke. Ringing strings can carry across a
+// bar line. A full beat of silence resets the picking or bowing hand.
+#[derive(Default)]
+struct Strokes {
+	alternate: bool,
+	release: i64,
+	slurs: u128,
+	slur_ends: u128,
+	arrivals: u128,
+}
+
+impl Strokes {
+	fn advance(&mut self, chord: &[Note], beat: i64) {
+		let start = chord[0].start.0;
+		self.alternate = !self.alternate && self.release > 0 && start - self.release < beat;
+		for n in chord {
+			self.release = self.release.max(start.saturating_add(n.length.0));
+		}
+	}
+
+	// A repeated pitch needs a fresh bow even when the gates touch. Use pitch
+	// sets so a held/slurred voice in a double stop can behave independently.
+	fn bow(&mut self, chord: &[Note], following: &[Note], clock: &Clock, clip_start: Tick) {
+		let next = following
+			.chunk_by(|a, b| a.start == b.start)
+			.next()
+			.unwrap_or_default();
+		let pitches = |notes: &[Note]| notes.iter().fold(0, |mask, n| mask | (1u128 << n.pitch));
+		let next_pitches = pitches(next);
+		let new_pitches = next_pitches & !pitches(chord);
+		let mut outgoing = 0;
+		if let Some(n) = next.first()
+			&& new_pitches != 0
+		{
+			// Allow small performance gaps (at most 25 ms or 1/8 of the
+			// interval). Never turn a fast staccato run into a slur.
+			let interval = (n.start - chord[0].start).0;
+			let at = clip_start + n.start;
+			let tolerance = (at.0 - clock.tick(clock.ms(at) - 25.0)).min(interval / 8);
+			for voice in chord {
+				if voice.length.0 >= interval - tolerance {
+					outgoing |= 1u128 << voice.pitch;
+				}
+			}
+			outgoing &= !next_pitches;
+		}
+		// Carry the softer attack to the last note of a slur without
+		// extending that note into a written rest.
+		self.slur_ends = self.arrivals & !next_pitches & !outgoing;
+		self.slurs = outgoing | self.slur_ends;
+		self.arrivals = if outgoing == 0 { 0 } else { new_pitches };
+	}
+}
+
+#[derive(Default)]
+struct WindPhrase {
+	first: i64,
+	last: i64,
+}
+
+impl WindPhrase {
+	// Look ahead only when starting a new phrase. Each note is visited once
+	// plus one boundary check per phrase. Leave room to play across a bar line.
+	fn scan(notes: &[Note], bar: BarInfo, phase: i64, meter_change: i64) -> Self {
+		let first = notes[0].start.0;
+		let boundary = (first - phase)
+			.saturating_add(2 * bar.length.0)
+			.min(meter_change);
+		let mut last = first;
+		let mut release = first;
+		for n in notes {
+			if n.start.0 >= boundary || n.start.0 - release >= bar.beat_length().0 / 2 {
+				break;
+			}
+			last = n.start.0;
+			release = release.max(last.saturating_add(n.length.0));
+		}
+		Self { first, last }
+	}
+
+	fn swell(&self, start: i64) -> f64 {
+		let position = (start - self.first) as f64 / (self.last - self.first).max(1) as f64;
+		4.0 * position * (1.0 - position)
+	}
+}
+
 fn position(
 	project: &Project,
 	clip: &Clip,
@@ -251,6 +337,8 @@ fn position(
 	let mut changes = meter.change_ticks().peekable();
 	let mut section = Tick::ZERO;
 	let mut signature = meter.first();
+	let mut strokes = Strokes::default();
+	let mut wind = WindPhrase::default();
 	let mut i = 0;
 	for chord in notes.chunk_by(|a, b| a.start == b.start) {
 		let start = chord[0].start.0;
@@ -280,6 +368,18 @@ fn position(
 		}
 		let bar = Meter::new(signature, &[]).bar_at(at - section);
 		let phase = (at - section - bar.start).0;
+		// The entire original clip supplies context even for a one-note edit.
+		if matches!(s.profile, Profile::Strumming | Profile::Bowing) {
+			strokes.advance(chord, bar.beat_length().0);
+			if s.profile == Profile::Bowing {
+				strokes.bow(chord, &notes[j..], clock, clip.start);
+			}
+		} else if s.profile == Profile::Winds && (i == 0 || start > wind.last) {
+			let change = changes
+				.peek()
+				.map_or(i64::MAX, |(_, tick, _)| (*tick - clip.start).0);
+			wind = WindPhrase::scan(&notes[i..], bar, phase, change);
+		}
 		// Delay only straight odd sixteenths. Already swung patterns, tuplets
 		// and manual offsets keep their placement.
 		let swing = if phase % (PPQ / 2) == PPQ / 4 {
@@ -296,6 +396,9 @@ fn position(
 			base_ms: clock.shifted_ms(at, swing),
 			shared: draw(mix(s.seed ^ mix(start as u64)), 0x4348_4f52_4400),
 			voices: chord.chunk_by(|a, b| a.pitch == b.pitch).count(),
+			next: notes.get(j).map(|n| n.start),
+			strokes: &strokes,
+			wind: &wind,
 		};
 
 		let mut rank = 0;
@@ -330,9 +433,16 @@ struct Onset<'a> {
 	base_ms: f64,
 	shared: f64,
 	voices: usize,
+	next: Option<Tick>,
+	strokes: &'a Strokes,
+	wind: &'a WindPhrase,
 }
 
 impl Onset<'_> {
+	fn reverse(&self) -> bool {
+		(self.s.strum_ms < 0.0) ^ (self.s.profile == Profile::Strumming && self.strokes.alternate)
+	}
+
 	fn play(&self, n: &Note, rank: usize, e: &mut Edit, min: i64, max: i64) {
 		let s = self.s;
 		let (a, b) = n.id.0.as_u64_pair();
@@ -360,7 +470,7 @@ impl Onset<'_> {
 				// chord still gets a full upstroke or downstroke.
 				let earliest = self.clock.ms(self.clip_start + Tick(min));
 				e.constrained |= ms < earliest;
-				let voice = if s.strum_ms < 0.0 {
+				let voice = if self.reverse() {
 					self.voices - 1 - rank
 				} else {
 					rank
@@ -383,13 +493,40 @@ impl Onset<'_> {
 		}
 
 		let variation = feel.gate + draw(key, 3) * (1.0 - feel.gate.abs());
-		let delta =
-			(n.length.0 as f64 * variation * s.amount * s.length_pct / 100.0).round() as i64;
+		let delta = self.gate_delta(n, variation);
 		if e.fixed_length {
 			e.constrained |= delta != 0;
 		} else {
 			e.length = n.length.0.saturating_add(delta).max(1);
 		}
+	}
+
+	fn gate_delta(&self, n: &Note, variation: f64) -> i64 {
+		let s = self.s;
+		if !matches!(s.profile, Profile::Winds | Profile::Bowing) {
+			return (n.length.0 as f64 * variation * s.amount * s.length_pct / 100.0).round()
+				as i64;
+		}
+
+		// Cap the percentage envelope in real time. A whole note shouldn't
+		// lose half a second to a breath. Use the tempo at the release, even
+		// when it differs from the attack, and count any existing rest.
+		let release = Tick((self.clip_start + n.start).0.saturating_add(n.length.0));
+		let ms = self.clock.ms(release);
+		let gap = self
+			.next
+			.map_or(0.0, |t| self.clock.ms(self.clip_start + t) - ms);
+		let cap_ms = match s.profile {
+			Profile::Winds if n.start.0 == self.wind.last => -(85.0 - gap).clamp(20.0, 100.0),
+			Profile::Winds => gap.clamp(0.0, 12.0),
+			Profile::Bowing if self.strokes.slur_ends & (1u128 << n.pitch) != 0 => 0.0,
+			Profile::Bowing if variation > 0.0 => (gap + 15.0).clamp(0.0, 40.0),
+			Profile::Bowing => -70.0,
+			_ => unreachable!(),
+		};
+		let cap = self.clock.tick(ms + cap_ms).abs_diff(release.0) as f64;
+		let range = (n.length.0 as f64 * s.length_pct / 100.0).min(cap);
+		(range * variation * s.amount).round() as i64
 	}
 }
 
@@ -472,6 +609,31 @@ impl Onset<'_> {
 				0.5 * weight + 10.0 * arc - 4.0,
 				if phase + beat >= bar { -0.45 } else { 0.15 },
 			),
+			Profile::Strumming => {
+				// The pick hits the leading string hardest. Downstrokes carry
+				// more weight and ring longer than the lighter return strokes.
+				let up = self.reverse();
+				let leading = if up { rank + 1 == voices } else { rank == 0 };
+				let accent = 0.3 * weight + if up { -6.0 } else { 6.0 };
+				(
+					1.0,
+					accent + if leading { 2.0 } else { 0.0 },
+					if up { -0.85 } else { 0.6 },
+				)
+			}
+			Profile::Winds => {
+				let swell = self.wind.swell(n.start.0);
+				if n.start.0 == self.wind.last {
+					(0.8, 0.2 * weight - 7.0, -0.95)
+				} else {
+					(0.65, 0.2 * weight + 11.0 * swell - 3.0, 0.8)
+				}
+			}
+			Profile::Bowing if self.strokes.slurs & (1u128 << n.pitch) != 0 => {
+				(0.45, 0.2 * weight + 6.0 * arc - 3.0, 0.9)
+			}
+			Profile::Bowing if self.strokes.alternate => (0.85, 0.3 * weight - 5.0, -0.9),
+			Profile::Bowing => (0.7, 0.3 * weight + 6.0, -0.6),
 		};
 		Feel {
 			jitter,

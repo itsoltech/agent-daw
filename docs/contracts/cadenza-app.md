@@ -292,7 +292,8 @@ exposes read tools. A confirmed preset write is a file operation outside Undo.
   Look (redesign T21, design 04): toolbar = clip chip (colour, name, "on <track>" menu) + "+",
   tool chips with glyph + key (`arrange::toolbar_chip`, glyph only < 1320 px), Snap toggle +
   step menu, Key chip (root/scale), "Scale rows" (`PianoView::scale_rows`: in-scale rows
-  lighter, root lighter still), Ghosts, Events, count, Quantize Q, Fit/−/+; one row per key
+  lighter, root lighter still), Ghosts, Events, count, Quantize Q, Humanize, Fit/−/+.
+  The grid shows one row per key
   (C labels, hovered/held key tinted), notes in the track colour by velocity with a release
   grip and names (flats when `piano::prefers_flats`), selected pale with a white outline,
   ghosts outlined; ruler and playhead flag shared with the arrange (`arrange::paint_playhead`);
@@ -323,6 +324,23 @@ exposes read tools. A confirmed preset write is a file operation outside Undo.
   clip to the next bar in the same batch (notes before the start are clamped). Notes are
   auditioned through `AppState::preview_note_on/off`, released on mouse up, panel close and
   track change.
+- Piano roll **Humanize** (`state::humanize`, `ui::humanize`) compares Original,
+  A and B on the selection or whole clip. The toolbar opens on A. Both variants
+  use the original notes and independent settings. Switching profiles keeps the
+  seed. Regenerate advances it and Reset restores the profile defaults.
+  Audition applies the model plan to a private playback copy, including linked
+  clips. Switching variants keeps the playhead in place. Play loops the clip in
+  the mix (its track alone in Pattern mode) and restores the cue on stop.
+  Cancel discards the preview. Apply checks the session change key under the
+  edit lock and commits the chosen plan in one undo step. The dialog stays closed
+  during recording or if the clip or any linked copy belongs to a frozen track.
+  B starts with Tight. A uses Boom bap for kits (`library::is_kit`). For a built-in
+  Sampler, `initial_profile` matches all zone display names to one Acoustic or
+  Guitar preset, including collected, reordered and trimmed maps. Guitars and
+  Strumstick use Strumming, woodwinds and brass use Winds, and bowed strings use
+  Bowing. Electric, Picked and Pizzicato Bass use Bass. Pizzicato Violins and
+  Cellos use Strings, other plucked instruments use Guitar, and keyboards and
+  mallet percussion use Keys. Timpani, mixed maps and unknown instruments use Natural.
 - Transport modes (`state::transport`, view state, not in the project): FL-like PAT | SONG
   switch (L). Song mode plays the arrangement, looping the arrange loop region when on
   (Ctrl+L or the ⟲ button; drag the ruler's upper half or Ctrl+drag the ruler to set it, click
@@ -401,13 +419,17 @@ exposes read tools. A confirmed preset write is a file operation outside Undo.
   double-click an empty spot = a zone of the last loaded file (`InstrumentView.last_sample`,
   else the selected zone's) filling it (`new_zone` / `fit`), double-click a zone =
   `fit_to_neighbours`; right-click auto-map by file name (`auto_map`), split velocity,
-  duplicate, fit, round-robin group, locate, delete; arrows nudge the selected zone while
-  focused; preview notes light the map and keys; a file dropped on an empty spot adds a
+  duplicate, fit, round-robin group (Off or 1–128), locate, delete. Arrow keys
+  nudge the selected zone while focused. Preview notes light the map and keys.
+  A file dropped on an empty spot adds a
   zone (`DropTarget::ZoneArea`, `SampleSlot::Area`). Selected zone: name + range, Off /
   Forward / Ping-pong, ⇆ Rev, waveform with start / end / loop flags and the crossfade ramp
   foot (`effective_crossfade`: forward only, as the processor clamps it), "Loop 1.42 – 2.36
   s · xfade 120 ms", root key readout (note names), tune / gain / pan / crossfade knobs.
-  GLOBAL · ALL ZONES: amp ADSR, filter Off/LP/HP/BP + `FreqDisplay` with
+  The GLOBAL · ALL ZONES header exposes Variation (%) and Vibrato (cents) in
+  both the full editor and compact inspector. The Rack sampler layer has its own
+  Output knobs for `sample_variation` and `sample_vibrato`. The full Sampler
+  editor also shows amp ADSR, filter Off/LP/HP/BP + `FreqDisplay` with
   `sampler_filter_response_db` (node ⇔ cutoff ⇕ resonance, wheel env amount), cutoff /
   reso / env / filter velocity knobs or the "▸ Filter envelope" ADSR; each ADSR has A / D /
   S / R cells under it (`Env::cells`, one row or 2 × 2 by `env_cell_columns`: type, drag ⇕
@@ -417,6 +439,11 @@ exposes read tools. A confirmed preset write is a file operation outside Undo.
   (both scroll); the inspector shows the compact form (small map + zone knobs). Audio file drops (browser Files or OS) on a pad / zone / the
   keyboard go through the shared `load_sample` tool; Alt+drop below the tracks or the Files
   context menu "Load into new sampler" adds a sampler track auto-mapped to the file.
+  Both editors split velocity ranges at adjacent `f32` values so fractional
+  velocities trigger exactly one layer. The map labels the inclusive MIDI steps.
+  Drum pads reuse their round-robin group or take the first free group in 1–128.
+  If a pad needs a new group and none is free, the pad stays unchanged.
+  Choke groups remain 1–16.
 - Style library (phase 18a; `state::library` pure builders + `ui::library`): browser
   "Library" tab (`AppState::library()` = the session's `Library`; `headless()` uses the
   core pack only; `new()` loads user packs and warns about broken ones via

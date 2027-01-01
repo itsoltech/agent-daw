@@ -120,14 +120,17 @@ Sample zones: `compile` converts `Device.zones` (or any `uses_samples` device) t
 audio is decoded + resampled to the engine rate through `AudioCache::global()` and shared as
 `Arc` (`samples::CachedSample`, no copy, nothing on the audio thread); a missing/unreadable
 file leaves the zone silent with one warning naming track, device, file and key.
+Other playable takes in the same round-robin group keep cycling without a gap.
 
 `engine::factory::ensure_factory_samples` prepares one local factory folder on first use
 (`$CADENZA_FACTORY_SAMPLES` or `cadenza/samples/factory` under the OS data directory,
 for example `$XDG_DATA_HOME/cadenza/samples/factory` on Linux).
 It renders versioned mono 48 kHz WAVs (drum_machine hits and a looped additive sine pad
 from C2 to C5) and copies the bundled FLACs. The Git checkout and release packages
-include 625 instrument recordings for the 34 Acoustic and six Guitar presets,
-plus 256 drum kit samples. Factory setup uses local files without a download.
+include 838 mono 32 kHz instrument FLACs (74,856,029 bytes) for 34 Acoustic and
+six Guitar presets, plus 256 drum kit samples. The instrument total includes 213
+additional takes for guitars, basses and pizzicato strings. Factory setup uses
+local files without a download.
 `bundled_sample_dir` honors `$CADENZA_BUNDLED_SAMPLES`, otherwise looks for `CREDITS.md`
 in `samples/`, `../share/cadenza/samples` and `../Resources/samples` relative to the executable,
 then in the repository's `assets/samples`. The engine checks bundled file sizes once per
@@ -138,7 +141,13 @@ at its recorded MIDI key. Velocity layers and alternate takes have distinct file
 and share the same root. Reused kit files retain their drum mapping. `preset_zones`
 preserves velocity bounds, round-robin groups, gain, tuning and per-zone loop points.
 It checks the full map for missing files, including every layer and alternate, before
-replacing the current settings.
+`apply_preset` replaces zones, parameters and modulators. Opening a saved project
+uses its stored map and settings. Existing sample filenames still resolve, and
+omitted `variation` and `vibrato` parameters default to zero.
+
+`tests/samplers.rs` checks continuous velocity coverage at every key and renders
+all 13 round-robin presets with Variation and Vibrato off. Each cycle must produce
+distinct attacks, return to its first take and advance independently of other roots.
 
 `default_content(id)` loads the first factory preset for each sample instrument.
 The defaults are "Sine Pad" for `sampler`, "Synth Kit" for `drum_sampler` and

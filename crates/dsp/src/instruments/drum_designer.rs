@@ -7,6 +7,7 @@
 //! Compare successive readings for changes. They wrap at 2^24 and reset to zero.
 
 use super::percussion::{PercParams, Percussion};
+use super::scramble;
 use crate::processor::{
 	DeviceInfo, DeviceRole, MidiEvent, ParamInfo, Processor, Transport, cc, readings,
 };
@@ -199,16 +200,6 @@ type Parameters = ParamValues<N_PARAMS>;
 
 fn ratio(semitones: f32) -> f32 {
 	(semitones / 12.0).exp2()
-}
-
-// Mix the note number, strike count and patch seed before seeding xorshift.
-// Adjacent keys and strokes should not start with the same few noise samples.
-fn scramble(mut x: u32) -> u32 {
-	x ^= x >> 16;
-	x = x.wrapping_mul(0x7feb_352d);
-	x ^= x >> 15;
-	x = x.wrapping_mul(0x846c_a68b);
-	x ^ (x >> 16)
 }
 
 #[derive(Clone, Copy)]

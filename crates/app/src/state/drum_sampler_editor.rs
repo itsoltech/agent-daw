@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use cadenza_dsp::instruments::drum_sampler::{PADS, pad_layout};
 use cadenza_dsp::readings;
+use cadenza_model::sample::MAX_ROUND_ROBIN;
 use cadenza_model::{Command, Device, LoopMode, Project, SampleRef, SampleZone};
 
 use super::drum_machine_editor::flash_level;
@@ -18,8 +19,8 @@ use super::files::{FileKind, classify};
 use super::samples::{device, pad_label, pad_zones, set_zones};
 use super::selection::DeviceRef;
 
-/// Choke groups and round-robin groups the model accepts.
-pub const GROUPS: u8 = 16;
+/// Highest choke group the model accepts.
+pub const GROUPS: u8 = cadenza_model::sample::MAX_GROUP;
 /// The processor's extra stereo outputs.
 pub const OUTPUTS: u8 = cadenza_dsp::instruments::drum_sampler::AUX_OUTPUTS as u8;
 /// The decay node sits where the decay has done a third of its way to -60 dB (-20 dB).
@@ -273,12 +274,13 @@ fn spread(zones: &mut [SampleZone], layers: &[usize], round_robin: Option<u8>) {
 			}
 			_ => {
 				z.round_robin = 0;
-				// A hair between ranges: MIDI velocities (m / 127) never fall in it.
-				z.vel_low = if k == 0 { 0.0 } else { k as f32 / n as f32 };
+				// Both bounds are inclusive. Give the split to the upper layer
+				// and every representable velocity just below it to the lower one.
+				z.vel_low = k as f32 / n as f32;
 				z.vel_high = if k + 1 == n {
 					1.0
 				} else {
-					(k + 1) as f32 / n as f32 - 0.001
+					((k + 1) as f32 / n as f32).next_down()
 				};
 			}
 		}
@@ -286,24 +288,21 @@ fn spread(zones: &mut [SampleZone], layers: &[usize], round_robin: Option<u8>) {
 }
 
 /// The lowest round-robin group no other pad uses (the processor counts turns per group).
-fn free_group(device: &Device, note: u8) -> u8 {
-	(1..=GROUPS)
-		.find(|g| {
-			!device
-				.zones
-				.iter()
-				.any(|z| z.round_robin == *g && !(z.is_single_key() && z.key_low == note))
-		})
-		.unwrap_or(1)
+fn free_group(device: &Device, note: u8) -> Option<u8> {
+	(1..=MAX_ROUND_ROBIN).find(|g| {
+		!device
+			.zones
+			.iter()
+			.any(|z| z.round_robin == *g && !(z.is_single_key() && z.key_low == note))
+	})
 }
 
-/// The round-robin group pad `note` uses now, else a free one.
-fn group_of(device: &Device, note: u8) -> u8 {
+/// The round-robin group pad `note` uses now.
+fn group_of(device: &Device, note: u8) -> Option<u8> {
 	pad_zones(device, note)
 		.into_iter()
 		.map(|i| device.zones[i].round_robin)
 		.find(|g| *g > 0)
-		.unwrap_or_else(|| free_group(device, note))
 }
 
 /// Pad `note`'s layers take turns (`on`) or split the velocity range evenly.
@@ -313,8 +312,13 @@ pub fn set_round_robin(project: &Project, r: DeviceRef, note: u8, on: bool) -> O
 	if layers.len() < 2 {
 		return None;
 	}
+	let rr = if on {
+		Some(group_of(d, note).or_else(|| free_group(d, note))?)
+	} else {
+		None
+	};
 	let mut zones = d.zones.clone();
-	spread(&mut zones, &layers, on.then(|| group_of(d, note)));
+	spread(&mut zones, &layers, rr);
 	let label = if on {
 		format!("Round-robin {}", pad_label(note))
 	} else {
@@ -339,7 +343,7 @@ pub fn add_layer(project: &Project, r: DeviceRef, note: u8, path: &Path) -> Opti
 		None => SampleZone::pad(path, note),
 	};
 	zone.loop_mode = LoopMode::Off;
-	let rr = is_round_robin(d, note).then(|| group_of(d, note));
+	let rr = group_of(d, note).filter(|_| is_round_robin(d, note));
 	let mut zones = d.zones.clone();
 	zones.push(zone);
 	let mut all = layers;
@@ -354,7 +358,7 @@ pub fn remove_layer(project: &Project, r: DeviceRef, note: u8, layer: usize) -> 
 	let d = device(project, r)?;
 	let layers = pad_layers(d, note);
 	let gone = *layers.get(layer)?;
-	let rr = is_round_robin(d, note).then(|| group_of(d, note));
+	let rr = group_of(d, note).filter(|_| is_round_robin(d, note));
 	let mut zones = d.zones.clone();
 	let rest: Vec<usize> = layers
 		.iter()
@@ -1105,7 +1109,8 @@ mod tests {
 		assert_eq!(label, "Velocity layers Snare");
 		let z = zones_of(&p, r, 38);
 		assert_eq!((z[0].vel_low, z[1].vel_high), (0.0, 1.0));
-		assert!(z[0].vel_high < z[1].vel_low && z[1].vel_low - z[0].vel_high < 0.002);
+		assert_eq!(z[0].vel_high, 0.5_f32.next_down());
+		assert_eq!(z[1].vel_low, 0.5);
 		let (p, _) = run(
 			&p,
 			add_layer(&p, r, 38, Path::new("/k/Snare hard.wav")).unwrap(),
@@ -1115,6 +1120,16 @@ mod tests {
 		assert_eq!(z[2].sample.stem(), "Snare hard");
 		assert_eq!(z[2].choke, 2, "a new layer takes the pad's settings");
 		assert!((z[1].vel_low - 1.0 / 3.0).abs() < 1e-6);
+		for pair in z.windows(2) {
+			let split = pair[1].vel_low;
+			assert_eq!(pair[0].vel_high.next_up(), split);
+			for velocity in [split.next_down(), split, split.next_up()] {
+				assert_eq!(
+					z.iter().filter(|layer| layer.matches(38, velocity)).count(),
+					1
+				);
+			}
+		}
 		let (p, _) = run(&p, set_round_robin(&p, r, 38, true).unwrap());
 		let z = zones_of(&p, r, 38);
 		assert!(z.iter().all(|z| z.round_robin == 1 && z.vel_low == 0.0));
@@ -1135,6 +1150,23 @@ mod tests {
 		);
 		let (p, _) = run(&p, set_round_robin(&p, r, 36, true).unwrap());
 		assert!(zones_of(&p, r, 36).iter().all(|z| z.round_robin == 2));
+	}
+
+	#[test]
+	fn round_robin_allocates_past_the_choke_limit_without_reusing_another_pad_group() {
+		let (mut p, r) = fixture();
+		for group in 1..=MAX_ROUND_ROBIN {
+			if group == 17 || group == MAX_ROUND_ROBIN {
+				let (after, _) = run(&p, set_round_robin(&p, r, 38, true).unwrap());
+				let snare = zones_of(&after, r, 38);
+				assert!(snare.iter().all(|z| z.round_robin == group));
+				assert_eq!(snare[0].choke, 2);
+			}
+			let mut zone = SampleZone::pad("/k/Hat.wav", 42);
+			zone.round_robin = group;
+			p.tracks[0].instrument.as_mut().unwrap().zones.push(zone);
+		}
+		assert!(set_round_robin(&p, r, 38, true).is_none());
 	}
 
 	#[test]

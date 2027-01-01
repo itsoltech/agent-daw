@@ -110,6 +110,29 @@ impl Drop for Mcp {
 }
 
 #[test]
+fn expressive_profiles_match_across_cli_and_mcp_without_editing() {
+    let song = Song::new();
+    let original = song.notes("@c1");
+    let profiles = song.cli("humanize profiles");
+    let profiles = profiles["data"]["profiles"].as_array().unwrap();
+    let mut mcp = Mcp::start(&song);
+    for profile in ["strumming", "winds", "bowing"] {
+        assert!(profiles.iter().any(|entry| entry["profile"] == profile));
+        let cli = song.cli(&format!(
+            "humanize preview @c1 --profile {profile} --seed 37"
+        ));
+        let reply = mcp.call(
+            "daw_humanize",
+            &json!({"action":"preview","clip":"@c1","profile":profile,"seed":37}),
+            0,
+        );
+        assert!(cli["data"]["stats"]["changed"].as_u64().unwrap() > 0);
+        assert_eq!(cli["data"]["changes"], reply["data"]["changes"]);
+    }
+    assert_eq!(original, song.notes("@c1"));
+}
+
+#[test]
 fn scoped_preview_and_apply_use_clip_local_beats() {
     let song = Song::new();
     let mut expected = song.notes("@c2");

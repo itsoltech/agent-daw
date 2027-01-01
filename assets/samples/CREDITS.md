@@ -348,8 +348,8 @@ Simon Dalzell (Ivy Audio) recorded the **Pipe Organ** samples.
 Edits for Agent DAW include trimming, fades, mono conversion, filtering, tuning,
 level matching and loop preparation. The distributed files are 16-bit, 32 kHz
 FLAC. MIDI numbers use C4 = 60. The right column identifies the original take.
-The A and B suffixes identify separate performances that alternate on repeated
-notes. **Timpani** has two such takes at each of two dynamics per key.
+Letter suffixes identify distinct takes that alternate on repeated notes.
+For presets extended with new takes, the unsuffixed file is the first take. **Timpani** has two such takes at each of two dynamics per key.
 
 | Factory file | Source path |
 | --- | --- |
@@ -420,25 +420,45 @@ notes. **Timpani** has two such takes at each of two dynamics per key.
 | `Chamber Cellos 71.flac` | `Strings/Cello Section/susvib/susvib_B3_v3_1.wav` |
 | `Chamber Cellos 77.flac` | `Strings/Cello Section/susvib/susvib_F4_v3_1.wav` |
 | `Pizzicato Violins 55.flac` | `Strings/Violin Section/Pizz/VlnEns_Pizz_G2_v2_rr2.wav` |
+| `Pizzicato Violins 55 B.flac` | `Strings/Violin Section/Pizz/VlnEns_Pizz_G2_v2_rr1.wav` |
 | `Pizzicato Violins 59.flac` | `Strings/Violin Section/Pizz/VlnEns_Pizz_B2_v2_rr1.wav` |
+| `Pizzicato Violins 59 B.flac` | `Strings/Violin Section/Pizz/VlnEns_Pizz_B2_v2_rr2.wav` |
 | `Pizzicato Violins 62.flac` | `Strings/Violin Section/Pizz/VlnEns_Pizz_D3_v2_rr2.wav` |
+| `Pizzicato Violins 62 B.flac` | `Strings/Violin Section/Pizz/VlnEns_Pizz_D3_v2_rr1.wav` |
 | `Pizzicato Violins 66.flac` | `Strings/Violin Section/Pizz/VlnEns_Pizz_F#3_v2_rr2.wav` |
+| `Pizzicato Violins 66 B.flac` | `Strings/Violin Section/Pizz/VlnEns_Pizz_F#3_v2_rr1.wav` |
 | `Pizzicato Violins 69.flac` | `Strings/Violin Section/Pizz/VlnEns_Pizz_A3_v2_rr2.wav` |
+| `Pizzicato Violins 69 B.flac` | `Strings/Violin Section/Pizz/VlnEns_Pizz_A3_v2_rr1.wav` |
 | `Pizzicato Violins 72.flac` | `Strings/Violin Section/Pizz/VlnEns_Pizz_C4_v2_rr2.wav` |
+| `Pizzicato Violins 72 B.flac` | `Strings/Violin Section/Pizz/VlnEns_Pizz_C4_v2_rr1.wav` |
 | `Pizzicato Violins 76.flac` | `Strings/Violin Section/Pizz/VlnEns_Pizz_E4_v2_rr2.wav` |
+| `Pizzicato Violins 76 B.flac` | `Strings/Violin Section/Pizz/VlnEns_Pizz_E4_v2_rr1.wav` |
 | `Pizzicato Violins 79.flac` | `Strings/Violin Section/Pizz/VlnEns_Pizz_G4_v2_rr2.wav` |
+| `Pizzicato Violins 79 B.flac` | `Strings/Violin Section/Pizz/VlnEns_Pizz_G4_v2_rr1.wav` |
 | `Pizzicato Violins 83.flac` | `Strings/Violin Section/Pizz/VlnEns_Pizz_B4_v2_rr2.wav` |
+| `Pizzicato Violins 83 B.flac` | `Strings/Violin Section/Pizz/VlnEns_Pizz_B4_v2_rr1.wav` |
 | `Pizzicato Violins 86.flac` | `Strings/Violin Section/Pizz/VlnEns_Pizz_D5_v2_rr1.wav` |
+| `Pizzicato Violins 86 B.flac` | `Strings/Violin Section/Pizz/VlnEns_Pizz_D5_v2_rr2.wav` |
 | `Pizzicato Bass 28.flac` | `Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_E0_v3_rr1.wav` |
+| `Pizzicato Bass 28 B.flac` | `Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_E0_v3_rr2.wav` |
 | `Pizzicato Bass 31.flac` | `Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_G0_v3_rr1.wav` |
+| `Pizzicato Bass 31 B.flac` | `Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_G0_v3_rr2.wav` |
 | `Pizzicato Bass 34.flac` | `Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_A#0_v3_rr1.wav` |
+| `Pizzicato Bass 34 B.flac` | `Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_A#0_v3_rr2.wav` |
 | `Pizzicato Bass 36.flac` | `Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_C1_v3_rr2.wav` |
+| `Pizzicato Bass 36 B.flac` | `Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_C1_v3_rr1.wav` |
 | `Pizzicato Bass 40.flac` | `Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_E1_v3_rr2.wav` |
+| `Pizzicato Bass 40 B.flac` | `Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_E1_v3_rr1.wav` |
 | `Pizzicato Bass 44.flac` | `Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_G#1_v1_rr2.wav` |
+| `Pizzicato Bass 44 B.flac` | `Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_G#1_v1_rr1.wav` |
 | `Pizzicato Bass 49.flac` | `Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_C#2_v1_rr1.wav` |
+| `Pizzicato Bass 49 B.flac` | `Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_C#2_v1_rr2.wav` |
 | `Pizzicato Bass 52.flac` | `Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_E2_v1_rr2.wav` |
+| `Pizzicato Bass 52 B.flac` | `Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_E2_v1_rr1.wav` |
 | `Pizzicato Bass 56.flac` | `Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_G#2_v1_rr2.wav` |
+| `Pizzicato Bass 56 B.flac` | `Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_G#2_v1_rr1.wav` |
 | `Pizzicato Bass 59.flac` | `Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_B2_v1_rr2.wav` |
+| `Pizzicato Bass 59 B.flac` | `Strings/Solo Contrabass/Pizz/BKCtbss_Pizz_B2_v1_rr1.wav` |
 | `Concert Flute 60.flac` | `Woodwinds/Flute/susNV/LDFlute_susNV_C3_v3_1.wav` |
 | `Concert Flute 64.flac` | `Woodwinds/Flute/susNV/LDFlute_susNV_E3_v3_1.wav` |
 | `Concert Flute 69.flac` | `Woodwinds/Flute/susNV/LDFlute_susNV_A3_v3_1.wav` |
@@ -883,7 +903,8 @@ pitch. Playback applies individual tuning and gain adjustments.
 
 The following recordings were trimmed, filtered, faded, level matched and
 converted to 16-bit mono FLAC at 32 kHz. The saxophones have crossfaded
-sustain loops. Guitar recordings retain their natural decays. Playback uses
+sustain loops. Guitar recordings decay without looping. The unsuffixed
+file plays first, followed by any B, C and D takes in order. Playback uses
 individual tuning and gain adjustments. MIDI numbers refer to sounding pitch.
 
 - **Alto Sax** uses [University of Iowa Musical Instrument Samples](https://theremin.music.uiowa.edu/MIS.html)
@@ -910,6 +931,8 @@ individual tuning and gain adjustments. MIDI numbers refer to sounding pitch.
   by Geoffrey Waggott, © 2026 Geoffrey Waggott, under
   [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
   Agent DAW trimmed, filtered, faded, level adjusted and resampled these takes.
+  The B takes use the other recorded dynamic at the same fret. They have
+  additional equalization and envelope matching to balance the two attacks.
   Retain attribution when redistributing the samples, including converted versions.
   The [author's additional permission](https://github.com/gwaggott/geoffs-guitar-di/blob/v1.0/LICENSE)
   allows music and performances made with the instrument to be released, sold or
@@ -967,91 +990,284 @@ individual tuning and gain adjustments. MIDI numbers refer to sounding pitch.
 | `Nylon Guitar 77.flac` | `SpanishClassicalGuitar-SFZ+FLAC-20190618/samples/F5.flac` |
 | `Nylon Guitar 81.flac` | `SpanishClassicalGuitar-SFZ+FLAC-20190618/samples/A5.flac` |
 | `Archtop Guitar 37.flac` | `Samples/acoustic/db2_vl2_rr4_1.wav` |
+| `Archtop Guitar 37 B.flac` | `Samples/acoustic/db2_vl2_rr3_1.wav` |
 | `Archtop Guitar 40.flac` | `Samples/acoustic/e2_vl3_rr2_1.wav` |
+| `Archtop Guitar 40 B.flac` | `Samples/acoustic/e2_vl3_rr1_1.wav` |
 | `Archtop Guitar 42.flac` | `Samples/acoustic/gb2_vl3_rr1_1.wav` |
+| `Archtop Guitar 42 B.flac` | `Samples/acoustic/gb2_vl3_rr4_1.wav` |
 | `Archtop Guitar 45.flac` | `Samples/acoustic/a2_vl2_rr4_1.wav` |
+| `Archtop Guitar 45 B.flac` | `Samples/acoustic/a2_vl2_rr3_1.wav` |
 | `Archtop Guitar 48.flac` | `Samples/acoustic/c3_vl3_rr4_1.wav` |
+| `Archtop Guitar 48 B.flac` | `Samples/acoustic/c3_vl3_rr1_1.wav` |
 | `Archtop Guitar 51.flac` | `Samples/acoustic/eb3_vl2_rr2_1.wav` |
+| `Archtop Guitar 51 B.flac` | `Samples/acoustic/eb3_vl2_rr3_1.wav` |
 | `Archtop Guitar 54.flac` | `Samples/acoustic/gb3_vl2_rr1_1.wav` |
+| `Archtop Guitar 54 B.flac` | `Samples/acoustic/gb3_vl2_rr4_1.wav` |
 | `Archtop Guitar 57.flac` | `Samples/acoustic/a3_vl3_rr1_1.wav` |
+| `Archtop Guitar 57 B.flac` | `Samples/acoustic/a3_vl3_rr3_1.wav` |
 | `Archtop Guitar 60.flac` | `Samples/acoustic/c4_vl2_rr3_1.wav` |
+| `Archtop Guitar 60 B.flac` | `Samples/acoustic/c4_vl2_rr4_1.wav` |
 | `Archtop Guitar 63.flac` | `Samples/acoustic/eb4_vl2_rr4_1.wav` |
+| `Archtop Guitar 63 B.flac` | `Samples/acoustic/eb4_vl2_rr1_1.wav` |
 | `Archtop Guitar 66.flac` | `Samples/acoustic/gb4_vl1_rr4_1.wav` |
+| `Archtop Guitar 66 B.flac` | `Samples/acoustic/gb4_vl1_rr3_1.wav` |
 | `Archtop Guitar 69.flac` | `Samples/acoustic/a4_vl2_rr4_1.wav` |
+| `Archtop Guitar 69 B.flac` | `Samples/acoustic/a4_vl2_rr2_1.wav` |
 | `Archtop Guitar 72.flac` | `Samples/acoustic/c5_vl2_rr4_1.wav` |
+| `Archtop Guitar 72 B.flac` | `Samples/acoustic/c5_vl2_rr1_1.wav` |
 | `Archtop Guitar 75.flac` | `Samples/acoustic/eb5_vl1_rr1_1.wav` |
+| `Archtop Guitar 75 B.flac` | `Samples/acoustic/eb5_vl1_rr2_1.wav` |
 | `Archtop Guitar 78.flac` | `Samples/acoustic/gb5_vl2_rr1_1.wav` |
+| `Archtop Guitar 78 B.flac` | `Samples/acoustic/gb5_vl2_rr3_1.wav` |
 | `Archtop Guitar 81.flac` | `Samples/acoustic/a5_vl2_rr2_1.wav` |
+| `Archtop Guitar 81 B.flac` | `Samples/acoustic/a5_vl2_rr1_1.wav` |
 | `Archtop Guitar 84.flac` | `Samples/acoustic/c6_vl2_rr2_1.wav` |
+| `Archtop Guitar 84 B.flac` | `Samples/acoustic/c6_vl2_rr4_1.wav` |
 | `Electric Guitar 36.flac` | `samples/bridge/C2_s1_01.wav` |
+| `Electric Guitar 36 B.flac` | `samples/bridge/C2_s1_03.wav` |
+| `Electric Guitar 36 C.flac` | `samples/bridge/C2_s1_02.wav` |
+| `Electric Guitar 36 D.flac` | `samples/bridge/C2_s1_04.wav` |
 | `Electric Guitar 40.flac` | `samples/bridge/E2_s1_03.wav` |
+| `Electric Guitar 40 B.flac` | `samples/bridge/E2_s1_01.wav` |
+| `Electric Guitar 40 C.flac` | `samples/bridge/E2_s1_02.wav` |
+| `Electric Guitar 40 D.flac` | `samples/bridge/E2_s1_04.wav` |
 | `Electric Guitar 41.flac` | `samples/bridge/F2_s1_02.wav` |
+| `Electric Guitar 41 B.flac` | `samples/bridge/F2_s1_04.wav` |
+| `Electric Guitar 41 C.flac` | `samples/bridge/F2_s1_01.wav` |
+| `Electric Guitar 41 D.flac` | `samples/bridge/F2_s1_03.wav` |
 | `Electric Guitar 45.flac` | `samples/bridge/A2_s2_01.wav` |
+| `Electric Guitar 45 B.flac` | `samples/bridge/A2_s2_03.wav` |
+| `Electric Guitar 45 C.flac` | `samples/bridge/A2_s2_04.wav` |
+| `Electric Guitar 45 D.flac` | `samples/bridge/A2_s2_02.wav` |
 | `Electric Guitar 48.flac` | `samples/bridge/C3_s2_04.wav` |
+| `Electric Guitar 48 B.flac` | `samples/bridge/C3_s2_03.wav` |
+| `Electric Guitar 48 C.flac` | `samples/bridge/C3_s2_01.wav` |
+| `Electric Guitar 48 D.flac` | `samples/bridge/C3_s2_02.wav` |
 | `Electric Guitar 50.flac` | `samples/bridge/D3_s3_01.wav` |
+| `Electric Guitar 50 B.flac` | `samples/bridge/D3_s3_02.wav` |
+| `Electric Guitar 50 C.flac` | `samples/bridge/D3_s3_03.wav` |
+| `Electric Guitar 50 D.flac` | `samples/bridge/D3_s3_04.wav` |
 | `Electric Guitar 52.flac` | `samples/bridge/E3_s3_02.wav` |
+| `Electric Guitar 52 B.flac` | `samples/bridge/E3_s3_01.wav` |
+| `Electric Guitar 52 C.flac` | `samples/bridge/E3_s3_03.wav` |
+| `Electric Guitar 52 D.flac` | `samples/bridge/E3_s3_04.wav` |
 | `Electric Guitar 55.flac` | `samples/bridge/G3_s4_02.wav` |
+| `Electric Guitar 55 B.flac` | `samples/bridge/G3_s4_04.wav` |
+| `Electric Guitar 55 C.flac` | `samples/bridge/G3_s4_01.wav` |
+| `Electric Guitar 55 D.flac` | `samples/bridge/G3_s4_03.wav` |
 | `Electric Guitar 59.flac` | `samples/bridge/B3_s5_soft_03.wav` |
+| `Electric Guitar 59 B.flac` | `samples/bridge/B3_s5_soft_01.wav` |
+| `Electric Guitar 59 C.flac` | `samples/bridge/B3_s5_soft_04.wav` |
+| `Electric Guitar 59 D.flac` | `samples/bridge/B3_s5_soft_02.wav` |
 | `Electric Guitar 61.flac` | `samples/bridge/C#4_s5_04.wav` |
+| `Electric Guitar 61 B.flac` | `samples/bridge/C#4_s5_03.wav` |
+| `Electric Guitar 61 C.flac` | `samples/bridge/C#4_s5_01.wav` |
+| `Electric Guitar 61 D.flac` | `samples/bridge/C#4_s5_02.wav` |
 | `Electric Guitar 64.flac` | `samples/bridge/E4_s6_soft_02.wav` |
+| `Electric Guitar 64 B.flac` | `samples/bridge/E4_s6_soft_01.wav` |
+| `Electric Guitar 64 C.flac` | `samples/bridge/E4_s6_soft_04.wav` |
+| `Electric Guitar 64 D.flac` | `samples/bridge/E4_s6_soft_03.wav` |
 | `Electric Guitar 67.flac` | `samples/bridge/G4_s6_02.wav` |
+| `Electric Guitar 67 B.flac` | `samples/bridge/G4_s6_04.wav` |
+| `Electric Guitar 67 C.flac` | `samples/bridge/G4_s6_01.wav` |
+| `Electric Guitar 67 D.flac` | `samples/bridge/G4_s6_03.wav` |
 | `Electric Guitar 71.flac` | `samples/bridge/B4_s6_02.wav` |
+| `Electric Guitar 71 B.flac` | `samples/bridge/B4_s6_03.wav` |
+| `Electric Guitar 71 C.flac` | `samples/bridge/B4_s6_01.wav` |
+| `Electric Guitar 71 D.flac` | `samples/bridge/B4_s6_04.wav` |
 | `Electric Guitar 72.flac` | `samples/bridge/C5_s6_03.wav` |
+| `Electric Guitar 72 B.flac` | `samples/bridge/C5_s6_01.wav` |
+| `Electric Guitar 72 C.flac` | `samples/bridge/C5_s6_04.wav` |
+| `Electric Guitar 72 D.flac` | `samples/bridge/C5_s6_02.wav` |
 | `Electric Guitar 74.flac` | `samples/bridge/D5_s6_02.wav` |
+| `Electric Guitar 74 B.flac` | `samples/bridge/D5_s6_03.wav` |
+| `Electric Guitar 74 C.flac` | `samples/bridge/D5_s6_01.wav` |
+| `Electric Guitar 74 D.flac` | `samples/bridge/D5_s6_soft_01.wav` |
 | `Electric Guitar 77.flac` | `samples/bridge/F5_s6_04.wav` |
+| `Electric Guitar 77 B.flac` | `samples/bridge/F5_s6_02.wav` |
+| `Electric Guitar 77 C.flac` | `samples/bridge/F5_s6_01.wav` |
+| `Electric Guitar 77 D.flac` | `samples/bridge/F5_s6_03.wav` |
 | `Electric Guitar 80.flac` | `samples/bridge/G#5_s6_03.wav` |
+| `Electric Guitar 80 B.flac` | `samples/bridge/G#5_s6_04.wav` |
+| `Electric Guitar 80 C.flac` | `samples/bridge/G#5_s6_01.wav` |
+| `Electric Guitar 80 D.flac` | `samples/bridge/G#5_s6_02.wav` |
 | `Electric Guitar 82.flac` | `samples/bridge/A#5_s6_04.wav` |
+| `Electric Guitar 82 B.flac` | `samples/bridge/A#5_s6_02.wav` |
+| `Electric Guitar 82 C.flac` | `samples/bridge/A#5_s6_01.wav` |
+| `Electric Guitar 82 D.flac` | `samples/bridge/A#5_s6_03.wav` |
 | `Electric Guitar 85.flac` | `samples/bridge/C#6_s6_01.wav` |
+| `Electric Guitar 85 B.flac` | `samples/bridge/C#6_s6_02.wav` |
+| `Electric Guitar 85 C.flac` | `samples/bridge/C#6_s6_04.wav` |
+| `Electric Guitar 85 D.flac` | `samples/bridge/C#6_s6_03.wav` |
 | `Muted Guitar 40.flac` | `Samples/LowE_f00_mute_med.flac` |
+| `Muted Guitar 40 B.flac` | `Samples/LowE_f00_mute_hard.flac` |
 | `Muted Guitar 41.flac` | `Samples/LowE_f01_mute_med.flac` |
+| `Muted Guitar 41 B.flac` | `Samples/LowE_f01_mute_hard.flac` |
 | `Muted Guitar 44.flac` | `Samples/LowE_f04_mute_med.flac` |
+| `Muted Guitar 44 B.flac` | `Samples/LowE_f04_mute_hard.flac` |
 | `Muted Guitar 45.flac` | `Samples/A_f00_mute_med.flac` |
+| `Muted Guitar 45 B.flac` | `Samples/A_f00_mute_hard.flac` |
 | `Muted Guitar 49.flac` | `Samples/A_f04_mute_med.flac` |
+| `Muted Guitar 49 B.flac` | `Samples/A_f04_mute_hard.flac` |
 | `Muted Guitar 50.flac` | `Samples/D_f00_mute_med.flac` |
+| `Muted Guitar 50 B.flac` | `Samples/D_f00_mute_hard.flac` |
 | `Muted Guitar 51.flac` | `Samples/D_f01_mute_med.flac` |
+| `Muted Guitar 51 B.flac` | `Samples/D_f01_mute_hard.flac` |
 | `Muted Guitar 54.flac` | `Samples/D_f04_mute_med.flac` |
+| `Muted Guitar 54 B.flac` | `Samples/D_f04_mute_hard.flac` |
 | `Muted Guitar 56.flac` | `Samples/G_f01_mute_med.flac` |
+| `Muted Guitar 56 B.flac` | `Samples/G_f01_mute_hard.flac` |
 | `Muted Guitar 59.flac` | `Samples/G_f04_mute_med.flac` |
+| `Muted Guitar 59 B.flac` | `Samples/G_f04_mute_hard.flac` |
 | `Muted Guitar 60.flac` | `Samples/B_f01_mute_hard.flac` |
+| `Muted Guitar 60 B.flac` | `Samples/B_f01_mute_med.flac` |
 | `Muted Guitar 63.flac` | `Samples/B_f04_mute_hard.flac` |
+| `Muted Guitar 63 B.flac` | `Samples/B_f04_mute_med.flac` |
 | `Muted Guitar 66.flac` | `Samples/B_f07_mute_hard.flac` |
+| `Muted Guitar 66 B.flac` | `Samples/B_f07_mute_med.flac` |
 | `Muted Guitar 68.flac` | `Samples/HighE_f04_mute_hard.flac` |
+| `Muted Guitar 68 B.flac` | `Samples/HighE_f04_mute_med.flac` |
 | `Muted Guitar 71.flac` | `Samples/HighE_f07_mute_hard.flac` |
+| `Muted Guitar 71 B.flac` | `Samples/HighE_f07_mute_med.flac` |
 | `Muted Guitar 74.flac` | `Samples/HighE_f10_mute_hard.flac` |
+| `Muted Guitar 74 B.flac` | `Samples/HighE_f10_mute_med.flac` |
 | `Muted Guitar 77.flac` | `Samples/HighE_f13_mute_hard.flac` |
+| `Muted Guitar 77 B.flac` | `Samples/HighE_f13_mute_med.flac` |
 | `Muted Guitar 80.flac` | `Samples/HighE_f16_mute_hard.flac` |
+| `Muted Guitar 80 B.flac` | `Samples/HighE_f16_mute_med.flac` |
 | `Muted Guitar 83.flac` | `Samples/HighE_f19_mute_hard.flac` |
+| `Muted Guitar 83 B.flac` | `Samples/HighE_f19_mute_med.flac` |
 | `Muted Guitar 86.flac` | `Samples/HighE_f22_mute_hard.flac` |
+| `Muted Guitar 86 B.flac` | `Samples/HighE_f22_mute_med.flac` |
 | `Electric Bass 28.flac` | `samples/fetuccine/e2_vl2_rr3.wav` |
+| `Electric Bass 28 B.flac` | `samples/fetuccine/e2_vl2_rr4.wav` |
+| `Electric Bass 28 C.flac` | `samples/fetuccine/e2_vl2_rr1.wav` |
+| `Electric Bass 28 D.flac` | `samples/fetuccine/e2_vl2_rr2.wav` |
 | `Electric Bass 31.flac` | `samples/fetuccine/g2_vl2_rr2.wav` |
+| `Electric Bass 31 B.flac` | `samples/fetuccine/g2_vl2_rr3.wav` |
+| `Electric Bass 31 C.flac` | `samples/fetuccine/g2_vl2_rr1.wav` |
+| `Electric Bass 31 D.flac` | `samples/fetuccine/g2_vl2_rr4.wav` |
 | `Electric Bass 34.flac` | `samples/fetuccine/bb2_vl2_rr3.wav` |
+| `Electric Bass 34 B.flac` | `samples/fetuccine/bb2_vl2_rr2.wav` |
+| `Electric Bass 34 C.flac` | `samples/fetuccine/bb2_vl2_rr1.wav` |
+| `Electric Bass 34 D.flac` | `samples/fetuccine/bb2_vl2_rr4.wav` |
 | `Electric Bass 37.flac` | `samples/fetuccine/db3_vl2_rr2.wav` |
+| `Electric Bass 37 B.flac` | `samples/fetuccine/db3_vl2_rr4.wav` |
+| `Electric Bass 37 C.flac` | `samples/fetuccine/db3_vl2_rr1.wav` |
+| `Electric Bass 37 D.flac` | `samples/fetuccine/db3_vl2_rr3.wav` |
 | `Electric Bass 40.flac` | `samples/fetuccine/e3_vl2_rr4.wav` |
+| `Electric Bass 40 B.flac` | `samples/fetuccine/e3_vl2_rr2.wav` |
+| `Electric Bass 40 C.flac` | `samples/fetuccine/e3_vl2_rr1.wav` |
+| `Electric Bass 40 D.flac` | `samples/fetuccine/e3_vl2_rr3.wav` |
 | `Electric Bass 43.flac` | `samples/fetuccine/g3_vl2_rr4.wav` |
+| `Electric Bass 43 B.flac` | `samples/fetuccine/g3_vl2_rr1.wav` |
+| `Electric Bass 43 C.flac` | `samples/fetuccine/g3_vl2_rr2.wav` |
+| `Electric Bass 43 D.flac` | `samples/fetuccine/g3_vl2_rr3.wav` |
 | `Electric Bass 46.flac` | `samples/fetuccine/bb3_vl2_rr3.wav` |
+| `Electric Bass 46 B.flac` | `samples/fetuccine/bb3_vl2_rr4.wav` |
+| `Electric Bass 46 C.flac` | `samples/fetuccine/bb3_vl2_rr1.wav` |
+| `Electric Bass 46 D.flac` | `samples/fetuccine/bb3_vl2_rr2.wav` |
 | `Electric Bass 49.flac` | `samples/fetuccine/db4_vl2_rr2.wav` |
+| `Electric Bass 49 B.flac` | `samples/fetuccine/db4_vl2_rr4.wav` |
+| `Electric Bass 49 C.flac` | `samples/fetuccine/db4_vl2_rr1.wav` |
+| `Electric Bass 49 D.flac` | `samples/fetuccine/db4_vl2_rr3.wav` |
 | `Electric Bass 52.flac` | `samples/fetuccine/e4_vl2_rr1.wav` |
+| `Electric Bass 52 B.flac` | `samples/fetuccine/e4_vl2_rr4.wav` |
+| `Electric Bass 52 C.flac` | `samples/fetuccine/e4_vl2_rr2.wav` |
+| `Electric Bass 52 D.flac` | `samples/fetuccine/e4_vl2_rr3.wav` |
 | `Electric Bass 55.flac` | `samples/fetuccine/g4_vl2_rr2.wav` |
+| `Electric Bass 55 B.flac` | `samples/fetuccine/g4_vl2_rr1.wav` |
+| `Electric Bass 55 C.flac` | `samples/fetuccine/g4_vl2_rr3.wav` |
+| `Electric Bass 55 D.flac` | `samples/fetuccine/g4_vl2_rr4.wav` |
 | `Electric Bass 58.flac` | `samples/fetuccine/bb4_vl2_rr1.wav` |
+| `Electric Bass 58 B.flac` | `samples/fetuccine/bb4_vl2_rr4.wav` |
+| `Electric Bass 58 C.flac` | `samples/fetuccine/bb4_vl2_rr2.wav` |
+| `Electric Bass 58 D.flac` | `samples/fetuccine/bb4_vl2_rr3.wav` |
 | `Electric Bass 61.flac` | `samples/fetuccine/db5_vl2_rr2.wav` |
+| `Electric Bass 61 B.flac` | `samples/fetuccine/db5_vl2_rr3.wav` |
+| `Electric Bass 61 C.flac` | `samples/fetuccine/db5_vl2_rr1.wav` |
+| `Electric Bass 61 D.flac` | `samples/fetuccine/db5_vl2_rr4.wav` |
 | `Electric Bass 64.flac` | `samples/fetuccine/e5_vl2_rr4.wav` |
+| `Electric Bass 64 B.flac` | `samples/fetuccine/e5_vl2_rr1.wav` |
+| `Electric Bass 64 C.flac` | `samples/fetuccine/e5_vl2_rr2.wav` |
+| `Electric Bass 64 D.flac` | `samples/fetuccine/e5_vl2_rr3.wav` |
 | `Electric Bass 67.flac` | `samples/fetuccine/g5_vl2_rr1.wav` |
+| `Electric Bass 67 B.flac` | `samples/fetuccine/g5_vl2_rr3.wav` |
+| `Electric Bass 67 C.flac` | `samples/fetuccine/g5_vl2_rr2.wav` |
+| `Electric Bass 67 D.flac` | `samples/fetuccine/g5_vl2_rr4.wav` |
 | `Electric Bass 70.flac` | `samples/fetuccine/bb5_vl2_rr1.wav` |
+| `Electric Bass 70 B.flac` | `samples/fetuccine/bb5_vl2_rr2.wav` |
+| `Electric Bass 70 C.flac` | `samples/fetuccine/bb5_vl2_rr3.wav` |
+| `Electric Bass 70 D.flac` | `samples/fetuccine/bb5_vl2_rr4.wav` |
 | `Electric Bass 73.flac` | `samples/fetuccine/db6_vl2_rr3.wav` |
+| `Electric Bass 73 B.flac` | `samples/fetuccine/db6_vl2_rr4.wav` |
+| `Electric Bass 73 C.flac` | `samples/fetuccine/db6_vl2_rr1.wav` |
+| `Electric Bass 73 D.flac` | `samples/fetuccine/db6_vl2_rr2.wav` |
 | `Picked Bass 25.flac` | `samples/linguine/db2_vl1_rr3.wav` |
+| `Picked Bass 25 B.flac` | `samples/linguine/db2_vl1_rr2.wav` |
+| `Picked Bass 25 C.flac` | `samples/linguine/db2_vl1_rr1.wav` |
+| `Picked Bass 25 D.flac` | `samples/linguine/db2_vl1_rr4.wav` |
 | `Picked Bass 28.flac` | `samples/linguine/e2_vl2_rr3.wav` |
+| `Picked Bass 28 B.flac` | `samples/linguine/e2_vl2_rr1.wav` |
+| `Picked Bass 28 C.flac` | `samples/linguine/e2_vl2_rr2.wav` |
+| `Picked Bass 28 D.flac` | `samples/linguine/e2_vl2_rr4.wav` |
 | `Picked Bass 31.flac` | `samples/linguine/g2_vl1_rr1.wav` |
+| `Picked Bass 31 B.flac` | `samples/linguine/g2_vl1_rr3.wav` |
+| `Picked Bass 31 C.flac` | `samples/linguine/g2_vl1_rr2.wav` |
+| `Picked Bass 31 D.flac` | `samples/linguine/g2_vl1_rr4.wav` |
 | `Picked Bass 34.flac` | `samples/linguine/bb2_vl1_rr1.wav` |
+| `Picked Bass 34 B.flac` | `samples/linguine/bb2_vl1_rr2.wav` |
+| `Picked Bass 34 C.flac` | `samples/linguine/bb2_vl1_rr3.wav` |
+| `Picked Bass 34 D.flac` | `samples/linguine/bb2_vl1_rr4.wav` |
 | `Picked Bass 37.flac` | `samples/linguine/db3_vl2_rr1.wav` |
+| `Picked Bass 37 B.flac` | `samples/linguine/db3_vl2_rr4.wav` |
+| `Picked Bass 37 C.flac` | `samples/linguine/db3_vl2_rr2.wav` |
+| `Picked Bass 37 D.flac` | `samples/linguine/db3_vl2_rr3.wav` |
 | `Picked Bass 40.flac` | `samples/linguine/e3_vl2_rr2.wav` |
+| `Picked Bass 40 B.flac` | `samples/linguine/e3_vl2_rr4.wav` |
+| `Picked Bass 40 C.flac` | `samples/linguine/e3_vl2_rr1.wav` |
+| `Picked Bass 40 D.flac` | `samples/linguine/e3_vl2_rr3.wav` |
 | `Picked Bass 43.flac` | `samples/linguine/g3_vl2_rr2.wav` |
+| `Picked Bass 43 B.flac` | `samples/linguine/g3_vl2_rr1.wav` |
+| `Picked Bass 43 C.flac` | `samples/linguine/g3_vl2_rr3.wav` |
+| `Picked Bass 43 D.flac` | `samples/linguine/g3_vl2_rr4.wav` |
 | `Picked Bass 46.flac` | `samples/linguine/bb3_vl2_rr1.wav` |
+| `Picked Bass 46 B.flac` | `samples/linguine/bb3_vl2_rr4.wav` |
+| `Picked Bass 46 C.flac` | `samples/linguine/bb3_vl2_rr2.wav` |
+| `Picked Bass 46 D.flac` | `samples/linguine/bb3_vl2_rr3.wav` |
 | `Picked Bass 49.flac` | `samples/linguine/db4_vl2_rr2.wav` |
+| `Picked Bass 49 B.flac` | `samples/linguine/db4_vl2_rr4.wav` |
+| `Picked Bass 49 C.flac` | `samples/linguine/db4_vl2_rr1.wav` |
+| `Picked Bass 49 D.flac` | `samples/linguine/db4_vl2_rr3.wav` |
 | `Picked Bass 52.flac` | `samples/linguine/e4_vl2_rr4.wav` |
+| `Picked Bass 52 B.flac` | `samples/linguine/e4_vl2_rr3.wav` |
+| `Picked Bass 52 C.flac` | `samples/linguine/e4_vl2_rr1.wav` |
+| `Picked Bass 52 D.flac` | `samples/linguine/e4_vl2_rr2.wav` |
 | `Picked Bass 55.flac` | `samples/linguine/g4_vl1_rr3.wav` |
+| `Picked Bass 55 B.flac` | `samples/linguine/g4_vl1_rr1.wav` |
+| `Picked Bass 55 C.flac` | `samples/linguine/g4_vl1_rr2.wav` |
+| `Picked Bass 55 D.flac` | `samples/linguine/g4_vl1_rr4.wav` |
 | `Picked Bass 58.flac` | `samples/linguine/bb4_vl2_rr3.wav` |
+| `Picked Bass 58 B.flac` | `samples/linguine/bb4_vl2_rr4.wav` |
+| `Picked Bass 58 C.flac` | `samples/linguine/bb4_vl2_rr1.wav` |
+| `Picked Bass 58 D.flac` | `samples/linguine/bb4_vl2_rr2.wav` |
 | `Picked Bass 61.flac` | `samples/linguine/db5_vl2_rr4.wav` |
+| `Picked Bass 61 B.flac` | `samples/linguine/db5_vl2_rr2.wav` |
+| `Picked Bass 61 C.flac` | `samples/linguine/db5_vl2_rr1.wav` |
+| `Picked Bass 61 D.flac` | `samples/linguine/db5_vl2_rr3.wav` |
 | `Picked Bass 64.flac` | `samples/linguine/e5_vl2_rr4.wav` |
+| `Picked Bass 64 B.flac` | `samples/linguine/e5_vl2_rr3.wav` |
+| `Picked Bass 64 C.flac` | `samples/linguine/e5_vl2_rr1.wav` |
+| `Picked Bass 64 D.flac` | `samples/linguine/e5_vl2_rr2.wav` |
 | `Picked Bass 67.flac` | `samples/linguine/g5_vl2_rr4.wav` |
+| `Picked Bass 67 B.flac` | `samples/linguine/g5_vl2_rr3.wav` |
+| `Picked Bass 67 C.flac` | `samples/linguine/g5_vl2_rr1.wav` |
+| `Picked Bass 67 D.flac` | `samples/linguine/g5_vl2_rr2.wav` |
 | `Picked Bass 70.flac` | `samples/linguine/bb5_vl2_rr2.wav` |
+| `Picked Bass 70 B.flac` | `samples/linguine/bb5_vl2_rr1.wav` |
+| `Picked Bass 70 C.flac` | `samples/linguine/bb5_vl2_rr3.wav` |
+| `Picked Bass 70 D.flac` | `samples/linguine/bb5_vl2_rr4.wav` |
 | `Picked Bass 73.flac` | `samples/linguine/db6_vl2_rr2.wav` |
+| `Picked Bass 73 B.flac` | `samples/linguine/db6_vl2_rr3.wav` |
+| `Picked Bass 73 C.flac` | `samples/linguine/db6_vl2_rr1.wav` |
+| `Picked Bass 73 D.flac` | `samples/linguine/db6_vl2_rr4.wav` |

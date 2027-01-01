@@ -206,6 +206,8 @@ fn graph_process_does_not_allocate() {
 		"Sampler",
 		cadenza_model::Device::builtin("sampler", "Sampler")
 			.with_param("filter_type", 1.0)
+			.with_param("variation", 60.0)
+			.with_param("vibrato", 12.0)
 			.with_param("glide", 30.0)
 			.with_zones(vec![looped]),
 		&notes,

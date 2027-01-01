@@ -68,7 +68,8 @@ Humanize MIDI
   humanize profiles                                humanize preview @c1 --profile keys
   humanize compare @c1 --profile boom_bap --b-profile tight --out Takes
   humanize apply @c1 --profile boom_bap --seed 7 --epoch E --rev R
-  Profiles: natural, boom_bap, tight, bass, keys, guitar, strings, melody
+  Profiles: natural, boom_bap, tight, bass, keys, guitar, strings, melody,
+            strumming, winds, bowing
   Scope: --id @n1 (repeatable), --pitch 42, --from 0 --to 4 (local beats)
   Controls: --amount 0..1 --timing-ms 0..60 --velocity 0..40 --bias-ms -80..80
   --swing 0..0.75 --accents 0..1 --length-pct 0..40 --strum-ms -100..100

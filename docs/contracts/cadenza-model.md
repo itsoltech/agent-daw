@@ -22,8 +22,32 @@ Sample zones (phase 13, `model::sample`): typed structured state of the sample-b
 (format_version 1). Samples are absolute paths like audio clips; `SampleRef.name` keeps the
 original file name so a later "collect project files" can relocate/rename them. Validation:
 keys 0..=127, low <= high, velocity 0..=1, tune ±48, gain -60..=24, end > start, loop_end >
-loop_start, crossfade 0..=10 s, groups <= 16, at most 1024 zones. `root_from_file_name`
+loop_start, crossfade 0..=10 s, choke groups <= 16, round-robin groups <= 128,
+at most 1024 zones. `root_from_file_name`
 ("Piano C3", "pad_F#2", "Strings_60"; 60 = C4), `zone_summaries` (get_project lists zones).
+
+MIDI Humanize (`model::humanize`) shares one planner across the piano roll, the
+`humanize` CLI and `daw_humanize`. Resolve `Settings::preset` before overrides.
+`plan` validates the settings and returns seeded note patches and statistics for
+one project snapshot. An empty ID set selects all notes starting inside the clip.
+Explicit IDs must all be visible, so callers must handle an empty filter result
+separately. Amount zero gives an empty plan. `Plan::command` returns a single
+`UpdateNotes` for actual changes to start, velocity or length, or `None`.
+
+`Profile::ALL` exposes `natural`, `boom_bap`, `tight`, `bass`, `keys`, `guitar`,
+`strings`, `melody`, `strumming`, `winds` and `bowing`. Phrase context includes
+unselected notes. Strumming alternates direction and accents the leading string.
+Negative `strum_ms` reverses the first stroke. Bowing distinguishes slurs between
+different pitches from repeated strokes, even within a chord. Both restart after
+a beat of silence. The Winds profile shapes a swell and shortens the final note
+for breath, accounting for existing rests. Phrases end at a half-beat rest,
+a meter change or the end of the second bar, whichever comes first.
+
+Timing uses the song tempo and meter at the chosen clip instance. Swing delays
+only straight odd sixteenths. Edits preserve onset order, visibility in linked
+copies, silent velocities and the timing of existing same-pitch overlaps. Notes
+with bend, pressure or timbre curves retain their length. Editable tails can
+shorten to avoid the next attack of the same pitch.
 
 Clip fades are in **seconds**, not beats: like `offset_seconds` they shape the recording
 (de-click, natural decay) and must not stretch with tempo changes; AI tools accept beats too

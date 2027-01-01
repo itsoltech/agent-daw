@@ -11,14 +11,14 @@
 //! the keys). The selected zone: its waveform with start / end flags, the loop region
 //! (flags and the crossfade ramp drag ⇔; wheel zooms, Shift scrolls), Off / Forward /
 //! Ping-pong, ⇆ Rev, the root key readout (type a note name) and tune / gain / pan /
-//! crossfade knobs. Globals: the amp envelope (A / D / S / R cells under it, each with the
-//! control menu), the filter (Off / LP / HP / BP and the
+//! crossfade knobs. Globals: variation and vibrato, the amp envelope (A / D / S / R
+//! cells, each with the control menu), the filter (Off / LP / HP / BP and the
 //! exact curve with a cutoff / resonance node, wheel = env amount), its knobs or the
 //! collapsible filter envelope, and the bottom row (trigger, polyphony, transpose,
 //! glide, legato, velocity + curve, key track). Below 1360 px the map goes above the
 //! zone and globals, below 560 px everything stacks (both scroll); the inspector shows
-//! the compact form (a small map and the zone's main knobs). Every gesture is one undo
-//! step; the pure logic lives in [`crate::state::sampler_editor`].
+//! the compact form (a small map, zone knobs, variation and vibrato). Every gesture
+//! is one undo step. The pure logic lives in [`crate::state::sampler_editor`].
 
 use crate::i18n::{mark, tr, tr_str, trf};
 use std::path::PathBuf;
@@ -39,8 +39,8 @@ use crate::state::dnd::DropTarget;
 use crate::state::drum_sampler_editor::{WaveWindow, ms_label};
 use crate::state::sampler_editor::{
 	self as se, CURVES, CUTOFF, ENV_AMOUNT, Env, FILTER_TYPE, FILTER_TYPES, FILTER_VELOCITY, GLIDE,
-	KEY_TRACK, LEGATO, MODE, MapWindow, NodeStart, POLYPHONY, RESONANCE, TRANSPOSE, VEL_CURVE,
-	VELOCITY, ZonePart,
+	KEY_TRACK, LEGATO, MODE, MapWindow, NodeStart, POLYPHONY, RESONANCE, TRANSPOSE, VARIATION,
+	VEL_CURVE, VELOCITY, VIBRATO, ZonePart,
 };
 use crate::state::samples::{self as sm, Marker};
 use crate::state::selection::DeviceRef;
@@ -285,7 +285,11 @@ pub fn sampler_body(ui: &mut Ui, state: &mut AppState, cx: &BodyCx, hits: &mut Z
 	}
 	let rect = cx.rect;
 	if cx.salt != DOCK {
-		let height = compact_height(rect.width());
+		let height = if cx.info.id == "instrument_rack" {
+			compact_zones_height(rect.width())
+		} else {
+			compact_height(rect.width())
+		};
 		devices::compact_scroll(ui, cx, height, |ui, rect| {
 			compact(ui, state, cx, &mut v, hits, &d, rect);
 		});
@@ -312,7 +316,10 @@ pub fn sampler_body(ui: &mut Ui, state: &mut AppState, cx: &BodyCx, hits: &mut Z
 			two_rows(ui, state, cx, &mut v, hits, &d, area);
 		});
 	} else {
-		row(ui, state, cx, &mut v, hits, &d, rect);
+		// In a short floating window, keep room for both envelopes and the global readouts.
+		devices::compact_scroll(ui, cx, TWO_ROW_PANEL + 6.0 + BOTTOM_H, |ui, area| {
+			row(ui, state, cx, &mut v, hits, &d, area);
+		});
 	}
 	hits.held = v.held;
 	if !state.live_voices(cx.r.device).is_idle() {
@@ -522,8 +529,9 @@ fn zone_map(
 		Id::new(("smp-map", cx.salt, cx.r.device)),
 		Sense::click_and_drag(),
 	);
+	// A scrollable round-robin menu over the map owns the wheel while hovered.
 	if let Some(pos) = ui.ctx().pointer_latest_pos()
-		&& rect.contains(pos)
+		&& ui.rect_contains_pointer(rect)
 	{
 		let scroll = ui.input(|i| i.smooth_scroll_delta.x + i.smooth_scroll_delta.y);
 		if scroll != 0.0 {
@@ -907,20 +915,30 @@ fn zone_menu(ui: &mut Ui, state: &mut AppState, r: DeviceRef, d: &Device, i: usi
 	}
 	let z = &d.zones[i];
 	ui.menu_button(tr("Round-robin group"), |ui| {
-		for g in 0..=8u8 {
-			let label = if g == 0 {
-				tr("Off").to_owned()
-			} else {
-				trf("Group {g}", &[("g", &g)])
-			};
-			if ui.radio(z.round_robin == g, label).clicked() {
-				let cmd = se::edit(state.project(), r, i, tr("Zone round-robin"), |z| {
-					z.round_robin = g
-				});
-				state.apply_sample_edit(cmd);
-				ui.close();
-			}
-		}
+		egui::ScrollArea::vertical()
+			.id_salt(("smp-round-robin", r.device, i))
+			.max_height(240.0)
+			.show(ui, |ui| {
+				for g in 0..=cadenza_model::sample::MAX_ROUND_ROBIN {
+					let label = if g == 0 {
+						tr("Off").to_owned()
+					} else {
+						trf("Group {g}", &[("g", &g)])
+					};
+					let selected = z.round_robin == g;
+					let option = ui.radio(selected, label);
+					if selected && ui.is_sizing_pass() {
+						option.scroll_to_me(Some(Align::Center));
+					}
+					if option.clicked() {
+						let cmd = se::edit(state.project(), r, i, tr("Zone round-robin"), |z| {
+							z.round_robin = g
+						});
+						state.apply_sample_edit(cmd);
+						ui.close();
+					}
+				}
+			});
 	});
 	if ui.button(tr("Locate file")).clicked() {
 		state.locate_file(&z.sample.path);
@@ -1683,6 +1701,46 @@ fn zone_knob_grid(
 
 // --- Globals --------------------------------------------------------------------------
 
+/// Keep the two performance controls together, above either filter view. The
+/// inspector and narrow panels give them a dedicated line below the heading.
+fn global_header(
+	ui: &mut Ui,
+	state: &mut AppState,
+	cx: &BodyCx,
+	v: &mut SamplerView,
+	rect: Rect,
+) -> f32 {
+	let heading = title(ui, rect, tr("GLOBAL \u{b7} ALL ZONES"));
+	let cell_w = ((rect.width() - GAP) * 0.5).min(114.0);
+	let start = rect.right() - 2.0 * cell_w - GAP;
+	let (x, y) = if cx.salt == DOCK && start >= heading.right() + GAP {
+		(start, rect.top())
+	} else {
+		(rect.left(), rect.top() + TITLE_H)
+	};
+	for (id, name, left, width) in [
+		(VARIATION, tr("Variation"), x, 46.0),
+		(VIBRATO, tr("Vibrato"), x + cell_w + GAP, 54.0),
+	] {
+		let cell = Rect::from_min_size(pos2(left, y), vec2(cell_w, TITLE_H));
+		let mut child = ui.new_child(
+			UiBuilder::new()
+				.max_rect(cell)
+				.layout(Layout::left_to_right(Align::Center)),
+		);
+		child.spacing_mut().item_spacing.x = 2.0;
+		let label = egui::RichText::new(name)
+			.font(theme::medium(11.5))
+			.color(theme::TEXT_DIM);
+		child.add_sized(
+			vec2((cell_w - width - 2.0).max(0.0), TITLE_H),
+			egui::Label::new(label).truncate(),
+		);
+		row_readout(&mut child, state, cx, v, id, width);
+	}
+	y + TITLE_H
+}
+
 fn globals_section(
 	ui: &mut Ui,
 	state: &mut AppState,
@@ -1690,8 +1748,8 @@ fn globals_section(
 	v: &mut SamplerView,
 	rect: Rect,
 ) {
-	title(ui, rect, tr("GLOBAL \u{b7} ALL ZONES"));
-	let body = Rect::from_min_max(pos2(rect.left(), rect.top() + TITLE_H + 2.0), rect.max);
+	let header_end = global_header(ui, state, cx, v, rect);
+	let body = rect.with_min_y(header_end + GAP);
 	let knob_h = devices::knob_height(KnobSize::S);
 	let lower_h = if v.filter_env {
 		(body.height() * 0.46).max(knob_h)
@@ -2085,7 +2143,7 @@ fn bottom_row(ui: &mut Ui, state: &mut AppState, cx: &BodyCx, v: &mut SamplerVie
 	}
 }
 
-/// A typed value in the bottom row or an envelope cell: click to type, drag ⇕ to change,
+/// A global readout: click to type, drag ⇕ to change,
 /// right-click for the control menu (Automate, Reset...); shows the value at the playhead
 /// in the automation colour while a lane drives it.
 fn row_readout(
@@ -2217,9 +2275,13 @@ const COMPACT_MAP: f32 = 118.0;
 const COMPACT_TITLE: f32 = 24.0;
 const COMPACT_LOOP: f32 = 30.0;
 
-/// How tall the compact form is at `width`.
-pub fn compact_height(width: f32) -> f32 {
+/// The rack shows globals on its Instrument tab and only zones on its Zones tab.
+pub(super) fn compact_zones_height(width: f32) -> f32 {
 	COMPACT_MAP + GAP + COMPACT_TITLE + COMPACT_LOOP + devices::small_rows_height(width, 4) + 4.0
+}
+
+pub fn compact_height(width: f32) -> f32 {
+	compact_zones_height(width) + GAP + 2.0 * TITLE_H
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2234,6 +2296,13 @@ fn compact(
 ) {
 	let map = Rect::from_min_size(rect.min, vec2(rect.width(), COMPACT_MAP));
 	zone_map(ui, state, cx, v, hits, d, map, true);
+	let rect = if cx.info.id == "sampler" {
+		let header = rect.with_min_y(rect.bottom() - 2.0 * TITLE_H);
+		global_header(ui, state, cx, v, header);
+		rect.with_max_y(header.top() - GAP)
+	} else {
+		rect
+	};
 	let Some(index) = d
 		.zones
 		.len()

@@ -601,3 +601,160 @@ fn profile_phrasing_changes_voicing_and_articulation_without_timing_noise() {
 		assert_eq!(n.start, clip(&p).notes()[i].start);
 	}
 }
+
+fn articulation(profile: Profile) -> Settings {
+	Settings {
+		profile,
+		accents: 1.0,
+		length_pct: 20.0,
+		..controls()
+	}
+}
+
+#[test]
+fn strumming_reverses_the_whole_stroke_and_restarts_after_a_beat_of_silence() {
+	let starts = [0, 480, 960, 2160];
+	let p = song(
+		starts
+			.into_iter()
+			.flat_map(|at| [48, 55, 64].map(|pitch| note(pitch, at, 240))),
+	);
+	for strum_ms in [24.0, -24.0] {
+		let s = Settings {
+			strum_ms,
+			..articulation(Profile::Strumming)
+		};
+		let played = apply(&p, &all(&p, s));
+		for (i, chord) in clip(&played).notes().as_chunks::<3>().0.iter().enumerate() {
+			let up = (strum_ms < 0.0) ^ (i == 1);
+			let pitches = if up { [64, 55, 48] } else { [48, 55, 64] };
+			for (rank, n) in chord.iter().enumerate() {
+				assert_eq!(n.pitch, pitches[rank]);
+				assert_eq!(n.start, Tick(starts[i] + rank as i64 * 24));
+				if up {
+					assert!(n.velocity < 0.6 && n.length.0 < 240);
+				} else {
+					assert!(n.velocity > 0.6 && n.length.0 > 240);
+				}
+			}
+			assert!(chord[0].velocity > chord[2].velocity);
+		}
+	}
+}
+
+#[test]
+fn winds_shape_each_phrase_and_need_less_room_to_breathe_before_an_existing_rest() {
+	let p = song([0, 480, 960, 1920, 2400, 2880].map(|at| note(65, at, 480)));
+	let played = apply(&p, &all(&p, articulation(Profile::Winds)));
+	let notes = clip(&played).notes();
+	for phrase in notes.as_chunks::<3>().0 {
+		assert!(phrase[1].velocity > phrase[0].velocity);
+		assert!(phrase[2].velocity < phrase[0].velocity);
+		assert_eq!(phrase[0].length, Tick(480));
+		assert_eq!(phrase[1].length, Tick(480));
+		assert!(phrase[2].length.0 < 480);
+	}
+	assert!(notes[2].length > notes[5].length);
+}
+
+#[test]
+fn wind_breath_crosses_tempo_changes_and_follows_song_meter_after_a_pickup() {
+	let mut p = song((0..8).map(|i| note(60 + i, i64::from(i) * 480, 480)));
+	// One eighth pickup, two bars of 3/8 and the next attack. The last
+	// 40 ticks of the second short bar run at 1 tick/ms instead of 2.
+	p.tracks[0].clips[0].start = Tick(4 * PPQ - 480);
+	p.time_signature_changes.push(MeterChange {
+		bar: 1,
+		numerator: 3,
+		denominator: 8,
+	});
+	p.tempo.set_point(Tick(4 * PPQ + 6 * 480 - 40), 62.5);
+	let s = Settings {
+		length_pct: 40.0,
+		..articulation(Profile::Winds)
+	};
+	let played = apply(&p, &all(&p, s));
+	let notes = clip(&played).notes();
+	assert!(notes[0].length.0 < 480);
+	assert!(notes[1..6].iter().all(|n| n.length.0 == 480));
+	assert!(notes[3].velocity > notes[1].velocity);
+	// 85 ms takes 40 + 45 * 2 ticks. A breath uses 90–100% of that range.
+	assert!((117..=130).contains(&(480 - notes[6].length.0)));
+	let half = apply(&p, &all(&p, Settings { amount: 0.5, ..s }));
+	let cut = 480 - clip(&half).notes()[6].length.0;
+	assert!((2 * cut - (480 - notes[6].length.0)).abs() <= 1);
+}
+
+#[test]
+fn bowing_alternates_repeated_strokes_while_the_other_voice_slurs() {
+	let p = song(
+		[0, 480, 960, 2400]
+			.into_iter()
+			.enumerate()
+			.flat_map(|(i, at)| [note(60, at, 480), note(67 + i as u8, at, 480)]),
+	);
+	let played = apply(&p, &all(&p, articulation(Profile::Bowing)));
+	let notes = clip(&played).notes();
+	for (i, pair) in notes.as_chunks::<2>().0.iter().enumerate() {
+		assert!(pair[0].length.0 < 480);
+		assert_eq!(pair[0].velocity < 0.6, i == 1);
+		if i < 2 {
+			assert!(pair[1].length.0 > 480);
+			assert!((pair[1].velocity - 0.6).abs() < (pair[0].velocity - 0.6).abs());
+		} else if i == 2 {
+			// Preserve the rest after the final slurred note.
+			assert_eq!(pair[1].length, Tick(480));
+		}
+	}
+}
+
+#[test]
+fn bowing_bridges_a_small_performance_gap_but_keeps_detached_notes_short() {
+	let mut p = song([note(60, 0, 440), note(62, 480, 480), note(64, 960, 480)]);
+	p.tracks[0].clips[0].start = Tick(PPQ);
+	let s = articulation(Profile::Bowing);
+	let fast = apply(&p, &all(&p, s));
+	// A 20 ms gap can become a slur, with at most 15 ms overlap.
+	assert!((481..=510).contains(&clip(&fast).notes()[0].length.0));
+	p.tempo.set_point(Tick(PPQ), 62.5);
+	let slow = apply(&p, &all(&p, s));
+	// The same 40 ticks now leave 40 ms of deliberate separation.
+	assert!(clip(&slow).notes()[0].length.0 < 440);
+}
+
+#[test]
+fn instrumental_phrases_use_all_original_onsets_for_a_seeded_partial_take() {
+	let p = song((0..6).flat_map(|i| {
+		[note(60, i * 480, 240), note(70 + i as u8, i * 480, 440)].map(|mut n| {
+			n.id = NoteId(Uuid::from_u128((i * 128 + i64::from(n.pitch)) as u128));
+			n
+		})
+	}));
+	let notes = clip(&p).notes();
+	let ids = BTreeSet::from([notes[2].id, notes[5].id, notes[8].id]);
+	for profile in [Profile::Strumming, Profile::Winds, Profile::Bowing] {
+		let s = Settings::preset(profile);
+		let full = all(&p, s).patches;
+		assert_eq!(full, all(&p, s).patches);
+		assert_ne!(full, all(&p, Settings { seed: 8, ..s }).patches);
+		let only = plan(&p, clip(&p).id, &ids, &s).unwrap();
+		assert_eq!(only.stats.selected, ids.len());
+		assert_eq!(
+			only.patches,
+			full.into_iter()
+				.filter(|e| ids.contains(&e.id))
+				.collect::<Vec<_>>()
+		);
+		assert!(
+			all(
+				&p,
+				Settings {
+					profile,
+					..controls()
+				}
+			)
+			.patches
+			.is_empty()
+		);
+	}
+}

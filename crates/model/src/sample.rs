@@ -17,8 +17,10 @@ use crate::error::ModelError;
 pub const MAX_ZONES: usize = 1024;
 /// Highest extra output a zone can be routed to.
 pub const MAX_ZONE_OUTPUT: u8 = 16;
-/// Highest choke and round-robin group.
+/// Highest choke group.
 pub const MAX_GROUP: u8 = 16;
+/// One independent counter per MIDI root, with zero reserved for layering.
+pub const MAX_ROUND_ROBIN: u8 = 128;
 
 /// An audio file used by a sample-based device.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -167,7 +169,7 @@ pub struct SampleZone {
 	/// `SetOutputRoutes`; an unrouted extra output is silent).
 	#[serde(default, skip_serializing_if = "is_zero_u8")]
 	pub output: u8,
-	/// Round-robin group 1..=16: zones of a group matching the same note take turns.
+	/// Round-robin group 1..=128: zones of a group matching the same note take turns.
 	/// 0 = every matching zone plays.
 	#[serde(default, skip_serializing_if = "is_zero_u8")]
 	pub round_robin: u8,
@@ -354,11 +356,11 @@ pub(crate) fn validate_zone(index: usize, z: &SampleZone) -> Result<(), ModelErr
 			"choke groups are 1..=16 (0 = none)",
 		);
 	}
-	if z.round_robin > MAX_GROUP {
+	if z.round_robin > MAX_ROUND_ROBIN {
 		return invalid(
 			"round_robin",
 			z.round_robin.to_string(),
-			"round-robin groups are 1..=16 (0 = none)",
+			"round-robin groups are 1..=128 (0 = none)",
 		);
 	}
 	if z.output > MAX_ZONE_OUTPUT {
@@ -520,6 +522,11 @@ mod tests {
 		assert!(validate_zone(0, &z).is_err());
 		let mut z = ok.clone();
 		z.choke = 17;
+		assert!(validate_zone(0, &z).is_err());
+		let mut z = ok.clone();
+		z.round_robin = 128;
+		assert!(validate_zone(0, &z).is_ok());
+		z.round_robin = 129;
 		assert!(validate_zone(0, &z).is_err());
 		let mut z = ok;
 		z.decay_ms = Some(f32::NAN);

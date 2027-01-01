@@ -138,6 +138,10 @@ fn bundled_recordings_are_credited_mapped_installed_and_playable() {
 
 #[test]
 fn recorded_keymaps_cover_every_pitch_and_velocity_without_accidental_layers() {
+	assert_eq!(
+		cadenza_model::sample::MAX_ROUND_ROBIN,
+		cadenza_dsp::instruments::sample_voice::MAX_ROUND_ROBIN
+	);
 	for preset in recorded_presets() {
 		for z in preset.zones {
 			assert!((z.key_low..=z.key_high).contains(&z.root_key));
@@ -163,7 +167,12 @@ fn recorded_keymaps_cover_every_pitch_and_velocity_without_accidental_layers() {
 				assert_eq!(first.vel_low, low, "{} at {note}", preset.name);
 				assert!((low..=1.0).contains(&first.vel_high));
 				// Alternates must be mutually exclusive at every velocity in the layer.
-				assert_eq!(layer.len(), if first.round_robin == 0 { 1 } else { 2 });
+				let takes = match preset.name {
+					"Electric Guitar" | "Electric Bass" | "Picked Bass" => 4,
+					_ if first.round_robin > 0 => 2,
+					_ => 1,
+				};
+				assert_eq!(layer.len(), takes, "{} at {note}", preset.name);
 				for other in &layer[1..] {
 					assert_eq!(other.vel_high, first.vel_high);
 					assert_eq!(other.root_key, first.root_key);
@@ -202,41 +211,64 @@ fn each_recorded_dynamic_uses_the_intended_performance_at_every_root() {
 }
 
 #[test]
-fn repeated_short_notes_alternate_real_takes_independently_per_root() {
+fn repeated_notes_cycle_real_takes_independently_per_root() {
 	factory_dir();
 	for name in [
 		"Staccato Violins",
 		"Staccato Cellos",
+		"Pizzicato Bass",
+		"Pizzicato Violins",
 		"Pizzicato Cellos",
 		"Staccato Horn",
 		"Staccato Trumpet",
 		"Timpani",
+		"Archtop Guitar",
+		"Electric Guitar",
+		"Muted Guitar",
+		"Electric Bass",
+		"Picked Bass",
 	] {
 		let preset = recorded_presets().find(|p| p.name == name).unwrap();
 		assert!(preset.zones.iter().all(|z| z.round_robin > 0), "{name}");
 		let mut device = Device::builtin("sampler", preset.name);
 		factory::apply_preset(&mut device, preset).unwrap();
 		// Isolate each attack from the previous note's release (especially timpani).
-		let device = device.with_param("amp_release", 100.0);
+		let device = device
+			.with_param("amp_release", 100.0)
+			.with_param("variation", 0.0)
+			.with_param("vibrato", 0.0);
 		let first = preset.zones[0].root_key;
 		let second = preset.zones.last().unwrap().root_key;
-		// If both pitches shared one counter, the first would always play take A.
-		let notes = [
-			(first, 0.0, 0.5),
-			(second, 2.0, 0.5),
-			(first, 4.0, 0.5),
-			(first, 8.0, 0.5),
-		];
-		let p = project(vec![instrument_track(preset.name, device, &notes, 10.0)]);
-		let out = render_offline(&p, &opts(10.0)).unwrap();
-		let attack = |start: usize| &out.left[start..start + 12_000];
-		let (a, b, again) = (attack(0), attack(96_000), attack(192_000));
-		assert!(rms(a) > 0.001 && rms(b) > 0.001, "{}", preset.name);
-		assert!(
-			a.iter().zip(b).any(|(x, y)| (x - y).abs() > 0.01),
-			"{}",
-			preset.name
-		);
+		// Inserting another root must not skip the next take of the first pitch.
+		let takes = preset
+			.zones
+			.iter()
+			.filter(|z| z.root_key == first && z.vel_low == 0.0)
+			.count();
+		let mut notes = vec![(first, 0.0, 0.5), (second, 2.0, 0.5)];
+		for i in 1..=takes {
+			notes.push((first, 2.0 * (i + 1) as f64, 0.5));
+		}
+		let beats = 2.0 * notes.len() as f64;
+		let p = project(vec![instrument_track(preset.name, device, &notes, beats)]);
+		let out = render_offline(&p, &opts(beats)).unwrap();
+		let attack = |i: usize| {
+			let start = if i == 0 { 0 } else { (i + 1) * 48_000 };
+			&out.left[start..start + 12_000]
+		};
+		for i in 0..takes {
+			assert!(rms(attack(i)) > 0.001, "{name} take {i}");
+			for j in 0..i {
+				assert!(
+					attack(j)
+						.iter()
+						.zip(attack(i))
+						.any(|(x, y)| (x - y).abs() > 0.01),
+					"{name} takes {i} and {j}"
+				);
+			}
+		}
+		let (a, again) = (attack(0), attack(takes));
 		assert!(
 			a.iter().zip(again).all(|(x, y)| (x - y).abs() < 1e-5),
 			"{}",

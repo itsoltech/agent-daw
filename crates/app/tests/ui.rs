@@ -4594,10 +4594,8 @@ fn dragging_a_sampler_zone_moves_its_keys_and_velocity_in_one_undo_step() {
 	let moved = sampler_zone(s, sampler, 2);
 	assert_eq!((moved.key_low, moved.key_high), (38, 49));
 	assert_eq!(moved.root_key, z.root_key + 2, "the root follows");
-	assert_eq!(
-		(se::vel_step(moved.vel_low), se::vel_step(moved.vel_high)),
-		(10, 89)
-	);
+	assert_eq!(se::vel_range_label(&moved), "10–89");
+	assert_eq!(moved.vel_high.next_up(), se::step_vel(90));
 	assert_eq!(s.view.instrument.zone, 2, "the dragged zone is selected");
 	// Undo puts it back.
 	h.state_mut().state.undo();

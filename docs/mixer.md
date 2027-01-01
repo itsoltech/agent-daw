@@ -67,7 +67,7 @@ Efekty to `gain`, `eq`, `compressor`, `limiter`, `vintage`,
 
 ## Instrumenty akustyczne
 
-Naciśnij **F6** i wybierz **Devices → Acoustic**. Znajdziesz tu 34 brzmienia
+W przeglądarce (**F6**) wybierz **Devices → Acoustic**. Znajdziesz tu 34 brzmienia
 pogrupowane według rodzin instrumentów. Kolejnych sześć znajdziesz w sekcji
 [Guitar](#gitary-i-efekty-gitarowe). Możesz szukać po polsku, np. `skrzypce solowe`,
 `saksofon tenorowy` lub `puzon`.
@@ -75,7 +75,7 @@ pogrupowane według rodzin instrumentów. Kolejnych sześć znajdziesz w sekcji
 Przeciągnij instrument pod ostatnią ścieżkę, aby utworzyć nową.
 Podwójne kliknięcie zastępuje instrument na zaznaczonej ścieżce
 instrumentalnej. Jeśli to Sampler, możesz też zmienić brzmienie w jego menu
-**Preset → Acoustic**. Zmianę cofniesz przez **Ctrl+Z**.
+**Preset → Acoustic**. Zmianę cofniesz przez **Ctrl+Z** (na macOS **⌘Z**).
 
 Żeby porównać brzmienia bez zmiany ścieżki, zatrzymaj odtwarzanie, zaznacz
 sampler i kliknij trójkąt obok nazwy na liście **Presets**. Każda fraza
@@ -125,23 +125,28 @@ zakresie (C4 = 60). Tabela podaje rzeczywistą wysokość dźwięku.
 
 ### Jak dobrać artykulację
 
+Zaznacz ścieżkę instrumentalną i naciśnij **F7**, aby otworzyć piano roll.
+Na pustej ścieżce program utworzy jednotaktowy klip. Ponowne **F7** na tej
+samej ścieżce zamyka edytor. Klawiszem **P** wybierz rysowanie i klikaj
+w siatkę. Przytrzymaj **Alt** i obracaj kółkiem myszy nad nutą, żeby zmienić
+jej velocity. Edytor pokazuje wartość w procentach.
+
 - **Długie nuty** zagrasz na organach, skrzypcach solo, sekcjach **Chamber**,
   kontrabasie **Bowed Bass** i dętych bez oznaczenia **Staccato**. Przytrzymaj
-  klawisz lub pedał. W partiach dętych zostaw między frazami czas na oddech.
+  klawisz lub pedał. Wybierz [Humanize](humanize.md#profile) obok **Quantize**.
+  Na dętych wariant A zaczyna od profilu **Winds**, a na skrzypcach solo
+  i w sekcjach **Chamber** od **Bowing**.
 - **Krótkie akcenty** zagraj na osobnej ścieżce. Wybierz **Staccato Violins**
   lub **Staccato Cellos** do rytmicznych smyczków, a **Staccato Horn** lub
-  **Staccato Trumpet** do akcentów blachy. Przy powtarzaniu nut te cztery
-  brzmienia oraz **Pizzicato Cellos** i **Timpani** odtwarzają na przemian dwa
-  różne wykonania (round robin).
+  **Staccato Trumpet** do akcentów blachy.
 - **Szarpane struny** wybrzmią dłużej, jeśli wydłużysz nuty w edytorze MIDI.
   Na harfie i cytrze spróbuj lekko przesunąć w czasie kolejne nuty akordu.
-- **Fortepian** reaguje na siłę uderzenia (velocity) ustawioną w edytorze
-  nut (**F7**). Dla **Grand Piano** wartości 1–54 wybierają delikatne
-  uderzenie, 55–94 średnie, a 95–127 mocne. **Upright Piano** przełącza
-  się na mocniejsze nagranie przy 80.
-- **Kotły** mają dwie warstwy dynamiki, każda z dwoma wykonaniami. Zagraj
-  serię krótkich nut MIDI 46 z velocity poniżej 80, a ostatnią zaakcentuj
-  z velocity 80 lub większą.
+- **Fortepian** reaguje na siłę uderzenia. W **Grand Piano** wartości MIDI
+  1–54 wybierają delikatne uderzenie, 55–94 średnie, a 95–127 mocne.
+  **Upright Piano** przełącza się na mocniejsze nagranie przy 80.
+- **Kotły** mają dwie warstwy dynamiki, każda z dwoma wykonaniami. Próg
+  wynosi 80 w skali MIDI. Zagraj serię krótkich nut MIDI 46 z velocity 50%,
+  a ostatnią zaakcentuj przy 80%.
 
 W otwartym projekcie możesz rozdzielić długie i krótkie nuty wiolonczel na dwie ścieżki.
 
@@ -150,6 +155,39 @@ agent-daw inspect builtin:sampler --presets
 agent-daw track add Wiolonczele --instrument builtin:sampler --preset "Chamber Cellos"
 agent-daw track add Akcenty --instrument builtin:sampler --preset "Staccato Cellos"
 ```
+
+### Ustawienia samplera
+
+Kliknij dwukrotnie nazwę instrumentu w nagłówku ścieżki. W sekcji
+**GLOBAL · ALL ZONES** kliknij wartość, żeby ją wpisać, lub przeciągnij
+ją w pionie. Oba ustawienia działają podczas odtwarzania i pozostawiają
+nuty MIDI bez zmian.
+
+- **Variation** (0–100%) różnicuje siłę, atak, wybrzmienie, barwę i strój
+  kolejnych dźwięków. Zmiany są powtarzalne. Zachowują czas uderzenia
+  i wybór warstwy velocity.
+- **Vibrato** (0–40 centów) dodaje po ataku stopniowo narastające wibrato,
+  niezależne dla każdego głosu. Sumuje się z efektem kółka modulacji.
+  Na nagraniach z naturalnym wibratem zacznij od kilku centów.
+
+W 13 brzmieniach sampler odtwarza kolejno różne nagrania tej samej nuty
+(*round robin*), nawet gdy ustawisz **Variation** na 0%.
+
+| Liczba wykonań | Brzmienia |
+|---|---|
+| 4 | Electric Guitar, Electric Bass, Picked Bass |
+| 2 | Archtop Guitar, Muted Guitar, Staccato Violins, Staccato Cellos, Staccato Horn, Staccato Trumpet, Pizzicato Violins, Pizzicato Cellos, Pizzicato Bass, Timpani |
+
+W **Muted Guitar** drugie uderzenie pochodzi z nagrania tej samej struny
+na tym samym progu przy innej sile szarpnięcia. Po wyrównaniu głośności
+i barwy część wysokich dźwięków nadal wybrzmiewa krócej.
+
+Dla własnych próbek kliknij strefę prawym przyciskiem i wybierz
+**Round-robin group**. Przypisz wykonania tej samej nuty do wspólnej grupy
+(1–128). Przy każdym uderzeniu zagra jedna pasująca strefa z każdej grupy.
+Przy **Off** (0) pasujące strefy grają równocześnie.
+Jeśli w otwartym projekcie zabraknie jednego z nagrań, sampler pomija
+je w cyklu. Eksport w trybie `--strict` nadal wymaga kompletu plików.
 
 ## Gitary i efekty gitarowe
 
@@ -166,8 +204,10 @@ W **F6 → Devices → Guitar** znajdziesz sześć brzmień. Możesz też wybra�
 | Bas grany palcami | Electric Bass | 28–73 |
 | Bas grany kostką | Picked Bass | 25–73 |
 
-Przy akordach przesuń początki kolejnych nut o 10–20 ms, aby zasymulować ruch
-kostki. Zmieniaj kierunek uderzenia i siłę poszczególnych nut.
+Narysuj kilka akordów tak, żeby nuty każdego akordu zaczynały się razem.
+W **Humanize** wariant A dla gitary użyje profilu **Strumming**.
+Ustaw **Strum** na 15 ms, a potem na 32 ms i porównaj ataki akordów.
+Na basie elektrycznym wariant A zaczyna od profilu **Bass**.
 
 Z **Devices → Effects** przeciągnij efekty na ścieżkę instrumentu lub własnego
 nagrania. Kolejność w tabeli odpowiada kolejności przetwarzania sygnału.
@@ -186,22 +226,32 @@ wyrównaj głośność. W **Wah** wybierz **Manual**, aby sterować pedałem prz
 automatyzację **Position**, **Envelope**, aby reagował na siłę uderzenia,
 lub **LFO**, aby poruszał się w stałym tempie.
 
-Poniższy przykład zakłada, że gitara jest pierwszą ścieżką projektu.
+Poniższy przykład zakłada pusty projekt. Gitara otrzyma identyfikator
+`@i1`, a saksofon `@i2`.
 
 ```sh
 agent-daw track add Gitara --instrument builtin:sampler --preset "Electric Guitar"
+agent-daw fx set @i1 variation 30
 agent-daw fx add @t1 builtin:wah --preset "Funk Envelope"
 agent-daw fx add @t1 builtin:guitar_amp --preset "Clean Combo"
 agent-daw track add Saksofon --instrument builtin:sampler --preset "Tenor Sax"
+agent-daw fx set @i2 vibrato 8
 ```
 
 ### Nagrania i przenoszenie projektu
 
-Na 40 brzmień samplera składa się 625 nagrań FLAC (około 54 MB).
+Na 40 brzmień samplera składa się 838 nagrań FLAC (74 856 029 bajtów,
+około 75 MB), w tym 213 dodatkowych wykonań do powtarzanych nut.
 Zestawy perkusyjne korzystają z kolejnych 256 plików. Wszystkie nagrania
 są w repozytorium i paczkach programu. Przy pierwszym użyciu samplera
 program kopiuje je do wspólnego katalogu próbek fabrycznych na dysku.
 Działają offline we wszystkich projektach.
+
+Starsze projekty zachowują zapisane strefy. Jeśli w projekcie brakuje
+parametrów **Variation** i **Vibrato**, oba mają wartość 0. Żeby wczytać
+dodatkowe wykonania, wybierz ponownie brzmienie fabryczne w menu **Preset**.
+Zastąpi to dotychczasowe strefy, parametry i modulatory samplera.
+Starsze wersje programu obsługują tylko grupy round robin od 1 do 16.
 
 Jeśli chcesz dołączyć do projektu kopie użytych próbek fabrycznych, zapisz projekt,
 wykonaj `agent-daw project collect --factory` i ponownie zapisz projekt.

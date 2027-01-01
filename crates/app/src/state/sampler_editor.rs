@@ -3,7 +3,7 @@
 //! the zone gestures (move, resize an edge, root key, nudge) and the menu builders (fit
 //! to neighbours, split velocity, duplicate, auto-map by file name, a new zone in an
 //! empty spot), the loop readout and crossfade ramp, and the global section's parameter
-//! bindings (amp / filter envelopes, the filter node, the bottom row's readouts). Every
+//! bindings (amp / filter envelopes, the filter node, global readouts). Every
 //! builder returns one command: one undo step per gesture.
 
 use crate::i18n::{mark, tr, trf};
@@ -32,6 +32,8 @@ pub const KEY_TRACK: &str = "filter_key_track";
 pub const GLIDE: &str = "glide";
 pub const LEGATO: &str = "legato";
 pub const TRANSPOSE: &str = "transpose";
+pub const VARIATION: &str = "variation";
+pub const VIBRATO: &str = "vibrato";
 
 /// The filter types in parameter order.
 pub const FILTER_TYPES: [&str; 4] = [mark("Off"), "LP", "HP", "BP"];
@@ -77,8 +79,24 @@ pub fn step_vel(n: u8) -> f32 {
 	f32::from(n.min(127)) / 127.0
 }
 
+/// Include fractional velocities up to (but excluding) the next MIDI step.
+/// Otherwise a humanized note between two adjacent layers can go silent.
+fn step_high(n: u8) -> f32 {
+	if n >= 127 {
+		1.0
+	} else {
+		step_vel(n + 1).next_down()
+	}
+}
+
 fn vel_range(z: &SampleZone) -> (u8, u8) {
-	(vel_step(z.vel_low), vel_step(z.vel_high))
+	let low = vel_step(z.vel_low);
+	let mut high = vel_step(z.vel_high);
+	// A factory split just under 80 belongs to the layer labelled 0–79.
+	if high > low && z.vel_high == step_high(high - 1) {
+		high -= 1;
+	}
+	(low, high)
 }
 
 /// "C3–B3" (one key: "C3"; 60 = C4 like the rest of the app).
@@ -332,7 +350,7 @@ pub fn drag_zone(z: &SampleZone, part: ZonePart, keys: i32, vels: i32) -> Sample
 			out.vel_low = step_vel(nl as u8);
 		}
 		if nh != i32::from(vh) {
-			out.vel_high = step_vel(nh as u8);
+			out.vel_high = step_high(nh as u8);
 		}
 	};
 	match part {
@@ -404,7 +422,7 @@ pub fn fit(z: &SampleZone, others: &[&SampleZone]) -> SampleZone {
 		out.vel_low = step_vel(vlow);
 	}
 	if vhigh != vh {
-		out.vel_high = step_vel(vhigh);
+		out.vel_high = step_high(vhigh);
 	}
 	out
 }
@@ -447,7 +465,7 @@ pub fn split_velocity(zones: &[SampleZone], index: usize) -> Option<Vec<SampleZo
 	}
 	let mid = vl + (vh - vl).div_ceil(2);
 	let mut lower = z.clone();
-	lower.vel_high = step_vel(mid - 1);
+	lower.vel_high = step_high(mid - 1);
 	let mut upper = z.clone();
 	upper.vel_low = step_vel(mid);
 	let mut out = zones.to_vec();
@@ -786,9 +804,9 @@ pub fn curve_word(value: f32) -> &'static str {
 /// Points of vertical drag that sweep an envelope stage cell over its knob travel.
 const ENV_DRAG_TRAVEL: f32 = 200.0;
 
-/// The value of a bottom-row readout or an envelope stage cell after a vertical drag of
-/// `dy` points from `start` (up = more): whole voices, semitones and milliseconds of
-/// glide, half percents; envelope stages move along their knob travel.
+/// The value of a global readout after a vertical drag of `dy` points from `start`
+/// (up = more). Voices, semitones, vibrato cents and glide milliseconds move in
+/// whole units, percentages in halves. Envelope stages follow their knob travel.
 pub fn drag_readout(id: &str, start: f32, dy: f32) -> f32 {
 	let steps = -dy;
 	if Env::is_stage(id) {
@@ -799,6 +817,7 @@ pub fn drag_readout(id: &str, start: f32, dy: f32) -> f32 {
 	let v = match id {
 		POLYPHONY => (start + steps / 4.0).round(),
 		TRANSPOSE => (start + steps / 6.0).round(),
+		VIBRATO => (start + steps / 5.0).round(),
 		GLIDE => (start + steps * 5.0).round(),
 		_ => ((start + steps * 0.5) * 2.0).round() / 2.0,
 	};
@@ -1026,6 +1045,12 @@ mod tests {
 		assert_eq!(split.len(), 2);
 		assert_eq!(vel_range(&split[0]), (0, 63));
 		assert_eq!(vel_range(&split[1]), (64, 127));
+		assert_eq!(split[0].vel_high.next_up(), split[1].vel_low);
+		assert!((split[0].vel_low..=split[0].vel_high).contains(&0.5));
+		let quarter = split_velocity(&split, 0).unwrap();
+		assert_eq!(vel_range(&quarter[0]), (0, 31));
+		assert_eq!(quarter[0].vel_high.next_up(), quarter[1].vel_low);
+		assert_eq!(quarter[1].vel_high.next_up(), quarter[2].vel_low);
 		assert!(split_velocity(&[zone(60, 71, 9, 9)], 0).is_none());
 		let dup = duplicate(&zones, 0).unwrap();
 		assert_eq!(dup.len(), 2);
@@ -1162,6 +1187,12 @@ mod tests {
 		assert_eq!(drag_readout(POLYPHONY, 60.0, -400.0), 64.0);
 		assert_eq!(drag_readout(TRANSPOSE, 0.0, 12.0), -2.0);
 		assert_eq!(drag_readout(VELOCITY, 70.0, -10.0), 75.0);
+		for (id, max) in [(VARIATION, 100.0), (VIBRATO, 40.0)] {
+			assert_eq!(default(id), 0.0);
+			assert_eq!(drag_readout(id, 0.0, -100.0), max / 2.0);
+			assert_eq!(drag_readout(id, 0.0, -250.0), max);
+			assert_eq!(drag_readout(id, max, 250.0), 0.0);
+		}
 		// Envelope stages sweep their knob travel: 200 points = the whole range.
 		assert_eq!(drag_readout("amp_sustain", 0.0, -100.0), 50.0);
 		assert_eq!(drag_readout("amp_sustain", 50.0, 400.0), 0.0);

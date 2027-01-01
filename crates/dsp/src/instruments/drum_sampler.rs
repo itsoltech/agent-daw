@@ -1,7 +1,8 @@
 //! `drum_sampler`: FL-style pad sampler (FPC / drum rack) on General MIDI drum notes.
 
 use super::sample_voice::{
-	KillFade, Playhead, SlotInfo, ZoneEnv, ZoneRt, pick_slot, select_zones, velocity_gain,
+	KillFade, Playhead, RR_COUNTERS, SlotInfo, ZoneEnv, ZoneRt, pick_slot, select_zones,
+	velocity_gain,
 };
 use super::voice_readings::{self, HeldNotes, NewestVoices, VoiceReading};
 use crate::processor::{
@@ -214,7 +215,7 @@ pub struct DrumSampler {
 	sample_rate: f32,
 	gain: Smoother,
 	clock: u64,
-	rr: [u32; 17],
+	rr: [u32; RR_COUNTERS],
 	/// Longest zone (seconds), for the tail.
 	longest: f32,
 	aux: Vec<[Vec<f32>; 2]>,
@@ -244,7 +245,7 @@ impl DrumSampler {
 			voices: Box::new([Voice::default(); SLOTS]),
 			sample_rate: 48_000.0,
 			clock: 0,
-			rr: [0; 17],
+			rr: [0; RR_COUNTERS],
 			longest: 0.0,
 			aux: (0..AUX_OUTPUTS).map(|_| [Vec::new(), Vec::new()]).collect(),
 			aux_len: 0,
@@ -285,14 +286,12 @@ impl DrumSampler {
 				v.slot.fading = true;
 			}
 		}
-		let mut sounded = false;
 		for &zone in &chosen[..n] {
-			if self.zones[zone].sample.is_some() {
-				self.start_voice(zone, pitch, velocity);
-				sounded = true;
-			}
+			self.start_voice(zone, pitch, velocity);
 		}
-		if sounded && let Some(pad) = self.pads.iter().position(|note| *note == pitch) {
+		if n > 0
+			&& let Some(pad) = self.pads.iter().position(|note| *note == pitch)
+		{
 			self.triggers[pad] += 1.0;
 		}
 	}
@@ -465,7 +464,7 @@ impl Processor for DrumSampler {
 			*v = Voice::default();
 		}
 		self.gain.snap();
-		self.rr = [0; 17];
+		self.rr = [0; RR_COUNTERS];
 		self.held.clear();
 	}
 
@@ -540,7 +539,7 @@ impl Processor for DrumSampler {
 		)
 		.map(|(n, _)| n);
 		self.zones = zones;
-		self.rr = [0; 17];
+		self.rr = [0; RR_COUNTERS];
 		true
 	}
 }
