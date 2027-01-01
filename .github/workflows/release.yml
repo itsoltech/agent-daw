@@ -119,6 +119,9 @@ jobs:
           Expand-Archive -LiteralPath "dist/$name.zip" -DestinationPath $env:RUNNER_TEMP
           ./tests/platform/windows.ps1 -Folder "$env:RUNNER_TEMP/$name"
       - name: Test the ad hoc macOS disk image before signing
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+          AGENT_DAW_REQUIRE_COMPOSER: "1"
         if: runner.os == 'macOS'
         run: |
           bash packaging/macos/package.sh "$VERSION" dist
@@ -257,6 +260,8 @@ jobs:
       - name: Sign, notarize and staple the universal application and DMG
         env:
           AGENT_DAW_SIGN: "1"
+          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+          AGENT_DAW_REQUIRE_COMPOSER: "1"
           MACOS_TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}
           MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
           MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}

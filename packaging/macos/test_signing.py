@@ -170,6 +170,8 @@ class Signing(unittest.TestCase):
         self.trace = self.root / "events"
         tools = self.root / "tools"
         tools.mkdir()
+        (tools / "xcodebuild").write_text('#!/bin/sh\necho "Xcode 16.4"\n')
+        (tools / "xcodebuild").chmod(0o755)
         for tool in ("lipo", "plutil", "security", "codesign", "ditto", "hdiutil", "xcrun", "spctl"):
             (tools / tool).write_text(MOCK)
             (tools / tool).chmod(0o755)

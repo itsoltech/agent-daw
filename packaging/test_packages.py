@@ -3,6 +3,7 @@
 Exercise the packagers in a temporary checkout. Stand-ins for platform tools
 capture their inputs so the tests need neither a Rust build nor a network.
 """
+import json
 import os
 from pathlib import Path
 import plistlib
@@ -84,13 +85,38 @@ touch "$3" """)
             self.assertEqual(list(self.out.iterdir()), [])
 
     def test_macos_bundle(self):
+        executable(self.tools / "xcodebuild", 'echo "Xcode 16.4"')
+        self.check_macos_bundle(composer=False)
+
+    def test_macos_icon_composer(self):
+        executable(self.tools / "xcodebuild", 'echo "Xcode 26.1"')
+        executable(self.tools / "xcrun", """
+test "$1" = actool && test -f "$2/icon.json" || exit 1
+test "$3" = --compile
+echo catalog > "$4/Assets.car" """)
+        source = self.root / "packaging/icons/AppIcon.icon"
+        icon = json.loads((source / "icon.json").read_text())
+        for group in icon["groups"]:
+            for layer in group["layers"]:
+                self.assertTrue((source / "Assets" / layer["image-name"]).is_file())
+        self.check_macos_bundle(composer=True)
+
+    def check_macos_bundle(self, composer):
         for arch in ("aarch64", "x86_64"):
             for binary in BINARIES:
                 executable(self.root / f"target/{arch}-apple-darwin/release/{binary}", f"echo {arch}")
         executable(self.tools / "lipo", """
 if [ "$1" = -create ]; then cat "$4" "$5" > "$3"
 else test "$2 $3 $4" = "-verify_arch arm64 x86_64" && test -s "$1"; fi""")
-        executable(self.tools / "plutil", 'test -s "$2"')
+        executable(self.tools / "plutil", """
+if [ "$1" = -insert ]; then
+    test "$3" = -string
+    python3 -c 'import plistlib,sys
+key, value, path = sys.argv[1:]
+with open(path,"rb") as f: info = plistlib.load(f)
+info[key] = value
+with open(path,"wb") as f: plistlib.dump(info,f)' "$2" "$4" "$5"
+else test -s "$2"; fi""")
         executable(self.tools / "codesign", 'test -e "$4"')
         executable(self.tools / "hdiutil", """
 if [ "$1" = create ]; then cp -R "$5" "$CAPTURE"; touch "$8"
@@ -103,7 +129,11 @@ else test "$1" = verify && test -e "$2"; fi""")
         self.assertEqual(info["CFBundleExecutable"], "agent-daw-gui")
         self.assertEqual(info["CFBundleVersion"], "0.1.0")
         self.assertTrue(info["NSMicrophoneUsageDescription"])
-        self.assertTrue((contents / "Resources" / info["CFBundleIconFile"]).is_file())
+        resources = contents / "Resources"
+        self.assertEqual((resources / info["CFBundleIconFile"]).read_bytes(),
+                         (ROOT / "packaging/icons/cadenza.icns").read_bytes())
+        self.assertEqual(info.get("CFBundleIconName"), "AppIcon" if composer else None)
+        self.assertEqual((resources / "Assets.car").is_file(), composer)
         self.assertTrue(all((contents / "Resources" / p).is_file() for p in DOCS | SAMPLES))
         for binary in BINARIES:
             self.assertTrue(os.access(contents / "MacOS" / binary, os.X_OK))

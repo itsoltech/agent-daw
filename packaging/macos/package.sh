@@ -36,9 +36,29 @@ done
 
 # Bundle version fields are numeric even for prerelease artifact names.
 sed "s/@VERSION@/${version%%[-+]*}/g" "$root/packaging/macos/Info.plist" > "$contents/Info.plist"
-plutil -lint "$contents/Info.plist"
 stage_resources "$contents/Resources"
 cp "$root/packaging/icons/cadenza.icns" "$contents/Resources/agent-daw.icns"
+
+# Keep the hand-sized ICNS for older systems. Compile the Icon Composer
+# document separately so actool cannot overwrite that fallback.
+xcode_version=$(xcodebuild -version 2>/dev/null | awk '/^Xcode / {print int($2)}') || xcode_version=
+if [[ ${xcode_version:-0} -ge 26 ]]; then
+    mkdir "$work/icons"
+    xcrun actool "$root/packaging/icons/AppIcon.icon" \
+        --compile "$work/icons" --platform macosx --target-device mac \
+        --minimum-deployment-target 11.0 --app-icon AppIcon \
+        --output-partial-info-plist "$work/icons/partial.plist"
+    test -s "$work/icons/Assets.car"
+    cp "$work/icons/Assets.car" "$contents/Resources/"
+    plutil -insert CFBundleIconName -string AppIcon "$contents/Info.plist"
+else
+    if [[ ${AGENT_DAW_REQUIRE_COMPOSER:-0} == 1 ]]; then
+        echo "Release builds require Xcode 26 for Icon Composer." >&2
+        exit 1
+    fi
+    echo "Xcode 26 unavailable, using the ICNS icon only." >&2
+fi
+plutil -lint "$contents/Info.plist"
 
 ln -s /Applications "$volume/Applications"
 cp "$root/LICENSE" "$volume/"

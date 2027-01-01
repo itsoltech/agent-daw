@@ -5,6 +5,7 @@ Writes, next to this script:
   cadenza.svg           full-bleed icon (Linux desktop entry, AppImage, sources of the rest)
   cadenza-macos.svg     macOS layout: 824/1024 body with margin and shadow (Apple's grid)
   cadenza.icns          macOS bundle icon            (uses `iconutil` when available)
+  cadenza-macos-256.png standalone macOS launch outside an app bundle
   cadenza.ico           Windows executable icon      (16..256 px PNG entries)
   cadenza-256.png       window / taskbar icon
 
@@ -107,6 +108,8 @@ def write_icns(svg: Path, iconset: Path, out: Path) -> None:
 		for tag, suffix, size in ((standard, "", px), (retina, "@2x", px * 2)):
 			png = iconset / f"icon_{px}x{px}{suffix}.png"
 			render(svg, png, size)
+			if tag == b"ic08":
+				shutil.copyfile(png, HERE / "cadenza-macos-256.png")
 			if not iconutil:
 				data = png.read_bytes()
 				chunks.extend(struct.pack(">4sI", tag, 8 + len(data)))
