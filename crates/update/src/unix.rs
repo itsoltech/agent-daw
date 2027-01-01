@@ -13,6 +13,10 @@ use tempfile::TempDir;
 
 use crate::{UpdateError, sha256_file};
 
+#[cfg(target_os = "linux")]
+pub(crate) mod image;
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod mac_tests;
 mod macos;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
@@ -239,8 +243,84 @@ fn unpack(asset: &Path, version: &str, tmp: &Path, dest: &str) -> io::Result<Pat
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn verify_dmg(asset: &Path) -> Result<(), UpdateError> {
-	macos::prepare(asset, None).map_err(UpdateError::io("verifying the Agent DAW disk image"))
+pub(crate) fn verify_dmg(asset: &Path, version: &str) -> Result<(), UpdateError> {
+	macos::prepare(asset, version, None, None)
+		.map_err(UpdateError::io("verifying the Agent DAW disk image"))
+}
+
+pub(crate) fn staging_dir(parent: &Path) -> io::Result<TempDir> {
+	tempfile::Builder::new()
+		.prefix(".agent-daw-update-")
+		.permissions(fs::Permissions::from_mode(0o700))
+		.tempdir_in(parent)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn stage_for_user(asset: &Path, version: &str) -> Result<Option<Swap>, UpdateError> {
+	let Some(home) = std::env::home_dir() else {
+		return Ok(None);
+	};
+	prepare_for_user(&home, |staged| {
+		macos::prepare(asset, version, None, Some(staged))
+	})
+	.map_err(UpdateError::io("preparing Agent DAW for this user"))
+}
+
+/// Only offer a fresh copy. An occupied path (including a dangling symlink)
+/// or a leftover install.sh receipt belongs to the user. Never replace it.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn personal_staging(home: &Path, name: &str) -> io::Result<Option<(PathBuf, TempDir)>> {
+	if !home.is_absolute() {
+		return Ok(None);
+	}
+	let Ok(home) = home.canonicalize() else {
+		return Ok(None);
+	};
+	if home.parent().is_none() {
+		return Ok(None);
+	}
+	let apps = home.join("Applications");
+	let current = apps.join(name);
+	// When Applications is missing, defer creating it until confirmation.
+	let parent = match apps.symlink_metadata() {
+		Ok(m) if m.is_dir() => &apps,
+		Err(e) if e.kind() == io::ErrorKind::NotFound => &home,
+		_ => return Ok(None),
+	};
+	for path in [&current, &receipt_path(&current)] {
+		if !matches!(path.symlink_metadata(), Err(e) if e.kind() == io::ErrorKind::NotFound) {
+			return Ok(None);
+		}
+	}
+	let Ok(tmp) = staging_dir(parent) else {
+		return Ok(None);
+	};
+	Ok(Some((current, tmp)))
+}
+
+#[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
+fn prepare_for_user(
+	home: &Path,
+	copy_verified: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<Option<Swap>> {
+	let Some((current, mut tmp)) = personal_staging(home, APP)? else {
+		return Ok(None);
+	};
+	let staged = tmp.path().join(APP);
+	// Signature, notarization and copy errors must propagate even when the
+	// original location is read-only.
+	copy_verified(&staged)?;
+	let new = Tree::read(&staged, true)?;
+	tmp.disable_cleanup(true);
+	Ok(Some(Swap {
+		current,
+		staged,
+		tmp: Mutex::new(Some(tmp)),
+		old: None,
+		new,
+		header: None,
+		macos: true,
+	}))
 }
 
 pub(crate) fn stage(
@@ -270,13 +350,10 @@ fn prepare(current: &Path, asset: &Path, version: &str, macos: bool) -> io::Resu
 		.as_deref()
 		.map(|s| header(current, &old, s))
 		.transpose()?;
-	let mut tmp = tempfile::Builder::new()
-		.prefix(".agent-daw-update-")
-		.permissions(fs::Permissions::from_mode(0o700))
-		.tempdir_in(parent)?;
+	let mut tmp = staging_dir(parent)?;
 	let staged = if macos {
 		let staged = tmp.path().join(APP);
-		macos::prepare(asset, Some((current, &staged)))?;
+		macos::prepare(asset, version, Some(current), Some(&staged))?;
 		if paths.is_none() {
 			macos::check_seal(current, &old.inventory)?;
 		}
@@ -302,11 +379,36 @@ fn prepare(current: &Path, asset: &Path, version: &str, macos: bool) -> io::Resu
 		current: current.to_owned(),
 		staged,
 		tmp: Mutex::new(Some(tmp)),
-		old,
+		old: Some(old),
 		new,
 		header: header.map(str::to_owned),
 		macos,
 	})
+}
+
+fn lock_destination(current: &Path, personal: bool) -> io::Result<fs::File> {
+	let folder = current
+		.parent()
+		.ok_or_else(|| io::Error::other("missing install folder"))?;
+	if personal {
+		// A symlink created while the user was saving must not redirect
+		// this install. Check the home before creating a missing folder.
+		let home = folder.parent().unwrap();
+		if home.canonicalize()? != home {
+			return Err(io::Error::other("home directory changed"));
+		}
+		if let Err(e) = fs::create_dir(folder)
+			&& e.kind() != io::ErrorKind::AlreadyExists
+		{
+			return Err(e);
+		}
+		if !folder.symlink_metadata()?.is_dir() {
+			return Err(io::Error::other("personal Applications folder changed"));
+		}
+	}
+	let parent = fs::File::open(folder)?;
+	parent.try_lock()?;
+	Ok(parent)
 }
 
 /// A one-shot, deferred update. The private sibling doubles as the backup.
@@ -315,13 +417,23 @@ pub struct Swap {
 	current: PathBuf,
 	staged: PathBuf,
 	tmp: Mutex<Option<TempDir>>,
-	old: Tree,
+	/// Absent only for a new personal copy in ~/Applications.
+	old: Option<Tree>,
 	new: Tree,
 	header: Option<String>,
 	macos: bool,
 }
 
 impl Swap {
+	pub(crate) fn installs_for_user(&self) -> bool {
+		self.old.is_none()
+	}
+
+	#[cfg(target_os = "macos")]
+	pub(crate) fn destination(&self) -> &Path {
+		&self.current
+	}
+
 	fn check(&self, folder: &Path, tree: &Tree) -> io::Result<()> {
 		let expected = self
 			.header
@@ -352,24 +464,53 @@ impl Swap {
 	}
 
 	fn finish_with(&self, swap: impl Fn(&Path, &Path) -> io::Result<()>) -> io::Result<()> {
+		self.transaction(swap, |_| Ok(()))
+	}
+
+	#[cfg(any(target_os = "macos", target_os = "linux"))]
+	pub(crate) fn finish_and_launch(
+		&self,
+		launch: impl FnOnce(&Path) -> io::Result<()>,
+	) -> Result<(), UpdateError> {
+		self.transaction(exchange, launch)
+			.map_err(UpdateError::io("installing and restarting Agent DAW"))
+	}
+
+	fn transaction(
+		&self,
+		swap: impl Fn(&Path, &Path) -> io::Result<()>,
+		launch: impl FnOnce(&Path) -> io::Result<()>,
+	) -> io::Result<()> {
 		let tmp = self
 			.tmp
 			.lock()
 			.unwrap()
 			.take()
 			.ok_or_else(|| io::Error::other("update already applied"))?;
-		let result = directory(tmp.path()).and_then(|_| self.commit(swap));
-		self.cleanup(tmp, if result.is_ok() { &self.old } else { &self.new });
+		let result = directory(tmp.path()).and_then(|_| self.commit(swap, launch));
+		match (&result, &self.old) {
+			(Ok(()), None) => {
+				let _ = fs::remove_dir(tmp.path());
+			}
+			(Ok(()), Some(old)) => self.cleanup(tmp, old),
+			(Err(_), _) => self.cleanup(tmp, &self.new),
+		}
 		result
 	}
 
-	fn commit(&self, swap: impl Fn(&Path, &Path) -> io::Result<()>) -> io::Result<()> {
+	fn commit(
+		&self,
+		swap: impl Fn(&Path, &Path) -> io::Result<()>,
+		launch: impl FnOnce(&Path) -> io::Result<()>,
+	) -> io::Result<()> {
 		// Serialize the GUI and CLI across both exchanges. A second pending
 		// update will fail the old-tree identity check after the first commits.
-		let parent = fs::File::open(self.current.parent().unwrap())?;
-		parent.try_lock()?;
+		let _parent = lock_destination(&self.current, self.installs_for_user())?;
 		self.check(&self.staged, &self.new)?;
-		self.check(&self.current, &self.old)?;
+		let Some(old) = &self.old else {
+			return self.install_new(launch);
+		};
+		self.check(&self.current, old)?;
 		swap(&self.current, &self.staged)?;
 		let receipt = receipt_path(&self.current);
 		let staged_receipt = receipt_path(&self.staged);
@@ -379,8 +520,9 @@ impl Swap {
 				swap(&receipt, &staged_receipt)?;
 				exchanged = true;
 			}
-			self.check(&self.staged, &self.old)?;
-			self.check(&self.current, &self.new)
+			self.check(&self.staged, old)?;
+			self.check(&self.current, &self.new)?;
+			launch(&self.current)
 		})();
 		if result.is_err() {
 			let receipt_ok = !exchanged || swap(&receipt, &staged_receipt).is_ok();
@@ -394,6 +536,29 @@ impl Swap {
 		}
 		result
 	}
+
+	fn install_new(&self, launch: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
+		if receipt(&self.current)?.is_some() {
+			return Err(io::Error::other(
+				"personal installation receipt already exists",
+			));
+		}
+		// Exclusive rename closes the race with a Finder install after consent.
+		move_new(&self.staged, &self.current)?;
+		let result = self
+			.check(&self.current, &self.new)
+			.and_then(|_| launch(&self.current));
+		if result.is_err()
+			&& (Tree::read(&self.current, true).as_ref().ok() != Some(&self.new)
+				|| move_new(&self.current, &self.staged).is_err())
+		{
+			return Err(io::Error::other(format!(
+				"rollback failed. Check {}",
+				self.current.display()
+			)));
+		}
+		result
+	}
 }
 
 impl Drop for Swap {
@@ -402,6 +567,18 @@ impl Drop for Swap {
 			self.cleanup(tmp, &self.new);
 		}
 	}
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn move_new(a: &Path, b: &Path) -> io::Result<()> {
+	use rustix::fs::{CWD, RenameFlags, renameat_with};
+	renameat_with(CWD, a, CWD, b, RenameFlags::NOREPLACE)?;
+	Ok(())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn move_new(_: &Path, _: &Path) -> io::Result<()> {
+	Err(io::Error::other("unsupported update platform"))
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]

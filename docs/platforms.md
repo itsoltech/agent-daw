@@ -21,10 +21,24 @@ Skrypty `sh install.sh` oraz `.\install.ps1` pobierają paczki z wydań itsoltec
 Wersję testową 0.1.0 zastąp ręcznie. Od 0.2.0 użyj **Help → Check for updates…**. Opcjonalne sprawdzanie przy starcie jest domyślnie wyłączone. Po włączeniu aplikacja pyta GitHub o najnowszą stabilną wersję najwyżej raz dziennie. Zapytanie zawiera wersję aplikacji, bez danych projektu. Aktualizator rozpoznaje wyłącznie wydania Agent DAW z tagami `agent-daw-vX.Y.Z`.
 
 1. Przeczytaj opis i wybierz **Download update**. Pobieranie możesz przerwać. Aplikacja sprawdzi podpis Ed25519 pliku `SHA256SUMS` i sumę pobranej paczki.
-2. Zakończ nagrywanie i zapisz projekt. **Install and restart** zatwierdza instalację i ponowne uruchomienie. **Later** odkłada decyzję. Zwykłe zamknięcie edytora nie zatwierdza instalacji.
-3. Na Windows aktualizator używa instalatora EXE albo plików zarządzanych przez `install.ps1`. Sprawdza też podpisy Authenticode. Na macOS weryfikuje tożsamość Developer ID i ocenę Gatekeeper. Gdy nie może zapisać aplikacji, otwórz zweryfikowany DMG i przenieś aplikację ręcznie. Na Linuksie obsługiwane są AppImage i instalacje zarządzane przez `install.sh`.
+2. Zakończ nagrywanie i inne aktywne zadania. Wybierz **Install and restart**. Jeśli projekt zawiera niezapisane zmiany, edytor zapyta o ich zapis. **Later** odkłada decyzję. Zwykłe zamknięcie edytora nie zatwierdza instalacji.
+3. Agent DAW zamknie edytor, zainstaluje aktualizację i uruchomi się ponownie. Otworzy zapisany projekt albo wróci do aktywnej sesji po pomyślnym scaleniu zmian.
 
-Ręcznie rozpakowane archiwa ZIP i tar.gz, kompilacje źródłowe i pakiety z dystrybucji aktualizuj metodą używaną przy instalacji. W przypadku odmowy z powodu zmienionych plików najpierw zachowaj własne dane. Nigdy nie usuwaj zabezpieczeń systemowych, aby wymusić instalację.
+| System | Aktualizacja w bieżącym miejscu | Opcjonalna kopia osobista |
+| --- | --- | --- |
+| Windows | Instalator EXE zachowuje katalog i zakres instalacji. System może poprosić o zgodę administratora dla instalacji wspólnej. Aktualizator sprawdza podpisy Authenticode. Instalacje z `install.ps1` i kopie osobiste aktualizuje z ZIP. | `%LOCALAPPDATA%\Agent DAW Portable` |
+| Linux | Aktualizator wymienia plik AppImage lub katalog zarządzany przez `install.sh`. Zachowuje tryb uruchamiania AppImage bez FUSE. | `~/Applications/Agent DAW.AppImage` |
+| macOS | Aktualizator montuje obraz DMG w tle, sprawdza Developer ID, notaryzację w Gatekeeper i wersję aplikacji, po czym wymienia cały pakiet `.app`. | `~/Applications/Agent DAW.app` |
+
+Jeśli katalog jest tylko do odczytu albo edytor rozpozna ręcznie rozpakowane wydanie ZIP lub tar.gz, może zaproponować **Install for me and restart**. Przed potwierdzeniem sprawdź ścieżkę w oknie aktualizacji. Oryginał i dotychczasowe skróty zostają na miejscu. Do kolejnych uruchomień przypnij nową kopię. Aktualizator w terminalu nie tworzy osobnej kopii.
+
+Przy tworzeniu kopii osobistej aktualizator odmówi nadpisania zajętej ścieżki. Jeśli jest tam już Twoja kopia Agent DAW, możesz sprawdzić aktualizacje w niej. Na macOS możesz też użyć zweryfikowanego DMG.
+
+Jeśli uruchomienie się nie powiedzie, aktualizator spróbuje przywrócić poprzedni pakiet na macOS i Linuksie oraz poprzednią instalację ZIP na Windows. W przypadku instalacji EXE za wymianę plików odpowiada instalator Windows.
+
+Przy przejściu z wersji 0.5.0 na macOS może być potrzebna ostatnia ręczna instalacja. Starszy aktualizator potrafi odrzucić plik notaryzacji Apple wewnątrz aplikacji.
+
+Kompilacje źródłowe i pakiety z dystrybucji aktualizuj metodą używaną przy instalacji. W przypadku odmowy z powodu zmienionych plików najpierw zachowaj własne dane. Nigdy nie usuwaj zabezpieczeń systemowych, aby wymusić instalację.
 
 W terminalu `agent-daw update` i `agent-daw update --check` sprawdzają wersję. Opcja `--json` daje wynik do skryptu. Aby zaakceptować pobranie i instalację, zamknij edytor i uruchom `agent-daw update --install`. Dla AppImage poprzedź polecenie przełącznikiem `--cli`, np. `./AgentDAW.AppImage --cli update --check`. Operacje aktualizacji są niedostępne przez MCP.
 
@@ -96,6 +110,8 @@ python3 tests/platform/gui.py --bin target/release/agent-daw
 ```
 
 Dla wersji linuksowej z JACK dopisz `,audio-jack` do listy funkcji. Na Windows użyj `python` i dopisz `.exe` do ścieżki. Test GUI na Linuksie potrzebuje Xvfb, xdotool i sterownika Vulkan. Oddzielny test edytorów wtyczek w sesji graficznej Windows lub macOS uruchamia się poleceniem `cargo test --release --locked -p cadenza-plugin-host --test editor_native -- --ignored --nocapture --test-threads=1`.
+
+W sesji graficznej macOS polecenie `cargo test --locked -p cadenza-update launch_services_starts_the_selected_app -- --ignored` sprawdza ponowne uruchomienie przez Launch Services i przekazanie ścieżki projektu. Test tworzy tymczasową aplikację i pozostawia zainstalowaną kopię Agent DAW bez zmian.
 
 Proces pakowania wersji Windows dołącza bibliotekę uruchomieniową MSVC statycznie. Sprawdza zależności obu programów w ZIP-ie za pomocą `dumpbin`. Własna kompilacja z domyślnymi opcjami Rust i niektóre wtyczki mogą wymagać [Microsoft Visual C++ Redistributable x64](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist). Aby odtworzyć kompilację paczki w osobnej sesji PowerShell, użyj poniższych poleceń.
 

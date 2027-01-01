@@ -2473,6 +2473,8 @@
 "Open the verified disk image and drag Agent DAW to Applications." = "Abre la imagen de disco verificada y arrastra Agent DAW a Aplicaciones."
 "Included automatically (no project content, file paths or API keys):" = "Se incluye automáticamente (sin contenido del proyecto, rutas de archivos ni claves de API):"
 "Install and restart" = "Instalar y reiniciar"
+"Install Agent DAW at {path} and restart with the new copy? The original stays in place." = "¿Quieres instalar Agent DAW en {path} y reiniciarlo con la nueva copia? La copia original seguirá en su ubicación actual."
+"Install for me and restart" = "Instalar para mí y reiniciar"
 "Later" = "Más tarde"
 "Open the download page" = "Abrir la página de descarga"
 "Copy report" = "Copiar informe"

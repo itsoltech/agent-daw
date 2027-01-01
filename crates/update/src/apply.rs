@@ -1,5 +1,5 @@
-//! Verify signed release assets before staging anything. Only finish() can
-//! replace running Unix programs. Windows helpers wait for process exit.
+//! Verify signed release assets before staging anything. Unix replacements
+//! wait for confirmation. Windows helpers wait for process exit.
 
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
@@ -29,6 +29,7 @@ pub enum Prepared {
 		download: Download,
 		dir: PathBuf,
 		version: String,
+		personal: bool,
 	},
 	OpenFile {
 		file: PathBuf,
@@ -39,6 +40,29 @@ pub enum Prepared {
 impl Prepared {
 	pub fn needs_quit(&self) -> bool {
 		!matches!(self, Self::OpenFile { .. })
+	}
+
+	/// The user must explicitly consent to switching to a separate copy.
+	pub fn installs_for_user(&self) -> bool {
+		self.personal_destination().is_some()
+	}
+
+	/// Display this destination before offering to install a separate copy.
+	pub fn personal_destination(&self) -> Option<&'static str> {
+		match self {
+			#[cfg(unix)]
+			Self::Swap {
+				swap: Replacement::Directory(swap),
+				..
+			} if swap.installs_for_user() => Some("~/Applications/Agent DAW.app"),
+			#[cfg(target_os = "linux")]
+			Self::Swap {
+				swap: Replacement::AppImage(image),
+				..
+			} if image.is_personal() => Some("~/Applications/Agent DAW.AppImage"),
+			Self::WindowsZip { personal: true, .. } => Some(r"%LOCALAPPDATA%\Agent DAW Portable"),
+			_ => None,
+		}
 	}
 }
 
@@ -79,11 +103,7 @@ pub enum Replacement {
 	#[cfg(unix)]
 	Directory(Box<crate::unix::Swap>),
 	#[cfg(target_os = "linux")]
-	AppImage {
-		stage: TempDir,
-		original: Box<std::fs::Metadata>,
-		digest: String,
-	},
+	AppImage(Box<crate::unix::image::Image>),
 }
 
 // The repo contains only the Ed25519 public key (RFC 8410 SubjectPublicKeyInfo).
@@ -122,7 +142,35 @@ pub fn install(
 	work: &Path,
 	progress: &Progress,
 ) -> Result<Prepared, UpdateError> {
-	prepare(kind, release, fetcher, work, progress, &release_key()?)
+	prepare(
+		kind,
+		release,
+		fetcher,
+		work,
+		progress,
+		&release_key()?,
+		false,
+	)
+}
+
+/// Like [`install`], but the editor can request separate consent for a new
+/// installation in the user's profile when the running app cannot be replaced.
+pub fn install_for_editor(
+	kind: &InstallKind,
+	release: &Release,
+	fetcher: &dyn Fetcher,
+	work: &Path,
+	progress: &Progress,
+) -> Result<Prepared, UpdateError> {
+	prepare(
+		kind,
+		release,
+		fetcher,
+		work,
+		progress,
+		&release_key()?,
+		true,
+	)
 }
 
 fn prepare(
@@ -132,8 +180,18 @@ fn prepare(
 	work: &Path,
 	progress: &Progress,
 	key: &[u8],
+	editor: bool,
 ) -> Result<Prepared, UpdateError> {
 	release.validate()?;
+	if !editor
+		&& matches!(
+			kind,
+			InstallKind::LinuxPersonal | InstallKind::WindowsPersonal
+		) {
+		return Err(UpdateError::Install(
+			"a separate copy requires editor confirmation".into(),
+		));
+	}
 	let version = release
 		.version()
 		.ok_or_else(|| UpdateError::Parse("invalid version".into()))?
@@ -162,7 +220,10 @@ fn prepare(
 	// Keep detached installers out of any caller-owned temporary directory.
 	let detach = matches!(
 		kind,
-		InstallKind::WindowsInstaller | InstallKind::WindowsZip { .. } | InstallKind::MacDmg
+		InstallKind::WindowsInstaller
+			| InstallKind::WindowsZip { .. }
+			| InstallKind::WindowsPersonal
+			| InstallKind::MacDmg
 	);
 	let mut builder = tempfile::Builder::new();
 	builder.prefix("agent-daw-update-");
@@ -187,7 +248,9 @@ fn prepare(
 	}
 	match kind {
 		#[cfg(target_os = "linux")]
-		InstallKind::AppImage { file } => stage_image(file, &dest, digest),
+		InstallKind::AppImage { file } => stage_image(Some(file), &dest, digest),
+		#[cfg(target_os = "linux")]
+		InstallKind::LinuxPersonal => stage_image(None, &dest, digest),
 		#[cfg(target_os = "linux")]
 		InstallKind::Folder { dir } => Ok(Prepared::Swap {
 			app: dir.join("agent-daw-gui"),
@@ -204,30 +267,49 @@ fn prepare(
 		}),
 		#[cfg(target_os = "macos")]
 		InstallKind::MacDmg => {
-			crate::unix::verify_dmg(&dest)?;
+			if editor && let Some(swap) = crate::unix::stage_for_user(&dest, &version)? {
+				return Ok(Prepared::Swap {
+					app: swap.destination().to_owned(),
+					swap: Replacement::Directory(Box::new(swap)),
+				});
+			}
+			crate::unix::verify_dmg(&dest, &version)?;
 			Ok(Prepared::OpenFile {
 				file: dest,
 				storage: std::sync::Mutex::new(Some(temp)),
 			})
 		}
 		#[cfg(windows)]
-		InstallKind::WindowsInstaller | InstallKind::WindowsZip { .. } => {
+		InstallKind::WindowsInstaller
+		| InstallKind::WindowsZip { .. }
+		| InstallKind::WindowsPersonal => {
 			let download = Download {
 				path: dest,
 				digest,
 				storage: std::sync::Mutex::new(Some(temp)),
 			};
-			if let InstallKind::WindowsZip { dir } = kind {
-				crate::windows::prepare_zip(dir, &download.path, &version)?;
-				Ok(Prepared::WindowsZip {
-					download,
-					dir: dir.clone(),
-					version,
-				})
-			} else {
-				crate::windows::verify_installer(&download.path)?;
-				Ok(Prepared::RunInstaller { download })
-			}
+			let (dir, personal) = match kind {
+				InstallKind::WindowsZip { dir } => (dir.clone(), false),
+				InstallKind::WindowsPersonal => (crate::windows::personal_dir()?, true),
+				_ => {
+					crate::windows::preflight(&download.path, None)?;
+					return Ok(Prepared::RunInstaller { download });
+				}
+			};
+			crate::windows::preflight(
+				&download.path,
+				Some(crate::windows::Zip {
+					dir: &dir,
+					version: &version,
+					personal,
+				}),
+			)?;
+			Ok(Prepared::WindowsZip {
+				download,
+				dir,
+				version,
+				personal,
+			})
 		}
 		_ => Err(UpdateError::Install(
 			"incompatible installation or platform".into(),
@@ -236,42 +318,17 @@ fn prepare(
 }
 
 #[cfg(target_os = "linux")]
-fn stage_image(file: &Path, download: &Path, digest: String) -> Result<Prepared, UpdateError> {
-	use std::io::Read;
-	let check = |path: &Path| -> std::io::Result<std::fs::Metadata> {
-		let meta = path.symlink_metadata()?;
-		if !meta.is_file() {
-			return Err(std::io::Error::other("expected a regular AppImage"));
-		}
-		let mut header = [0u8; 11];
-		std::fs::File::open(path)?.read_exact(&mut header)?;
-		if &header[..4] != b"\x7fELF" || &header[8..] != b"AI\x02" {
-			return Err(std::io::Error::other("invalid type 2 AppImage"));
-		}
-		Ok(meta)
-	};
-	let original = check(file).map_err(UpdateError::io("checking the installed AppImage"))?;
-	check(download).map_err(UpdateError::io("checking the new AppImage"))?;
-	let parent = file
-		.parent()
-		.ok_or_else(|| UpdateError::Install("invalid AppImage location".into()))?;
-	let stage = tempfile::Builder::new()
-		.prefix(".agent-daw-")
-		.permissions(std::fs::Permissions::from_mode(0o700))
-		.tempdir_in(parent)
-		.map_err(UpdateError::io("staging next to the AppImage"))?;
-	let new = stage.path().join("new");
-	std::fs::copy(download, &new).map_err(UpdateError::io("staging AppImage"))?;
-	let mode = original.permissions().mode() & 0o755;
-	std::fs::set_permissions(&new, std::fs::Permissions::from_mode(mode | 0o700))
-		.map_err(UpdateError::io("setting AppImage permissions"))?;
+fn stage_image(
+	file: Option<&Path>,
+	download: &Path,
+	digest: String,
+) -> Result<Prepared, UpdateError> {
+	let image =
+		crate::unix::image::Image::prepare(file, download, digest, std::env::home_dir().as_deref())
+			.map_err(UpdateError::io("preparing the Agent DAW AppImage"))?;
 	Ok(Prepared::Swap {
-		app: file.to_owned(),
-		swap: Replacement::AppImage {
-			stage,
-			original: Box::new(original),
-			digest,
-		},
+		app: image.current.clone(),
+		swap: Replacement::AppImage(Box::new(image)),
 	})
 }
 
@@ -285,35 +342,103 @@ pub fn finish(prepared: &Prepared) -> Result<(), UpdateError> {
 		} => swap.finish(),
 		#[cfg(target_os = "linux")]
 		Prepared::Swap {
-			app,
-			swap: Replacement::AppImage {
-				stage,
-				original,
-				digest,
-			},
-		} => {
-			use std::os::unix::fs::MetadataExt;
-			let now = app
-				.symlink_metadata()
-				.map_err(UpdateError::io("checking the AppImage before replacement"))?;
-			let fingerprint =
-				|m: &std::fs::Metadata| (m.dev(), m.ino(), m.size(), m.ctime(), m.ctime_nsec());
-			if !now.is_file() || fingerprint(&now) != fingerprint(original) {
-				return Err(UpdateError::Install(
-					"the installed AppImage changed during the update".into(),
-				));
-			}
-			let new = stage.path().join("new");
-			if new.is_symlink()
-				|| &sha256_file(&new).map_err(UpdateError::io("checking staged AppImage"))?
-					!= digest
-			{
-				return Err(UpdateError::Checksum("AppImage".into()));
-			}
-			std::fs::rename(new, app).map_err(UpdateError::io("replacing AppImage"))
-		}
+			swap: Replacement::AppImage(image),
+			..
+		} => image.finish(|_| Ok(())),
 		_ => Ok(()),
 	}
+}
+
+/// Keep the displaced Unix installation until the restart succeeds. Windows
+/// hands the verified download to a helper that waits for the editor to exit.
+pub fn finish_and_launch(prepared: &Prepared, reopen: Option<&Path>) -> Result<(), UpdateError> {
+	#[cfg(any(target_os = "linux", target_os = "macos"))]
+	if let Prepared::Swap { swap, .. } = prepared {
+		return match swap {
+			#[cfg(target_os = "macos")]
+			Replacement::Directory(swap) => swap.finish_and_launch(|app| open_app(app, reopen)),
+			#[cfg(target_os = "linux")]
+			Replacement::Directory(swap) => swap
+				.finish_and_launch(|dir| start_editor(&dir.join("agent-daw-gui"), reopen, false)),
+			#[cfg(target_os = "linux")]
+			Replacement::AppImage(image) => image.finish(|app| {
+				start_editor(
+					app,
+					reopen,
+					needs_extraction(
+						image.is_personal(),
+						std::env::var_os("APPDIR").as_deref().map(Path::new),
+					),
+				)
+			}),
+		};
+	}
+	finish(prepared)?;
+	launch(prepared, reopen, true).map_err(UpdateError::io("starting the updated Agent DAW"))
+}
+
+#[cfg(target_os = "linux")]
+fn needs_extraction(personal: bool, appdir: Option<&Path>) -> bool {
+	// --appimage-extract-and-run is consumed by the runtime. An extracted
+	// launch may have no FUSE support, even when /dev/fuse exists.
+	personal
+		|| appdir
+			.and_then(Path::file_name)
+			.is_some_and(|s| s.as_encoded_bytes().starts_with(b"appimage_extracted_"))
+}
+
+#[cfg(target_os = "linux")]
+fn start_editor(app: &Path, reopen: Option<&Path>, extract: bool) -> std::io::Result<()> {
+	use std::time::{Duration, Instant};
+	let mut cmd = Command::new(app);
+	cmd.env_remove("APPIMAGE").env_remove("APPDIR");
+	if extract {
+		cmd.env("APPIMAGE_EXTRACT_AND_RUN", "1");
+	}
+	if let Some(path) = reopen {
+		cmd.arg(path);
+	}
+	let mut child = cmd.spawn()?;
+	// AppImage can exec successfully but fail before reaching the GUI, for
+	// example when its runtime cannot mount the image. Detect early errors.
+	let started = Instant::now();
+	while started.elapsed() < Duration::from_millis(750) {
+		if let Some(status) = child.try_wait()? {
+			if !status.success() {
+				return Err(std::io::Error::other(format!(
+					"Agent DAW exited during restart ({status})"
+				)));
+			}
+			break;
+		}
+		std::thread::sleep(Duration::from_millis(25));
+	}
+	Ok(())
+}
+
+#[cfg(any(test, target_os = "macos"))]
+fn open_command(app: &Path, reopen: Option<&Path>) -> Command {
+	let mut cmd = Command::new("/usr/bin/open");
+	// The old process is still exiting. Target the exact new bundle even
+	// when there is another installed copy with the same bundle identifier.
+	cmd.arg("-n").arg(app);
+	if let Some(project) = reopen {
+		cmd.arg("--args").arg(project);
+	}
+	cmd
+}
+
+#[cfg(target_os = "macos")]
+fn open_app(app: &Path, reopen: Option<&Path>) -> std::io::Result<()> {
+	let out = open_command(app, reopen).output()?;
+	if !out.status.success() {
+		return Err(std::io::Error::other(format!(
+			"could not open {}: {}",
+			app.display(),
+			String::from_utf8_lossy(&out.stderr).trim(),
+		)));
+	}
+	Ok(())
 }
 
 /// Start the GUI launcher, the native installer or a verified disk image.
@@ -322,19 +447,12 @@ pub fn launch(prepared: &Prepared, reopen: Option<&Path>, relaunch: bool) -> std
 	let _ = relaunch;
 	match prepared {
 		Prepared::Restart { app } | Prepared::Swap { app, .. } => {
-			let mut cmd =
-				if cfg!(target_os = "macos") && app.extension().is_some_and(|e| e == "app") {
-					let mut c = Command::new("/usr/bin/open");
-					c.arg("-n").arg(app);
-					if reopen.is_some() {
-						c.arg("--args");
-					}
-					c
-				} else {
-					let mut c = Command::new(app);
-					c.env_remove("APPIMAGE").env_remove("APPDIR");
-					c
-				};
+			#[cfg(target_os = "macos")]
+			if app.extension().is_some_and(|e| e == "app") {
+				return open_app(app, reopen);
+			}
+			let mut cmd = Command::new(app);
+			cmd.env_remove("APPIMAGE").env_remove("APPDIR");
 			if let Some(p) = reopen {
 				cmd.arg(p);
 			}
@@ -356,14 +474,20 @@ pub fn launch(prepared: &Prepared, reopen: Option<&Path>, relaunch: bool) -> std
 		}
 		#[cfg(windows)]
 		Prepared::RunInstaller { download } => download
-			.handoff(|path, digest| crate::windows::launch_installer(path, relaunch, digest)),
+			.handoff(|path, digest| crate::windows::launch(path, None, digest, relaunch, reopen)),
 		#[cfg(windows)]
 		Prepared::WindowsZip {
 			download,
 			dir,
 			version,
+			personal,
 		} => download.handoff(|path, digest| {
-			crate::windows::launch_zip(dir, path, version, relaunch, digest)
+			let zip = crate::windows::Zip {
+				dir,
+				version,
+				personal: *personal,
+			};
+			crate::windows::launch(path, Some(zip), digest, relaunch, reopen)
 		}),
 		#[cfg(not(windows))]
 		_ => Err(std::io::Error::other(
@@ -382,6 +506,20 @@ mod tests {
 
 	const IMAGE: &[u8] = b"\x7fELF\x02\x01\x01\0AI\x02new";
 	const NAME: &str = "agent-daw-999.0.0-linux-x86_64.AppImage";
+
+	#[test]
+	fn mac_restart_targets_the_selected_copy_and_passes_one_project_argument() {
+		let app = "/Users/Test User/Applications/Agent DAW.app";
+		let project = "/Users/Test User/Music/Próba 音 & mix.cdz";
+		let cmd = open_command(Path::new(app), Some(Path::new(project)));
+		assert_eq!(cmd.get_program(), "/usr/bin/open");
+		assert_eq!(
+			cmd.get_args().collect::<Vec<_>>(),
+			["-n", app, "--args", project]
+		);
+		let cmd = open_command(Path::new(app), None);
+		assert_eq!(cmd.get_args().collect::<Vec<_>>(), ["-n", app]);
+	}
 
 	struct Fixture {
 		sums: String,
@@ -458,18 +596,26 @@ mod tests {
 		let good = f.sums.clone();
 		f.sums.push(' ');
 		assert!(matches!(
-			prepare(&kind, &release, &f, temp.path(), &p, &key),
+			prepare(&kind, &release, &f, temp.path(), &p, &key, false),
 			Err(UpdateError::Signature)
 		));
 		f.sums = good;
 		p.cancel.store(true, Ordering::Relaxed);
 		assert!(matches!(
-			prepare(&kind, &release, &f, temp.path(), &p, &key),
+			prepare(&kind, &release, &f, temp.path(), &p, &key, false),
 			Err(UpdateError::Cancelled)
 		));
 		release.assets.retain(|a| a.name != "SHA256SUMS.sig");
 		assert!(matches!(
-			prepare(&kind, &release, &f, temp.path(), &Progress::default(), &key),
+			prepare(
+				&kind,
+				&release,
+				&f,
+				temp.path(),
+				&Progress::default(),
+				&key,
+				false
+			),
 			Err(UpdateError::NoAsset(_))
 		));
 		assert_eq!(f.downloads.load(Ordering::Relaxed), 0);
@@ -483,9 +629,31 @@ mod tests {
 		let kind = InstallKind::AppImage {
 			file: temp.path().join("AppImage"),
 		};
-		let result = prepare(&kind, &release, &f, temp.path(), &Progress::default(), &key);
+		let result = prepare(
+			&kind,
+			&release,
+			&f,
+			temp.path(),
+			&Progress::default(),
+			&key,
+			false,
+		);
 		assert!(matches!(result, Err(UpdateError::Checksum(_))));
 		assert_eq!(temp.path().read_dir().unwrap().count(), 0);
+	}
+
+	#[cfg(target_os = "linux")]
+	#[test]
+	fn appimage_remembers_extracted_launches_without_fuse() {
+		assert!(needs_extraction(
+			false,
+			Some(Path::new("/tmp/appimage_extracted_123abc"))
+		));
+		assert!(!needs_extraction(
+			false,
+			Some(Path::new("/tmp/.mount_AgentDAW123"))
+		));
+		assert!(needs_extraction(true, None));
 	}
 
 	#[cfg(target_os = "linux")]
@@ -498,8 +666,18 @@ mod tests {
 		let kind = InstallKind::AppImage { file: file.clone() };
 		let old = b"\x7fELF\x02\x01\x01\0AI\x02old";
 		fs::write(&file, old).unwrap();
-		let stage =
-			|| prepare(&kind, &release, &f, temp.path(), &Progress::default(), &key).unwrap();
+		let stage = || {
+			prepare(
+				&kind,
+				&release,
+				&f,
+				temp.path(),
+				&Progress::default(),
+				&key,
+				false,
+			)
+			.unwrap()
+		};
 		drop(stage());
 		assert_eq!(fs::read(&file).unwrap(), old);
 		assert_eq!(temp.path().read_dir().unwrap().count(), 1);
@@ -510,15 +688,22 @@ mod tests {
 		fs::write(&file, old).unwrap();
 		let changed = stage();
 		if let Prepared::Swap {
-			swap: Replacement::AppImage { stage, .. },
+			swap: Replacement::AppImage(image),
 			..
 		} = &changed
 		{
 			assert_eq!(
-				stage.path().metadata().unwrap().permissions().mode() & 0o077,
+				image
+					.staged
+					.parent()
+					.unwrap()
+					.metadata()
+					.unwrap()
+					.permissions()
+					.mode() & 0o077,
 				0
 			);
-			fs::write(stage.path().join("new"), b"tamper").unwrap();
+			fs::write(&image.staged, b"tamper").unwrap();
 		} else {
 			panic!("expected a staged image")
 		}

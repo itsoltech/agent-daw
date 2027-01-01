@@ -91,6 +91,21 @@ fn error_details(ui: &mut Ui, error: &str) {
 		});
 }
 
+/// A separate copy needs explicit approval for its destination at restart.
+fn install_prompt(destination: Option<&str>, ordinary_message: &str) -> (String, &'static str) {
+	if let Some(path) = destination {
+		(
+			trf(
+				"Install Agent DAW at {path} and restart with the new copy? The original stays in place.",
+				&[("path", &path)],
+			),
+			tr("Install for me and restart"),
+		)
+	} else {
+		(ordinary_message.to_owned(), tr("Install and restart"))
+	}
+}
+
 /// Returns true when the window should close.
 fn body(ui: &mut Ui, state: &mut AppState) -> bool {
 	if state.update.checking() {
@@ -161,22 +176,22 @@ fn body(ui: &mut Ui, state: &mut AppState) -> bool {
 	if let Some(ready) = state.update.ready.as_ref() {
 		let restart = ready.needs_quit();
 		let (text, button) = match ready {
-			Prepared::RunInstaller { .. } | Prepared::WindowsZip { .. } => (
+			Prepared::RunInstaller { .. } | Prepared::WindowsZip { .. } => install_prompt(
+				ready.personal_destination(),
 				tr(
 					"The installer is ready. Agent DAW closes while it upgrades and starts again afterwards.",
 				),
-				tr("Install and restart"),
 			),
-			Prepared::Swap { .. } => (
+			Prepared::Swap { .. } => install_prompt(
+				ready.personal_destination(),
 				tr("The update is verified. Install it now to restart Agent DAW."),
-				tr("Install and restart"),
 			),
 			Prepared::Restart { .. } => (
-				tr("The update is installed. Restart Agent DAW to use it."),
+				tr("The update is installed. Restart Agent DAW to use it.").to_owned(),
 				tr("Restart now"),
 			),
 			Prepared::OpenFile { .. } => (
-				tr("Open the verified disk image and drag Agent DAW to Applications."),
+				tr("Open the verified disk image and drag Agent DAW to Applications.").to_owned(),
 				tr("Open disk image"),
 			),
 		};
@@ -264,5 +279,39 @@ pub(crate) fn open_url(state: &mut AppState, url: &str) {
 			"Could not open the browser: {e}",
 			&[("e", &e.to_string())],
 		));
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::i18n::{Language, set_thread};
+
+	#[test]
+	fn only_a_per_user_install_names_the_destination_and_requests_separate_consent() {
+		for lang in Language::ALL {
+			set_thread(Some(lang));
+			let swap = tr("The update is verified. Install it now to restart Agent DAW.");
+			let installer = tr(
+				"The installer is ready. Agent DAW closes while it upgrades and starts again afterwards.",
+			);
+			for (path, ordinary) in [
+				("~/Applications/Agent DAW.app", swap),
+				("~/Applications/Agent DAW.AppImage", swap),
+				(r"%LOCALAPPDATA%\Agent DAW Portable", installer),
+			] {
+				let (message, button) = install_prompt(Some(path), ordinary);
+				assert_eq!(message.matches(path).count(), 1, "{lang:?} {path}");
+				assert!(!message.contains("{path}"), "{lang:?}");
+				assert_eq!(button, tr("Install for me and restart"));
+
+				let (ordinary_message, ordinary_button) = install_prompt(None, ordinary);
+				assert_eq!(ordinary_message, ordinary);
+				assert!(!ordinary_message.contains(path), "{lang:?}");
+				assert_eq!(ordinary_button, tr("Install and restart"));
+				assert_ne!(button, ordinary_button, "{lang:?}");
+			}
+		}
+		set_thread(None);
 	}
 }

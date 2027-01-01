@@ -6,8 +6,8 @@
 //! - [`detect`] tells how this copy was installed ([`InstallKind`]), which decides
 //!   whether it can update itself and which release asset it needs.
 //! - [`install`] downloads that asset, verifies it against the release's `SHA256SUMS`
-//!   and stages it; [`finish`] swaps a staged folder in once the app quit, and
-//!   [`launch`] then restarts the app or runs the installer.
+//!   and stages it. The GUI uses [`install_for_editor`] and [`finish_and_launch`]
+//!   so that it can ask for confirmation before installing and restarting.
 
 mod apply;
 mod fetch;
@@ -20,9 +20,11 @@ mod version;
 #[cfg(windows)]
 mod windows;
 
-pub use apply::{Prepared, finish, install, launch};
+pub use apply::{Prepared, finish, finish_and_launch, install, install_for_editor, launch};
 pub use fetch::{Fetcher, HttpFetcher, Progress};
-pub use install::{Context, InstallKind, ManualReason, Os, Probe, RealProbe, detect};
+pub use install::{
+	Context, InstallKind, ManualReason, Os, Probe, RealProbe, detect, detect_for_editor,
+};
 pub use release::{Asset, Release, check};
 pub use sums::{expected_hash, parse_sums, sha256_file, verify_file};
 pub use version::Version;

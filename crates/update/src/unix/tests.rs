@@ -108,6 +108,44 @@ cp "$HOME/${3##*/}" "$2"
 }
 
 #[test]
+fn updater_reopens_the_project_and_restores_the_receipt_on_early_failure() {
+	use crate::apply::{Prepared, Replacement, finish_and_launch};
+	for success in [true, false] {
+		let mut fixture = Install::new();
+		let project = fixture.base.path().join("Mix & '$HOME' 音.cdz");
+		fs::write(&project, "saved").unwrap();
+		let receipt = receipt_path(&fixture.current);
+		let before = fs::read(&receipt).unwrap();
+		let script = if success {
+			"#!/bin/sh\nset -eu\n[ \"$#\" = 1 ]\nprintf '%s' \"$1\" > \"$1.opened\"\n"
+		} else {
+			"#!/bin/sh\nexit 127\n"
+		};
+		fixture.asset = package(fixture.base.path(), "2.0.0", |root| {
+			executable(&root.join("agent-daw-gui"), script)
+		});
+		let update = Prepared::Swap {
+			app: fixture.current.join("agent-daw-gui"),
+			swap: Replacement::Directory(Box::new(fixture.prepare().unwrap())),
+		};
+		assert_eq!(finish_and_launch(&update, Some(&project)).is_ok(), success);
+		assert_eq!(fs::read(&receipt).unwrap() != before, success);
+		assert_eq!(fs::read_to_string(&project).unwrap(), "saved");
+		assert_eq!(
+			fs::read_to_string(fixture.current.join("agent-daw")).unwrap(),
+			if success { "2.0.0" } else { "1.0.0" }
+		);
+		if success {
+			assert_eq!(
+				fs::read_to_string(project.with_extension("cdz.opened")).unwrap(),
+				project.to_str().unwrap()
+			);
+		}
+		fixture.script(&["--uninstall"]);
+	}
+}
+
+#[test]
 fn shell_install_upgrade_then_shell_uninstall() {
 	let fixture = Install::new();
 	let dir = fixture.base.path();

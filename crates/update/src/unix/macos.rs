@@ -50,7 +50,7 @@ fn signed(path: &Path, requirement: &str) -> io::Result<()> {
 	Ok(())
 }
 
-fn product(bundle: &Path, requirement: &str) -> io::Result<()> {
+fn product(bundle: &Path, requirement: &str, version: Option<&str>) -> io::Result<()> {
 	directory(bundle)?;
 	directory(&bundle.join("Contents"))?;
 	directory(&bundle.join("Contents/MacOS"))?;
@@ -67,8 +67,19 @@ fn product(bundle: &Path, requirement: &str) -> io::Result<()> {
 		.args(["-convert", "json", "-o", "-"])
 		.arg(bundle.join("Contents/Info.plist")))?;
 	let fields: serde_json::Value = serde_json::from_slice(&plist.stdout)?;
+	check_identity(&fields, version)
+}
+
+fn check_identity(fields: &serde_json::Value, version: Option<&str>) -> io::Result<()> {
 	if fields["CFBundleIdentifier"] != ID || fields["CFBundleExecutable"] != "agent-daw-gui" {
 		return Err(io::Error::other("unexpected Agent DAW bundle identity"));
+	}
+	if let Some(version) = version
+		&& (fields["CFBundleVersion"] != version || fields["CFBundleShortVersionString"] != version)
+	{
+		return Err(io::Error::other(
+			"Agent DAW bundle version does not match the release",
+		));
 	}
 	Ok(())
 }
@@ -119,15 +130,20 @@ impl Drop for Mount {
 }
 
 /// Also mount and assess the contained app when we can only open the DMG.
-pub(super) fn prepare(asset: &Path, install: Option<(&Path, &Path)>) -> io::Result<()> {
+pub(super) fn prepare(
+	asset: &Path,
+	version: &str,
+	replace: Option<&Path>,
+	staged: Option<&Path>,
+) -> io::Result<()> {
 	let local = local_app()?;
-	if let Some((current, _)) = install
+	if let Some(current) = replace
 		&& current.canonicalize()? != local
 	{
 		return Err(io::Error::other("cannot replace another application"));
 	}
 	let requirement = requirement(&local)?;
-	product(&local, &requirement)?;
+	product(&local, &requirement, None)?;
 	regular(asset)?;
 	let dmg = asset.canonicalize()?;
 	signed(&dmg, &requirement)?;
@@ -148,14 +164,34 @@ pub(super) fn prepare(asset: &Path, install: Option<(&Path, &Path)>) -> io::Resu
 		attached: true,
 	};
 	let source = mount.path.join(APP);
-	product(&source, &requirement)?;
+	product(&source, &requirement, Some(version))?;
 	notarized(&source, false)?;
-	if let Some((_, staged)) = install {
+	if let Some(staged) = staged {
 		run(Command::new("/usr/bin/ditto").arg(source).arg(staged))?;
-		product(staged, &requirement)?;
+		product(staged, &requirement, Some(version))?;
 		notarized(staged, false)?;
 	}
 	mount.detach()
+}
+
+#[test]
+fn new_bundle_must_match_the_release_and_launcher() {
+	let fields = serde_json::json!({
+		"CFBundleIdentifier": ID, "CFBundleExecutable": "agent-daw-gui",
+		"CFBundleVersion": "1.2.3", "CFBundleShortVersionString": "1.2.3",
+	});
+	check_identity(&fields, None).unwrap();
+	check_identity(&fields, Some("1.2.3")).unwrap();
+	for key in [
+		"CFBundleIdentifier",
+		"CFBundleExecutable",
+		"CFBundleVersion",
+		"CFBundleShortVersionString",
+	] {
+		let mut wrong = fields.clone();
+		wrong[key] = "other".into();
+		assert!(check_identity(&wrong, Some("1.2.3")).is_err());
+	}
 }
 
 /// Drag-installed apps have no install.sh inventory. Even a valid signature
@@ -183,6 +219,9 @@ fn check_items(seal: &str, inventory: &str) -> io::Result<()> {
 				"Contents/Info.plist"
 				| "Contents/MacOS/agent-daw"
 				| "Contents/MacOS/agent-daw-gui"
+				// stapler adds the notarization ticket *after* code signing.
+				// It is separate from the resource envelope below.
+				| "Contents/CodeResources"
 				| "Contents/_CodeSignature/CodeResources",
 			) => continue,
 			_ => {}
@@ -211,7 +250,14 @@ fn receiptless_bundle_only_allows_sealed_resources_and_known_metadata() {
 	let seal = "<key>Resources/samples/Kit 1.flac</key>";
 	let inventory = ".\n./Contents\n./Contents/Resources\n./Contents/Resources/samples\nhash  ./Contents/Resources/samples/Kit 1.flac\n";
 	check_items(seal, inventory).unwrap();
+	let inventory = format!(
+		"{inventory}hash  ./Contents/CodeResources\nhash  ./Contents/_CodeSignature/CodeResources\n"
+	);
+	check_items(seal, &inventory).unwrap();
 	for extra in [
+		"./Contents/CodeResources",
+		"hash  ./Contents/CodeResources.bak",
+		"hash  ./Contents/Resources/CodeResources",
 		"./Contents/Resources/empty",
 		"hash  ./Contents/Resources/samples/Kit 1",
 		"hash  ./Contents/Resources/.DS_Store",

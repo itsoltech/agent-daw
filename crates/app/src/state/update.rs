@@ -209,7 +209,7 @@ impl UpdateState {
 				return Err(UpdateError::NoRelease);
 			}
 			let kind = kind.unwrap_or_else(|| match cadenza_update::Context::current() {
-				Ok(ctx) => cadenza_update::detect(&ctx, &cadenza_update::RealProbe),
+				Ok(ctx) => cadenza_update::detect_for_editor(&ctx, &cadenza_update::RealProbe),
 				Err(_) => InstallKind::Manual(ManualReason::Unmanaged),
 			});
 			Ok((release, kind))
@@ -232,7 +232,13 @@ impl UpdateState {
 		let p = progress.clone();
 		let job = Job::spawn("update-download", waker, move || {
 			let work = tempfile::tempdir().map_err(|e| UpdateError::Install(e.to_string()))?;
-			cadenza_update::install(&kind, &release, source.fetcher()?.as_ref(), work.path(), &p)
+			cadenza_update::install_for_editor(
+				&kind,
+				&release,
+				source.fetcher()?.as_ref(),
+				work.path(),
+				&p,
+			)
 		});
 		self.download = Some((progress, job));
 	}
@@ -408,10 +414,8 @@ impl PendingUpdate {
 	}
 
 	pub fn apply(self, working_copy: Option<&Path>) -> Result<(), crate::AppError> {
-		let error = |e: String| crate::AppError::Update(trf("Update failed: {e}", &[("e", &e)]));
-		cadenza_update::finish(&self.prepared).map_err(|e| error(e.to_string()))?;
-		cadenza_update::launch(&self.prepared, self.reopen_path(working_copy), true)
-			.map_err(|e| error(e.to_string()))
+		cadenza_update::finish_and_launch(&self.prepared, self.reopen_path(working_copy))
+			.map_err(|e| crate::AppError::Update(trf("Update failed: {e}", &[("e", &e)])))
 	}
 }
 

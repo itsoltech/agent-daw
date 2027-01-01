@@ -2467,6 +2467,8 @@
 "Open the verified disk image and drag Agent DAW to Applications." = "打开已验证的磁盘映像，并将 Agent DAW 拖到“应用程序”文件夹中。"
 "Included automatically (no project content, file paths or API keys):" = "自动包含（不含项目内容、文件路径或 API 密钥）："
 "Install and restart" = "安装并重启"
+"Install Agent DAW at {path} and restart with the new copy? The original stays in place." = "要将 Agent DAW 安装到 {path} 并启动新副本吗？原有副本会保留在原位置。"
+"Install for me and restart" = "仅为我安装并重启"
 "Later" = "稍后"
 "Open the download page" = "打开下载页面"
 "Copy report" = "复制报告"

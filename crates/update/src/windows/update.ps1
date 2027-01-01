@@ -41,6 +41,10 @@ function Get-InnoScope([string] $Dir) {
     return $scope[0]
 }
 
+function Start-ChildProcess([Diagnostics.ProcessStartInfo] $Info) {
+    return [Diagnostics.Process]::Start($Info)
+}
+
 function Start-VerifiedProcess([Diagnostics.ProcessStartInfo] $Info) {
     $Info.UseShellExecute = $false
     foreach ($name in @($Info.EnvironmentVariables.Keys)) {
@@ -48,18 +52,46 @@ function Start-VerifiedProcess([Diagnostics.ProcessStartInfo] $Info) {
             $Info.EnvironmentVariables.Remove($name)
         }
     }
-    return [Diagnostics.Process]::Start($Info)
+    return Start-ChildProcess $Info
 }
 
-function Start-Setup([string] $Path, [string] $Scope, [bool] $Relaunch) {
+function Get-QuotedPath([string] $Path) {
+    # Windows PowerShell 5.1 has no ArgumentList. A Windows filename cannot
+    # contain a double quote. Double trailing backslashes before the end quote.
+    if (!$Path -or $Path -match '["\x00-\x1f]') { throw 'Invalid Windows path.' }
+    return '"' + $Path + ('\' * ($Path.Length - $Path.TrimEnd('\').Length)) + '"'
+}
+
+function Start-Setup([string] $Path, [string] $Scope, [string] $Dir) {
     $flags = $Scope + ' /SP- /SILENT /SUPPRESSMSGBOXES /NORESTART /NOCLOSEAPPLICATIONS /NORESTARTAPPLICATIONS'
-    if ($Relaunch) { $flags += ' /RELAUNCH=1' }
+    # Setup handles its own elevation. Only the original helper starts the GUI.
+    $flags += ' /DIR=' + (Get-QuotedPath $Dir)
     $setup = [Diagnostics.ProcessStartInfo]::new($Path, $flags)
     $process = Start-VerifiedProcess $setup
     try {
         $process.WaitForExit()
         if ($process.ExitCode -ne 0) { throw 'Agent DAW Setup did not complete.' }
     } finally { $process.Dispose() }
+}
+
+function Get-LocalAppData {
+    return [Environment]::GetFolderPath('LocalApplicationData')
+}
+
+function Get-PersonalDirectory([string] $Requested) {
+    $local = Get-LocalAppData
+    $target = [IO.Path]::Combine($local, 'Agent DAW Portable')
+    if (![IO.Path]::IsPathRooted($local) -or
+        ![string]::Equals($target, $Requested, [StringComparison]::OrdinalIgnoreCase) -or
+        ([IO.File]::GetAttributes($local) -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Unexpected personal installation directory.'
+    }
+    # Test the entry itself, including dangling links. Directory.Move below
+    # still refuses to replace a destination created after this check.
+    try { [void] [IO.File]::GetAttributes($target) }
+    catch [IO.FileNotFoundException] { return $target }
+    catch [IO.DirectoryNotFoundException] { return $target }
+    throw 'The personal installation directory already exists.'
 }
 
 # Keep the exact, sorted inventory format used by install.ps1. During rollback
@@ -146,47 +178,84 @@ function Expand-Payload($Stream, [string] $Version, [string] $Stage, $Created) {
     } finally { $archive.Dispose() }
 }
 
-function Swap-Install($Dir, $Stage, $Backup, $Old, $Inventory, $Relaunch) {
+function Confirm-ZipInstall($Dir, $Root, $Expected, $Items = $null) {
+    $receipt = Read-Install $Dir $Expected.Shortcut $Root $Items
+    if ($receipt.Inventory -cne $Expected.Inventory -or $receipt.AddedPath -ne $Expected.AddedPath) {
+        throw 'Installation changed during the update.'
+    }
+}
+
+function Complete-Install($Dir, $Publisher, $Relaunch, $Receipt = $null) {
+    $gui = [IO.Path]::Combine($Dir, 'agent-daw-gui.exe')
+    foreach ($entry in $Dir, $gui) {
+        if ([IO.File]::GetAttributes($entry) -band [IO.FileAttributes]::ReparsePoint) {
+            throw 'Unexpected link in installation.'
+        }
+    }
+    # Keep the installed image locked from inventory and publisher verification
+    # through process creation. Release the handle before any rollback.
+    $lock = [IO.File]::OpenRead($gui)
+    try {
+        if ($Receipt) { Confirm-ZipInstall $Dir $Dir $Receipt }
+        if ($Relaunch) {
+            [void] (Get-TrustedPublisher $gui $Publisher)
+            $info = [Diagnostics.ProcessStartInfo]::new($gui)
+            $info.WorkingDirectory = $Dir
+            if ($env:DAW_UPDATE_REOPEN) {
+                $info.Arguments = Get-QuotedPath $env:DAW_UPDATE_REOPEN
+            }
+            (Start-VerifiedProcess $info).Dispose()
+        }
+    } finally { $lock.Dispose() }
+}
+
+function Move-InstallToBackup($Dir, $Backup, $Receipt, $Items) {
     [IO.Directory]::Move($Dir, $Backup)
     try {
         # Recheck at the new location to catch changes up to the rename itself.
-        $items = [Collections.Generic.List[IO.FileSystemInfo]]::new()
-        $previous = Read-Install $Dir $Old.Shortcut $Backup $items
-        if ($previous.Inventory -cne $Old.Inventory -or $previous.AddedPath -ne $Old.AddedPath) {
-            throw 'Installation changed during the update.'
-        }
-        [IO.Directory]::Move($Stage, $Dir)
-        try {
-            $gui = [IO.Path]::Combine($Dir, 'agent-daw-gui.exe')
-            $lock = [IO.File]::OpenRead($gui)
-            try {
-                $installed = Read-Install $Dir $Old.Shortcut
-                if ($installed.Inventory -cne $Inventory -or $installed.AddedPath -ne $Old.AddedPath) {
-                    throw 'Staged update changed during the update.'
-                }
-                if ($Relaunch) {
-                    $info = [Diagnostics.ProcessStartInfo]::new($gui)
-                    $info.WorkingDirectory = $Dir
-                    (Start-VerifiedProcess $info).Dispose()
-                }
-            } finally { $lock.Dispose() }
-        } catch {
-            [IO.Directory]::Move($Dir, $Stage)
-            throw
-        }
+        Confirm-ZipInstall $Dir $Backup $Receipt $Items
     } catch {
-        # If rollback itself fails, never clean up the original install.
         [IO.Directory]::Move($Backup, $Dir)
         throw
     }
+}
+
+function Remove-InstallBackup($Backup, $Items) {
     try {
-        foreach ($item in $items) { $item.Delete() }
+        foreach ($item in $Items) { $item.Delete() }
         [IO.Directory]::Delete($Backup)
     } catch { } # e.g. a lock or a newly added file. Leave the remainder alone.
 }
 
-function Update-Zip($Stream, $Version, $Publisher, $Dir, $Shortcut, $Apply, $Relaunch) {
-    $old = Read-Install $Dir $Shortcut
+function Swap-Install($Dir, $Stage, $Backup, $Old, $Next, $Relaunch, $Publisher) {
+    $items = [Collections.Generic.List[IO.FileSystemInfo]]::new()
+    if ($Old) { Move-InstallToBackup $Dir $Backup $Old $items }
+    try {
+        # A first personal install must never move aside an existing target.
+        [IO.Directory]::Move($Stage, $Dir)
+        try {
+            Complete-Install $Dir $Publisher $Relaunch $Next
+        } catch {
+            if ($Old) {
+                [IO.Directory]::Move($Dir, $Stage)
+            } else {
+                # Roll back only our own unchanged files after a failed launch.
+                Move-InstallToBackup $Dir $Backup $Next $items
+                Remove-InstallBackup $Backup $items
+            }
+            throw
+        }
+    } catch {
+        # If rollback itself fails, never clean up the original install.
+        if ($Old) { [IO.Directory]::Move($Backup, $Dir) }
+        throw
+    }
+    if ($Old) { Remove-InstallBackup $Backup $items }
+}
+
+function Update-Zip($Stream, $Version, $Publisher, $Dir, $Shortcut, $Apply, $Relaunch, $Personal) {
+    $old = $null
+    if (!$Personal) { $old = Read-Install $Dir $Shortcut }
     # Stage beside the installation, including when TEMP is on a different drive.
     $work = [IO.Path]::Combine([IO.Path]::GetDirectoryName($Dir), ('.agent-daw-' + [guid]::NewGuid()))
     $stage = [IO.Path]::Combine($work, 'new')
@@ -201,16 +270,28 @@ function Update-Zip($Stream, $Version, $Publisher, $Dir, $Shortcut, $Apply, $Rel
             [void] (Get-TrustedPublisher $path $Publisher)
         }
         if (!$Apply) { return }
-        # Preserve PATH ownership and the shortcut. Its target stays at the same path.
-        $next = $old.PSObject.Copy()
-        $next.Inventory = $inventory
+        if ($Personal) {
+            # Record the standard shortcut path for future updates. This install
+            # creates no shortcut and claims no ownership of any PATH entry.
+            $next = [pscustomobject]@{
+                Format = 'Agent DAW install v1'
+                Dir = $Dir
+                Shortcut = $Shortcut
+                AddedPath = $false
+                Inventory = $inventory
+            }
+        } else {
+            $next = $old.PSObject.Copy()
+            $next.Inventory = $inventory
+        }
         $receipt = [IO.Path]::Combine($stage, '.agent-daw-install.json')
         $writer = [IO.StreamWriter]::new([IO.File]::Open($receipt, 'CreateNew'))
         try {
             $created.Add($receipt)
             $writer.Write(($next | ConvertTo-Json))
         } finally { $writer.Dispose() }
-        Swap-Install $Dir $stage $backup $old $inventory $Relaunch
+        if ($Personal) { Confirm-ZipInstall $Dir $stage $next }
+        Swap-Install $Dir $stage $backup $old $next $Relaunch $Publisher
     } finally {
         if ([IO.Directory]::Exists($stage)) {
             foreach ($path in $created) { try { [IO.File]::Delete($path) } catch { } }
@@ -231,6 +312,13 @@ function Invoke-AgentUpdate {
     $digest = $env:DAW_UPDATE_SHA256
     $apply = ![string]::IsNullOrEmpty($digest)
     $relaunch = $env:DAW_UPDATE_RELAUNCH -eq '1'
+    $personal = $env:DAW_UPDATE_PERSONAL -eq '1'
+    # The editor may also run as "agent-daw.exe gui". Only the Rust editor
+    # flow sets the personal flag, and only a confirmed restart may apply it.
+    if ($personal -and (!$version -or
+        [IO.Path]::GetFileName($exe) -notin 'agent-daw-gui.exe', 'agent-daw.exe' -or ($apply -and !$relaunch))) {
+        throw 'A personal ZIP installation requires an editor restart.'
+    }
     if ($apply) { Wait-ForExit $env:DAW_UPDATE_PARENT }
     foreach ($path in $asset, [IO.Path]::GetDirectoryName($asset)) {
         if ([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint) {
@@ -253,13 +341,20 @@ function Invoke-AgentUpdate {
             Where-Object { $_.Id -ne $env:DAW_UPDATE_PARENT -and $_.Path -and [IO.Path]::GetDirectoryName($_.Path) -eq $dir }
         if ($other) { throw 'Close other copies of Agent DAW before updating.' }
         if ($version) {
-            if ($dir -ne $env:DAW_UPDATE_DIR) { throw 'Unexpected installation directory.' }
+            if ($personal) {
+                $dir = Get-PersonalDirectory $env:DAW_UPDATE_DIR
+            } elseif ($dir -ne $env:DAW_UPDATE_DIR) {
+                throw 'Unexpected installation directory.'
+            }
             $shortcut = [IO.Path]::Combine([Environment]::GetFolderPath('Programs'), 'Agent DAW.lnk')
-            Update-Zip $stream $version $publisher $dir $shortcut $apply $relaunch
+            Update-Zip $stream $version $publisher $dir $shortcut $apply $relaunch $personal
         } else {
             [void] (Get-TrustedPublisher $asset $publisher)
             $scope = Get-InnoScope $dir
-            if ($apply) { Start-Setup $asset $scope $relaunch }
+            if ($apply) {
+                Start-Setup $asset $scope $dir
+                if ($relaunch) { Complete-Install $dir $publisher $true }
+            }
         }
     } finally {
         $stream.Dispose()

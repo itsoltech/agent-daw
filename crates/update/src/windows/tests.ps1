@@ -1,6 +1,6 @@
 # pwsh -NoProfile -File crates/update/src/windows/tests.ps1
 # Run the real helper and install.ps1 receipt reader against a temporary tree.
-# Mock only Windows trust and Inno, without touching registry, PATH or shortcuts.
+# Mock trust, known folders and process creation. No registry, PATH or shortcut writes.
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/../../../../install.ps1"
 . "$PSScriptRoot/update.ps1"
@@ -19,9 +19,18 @@ function Reject([scriptblock] $Run, [string] $Expected) {
 }
 
 function Get-AuthenticodeSignature([string] $LiteralPath) {
+    $script:lastChecked = $LiteralPath
     $bytes = [IO.File]::ReadAllText($LiteralPath)
     if ($bytes -eq 'unsigned') { return }
+    if ($bytes -eq 'changed signer' -and [IO.Path]::GetDirectoryName($LiteralPath) -ceq $script:launchDir) {
+        $bytes = 'other'
+    }
     if ($bytes -eq 'swap') { [IO.File]::WriteAllText($LiteralPath, 'modified after verification') }
+    if ($bytes -eq 'collision') {
+        # A different install appears after checking the destination.
+        [void] [IO.Directory]::CreateDirectory($script:target)
+        [IO.File]::WriteAllText("$script:target/foreign", 'mine')
+    }
     return @{
         Status = if ($bytes -eq 'untrusted') { 'NotTrusted' } else { 'Valid' }
         SignatureType = if ($bytes -eq 'catalog') { 'Catalog' } else { 'Authenticode' }
@@ -29,6 +38,49 @@ function Get-AuthenticodeSignature([string] $LiteralPath) {
         TimeStamperCertificate = ($bytes -ne 'no timestamp')
     }
 }
+
+function Start-ChildProcess($Info) {
+    Assert (!$Info.UseShellExecute)
+    foreach ($key in $Info.EnvironmentVariables.Keys) {
+        Assert ($key -notlike 'DAW_UPDATE_*' -and $key -ne 'PSModulePath')
+    }
+    $process = [pscustomobject]@{ ExitCode = $script:setupExit }
+    $process | Add-Member -MemberType ScriptMethod -Name Dispose -Value { }
+    if ($Info.FileName -ceq $script:asset) {
+        $script:events += 'setup'
+        $expected = $script:scope + ' /SP- /SILENT /SUPPRESSMSGBOXES /NORESTART /NOCLOSEAPPLICATIONS /NORESTARTAPPLICATIONS'
+        Assert ($Info.Arguments -ceq ($expected + ' /DIR="' + $script:dir + '"'))
+        $process | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value {
+            $script:events += 'wait'
+            if ($script:installedGui) {
+                [IO.File]::WriteAllText("$script:dir/agent-daw-gui.exe", $script:installedGui)
+            }
+        }
+    } else {
+        $script:events += 'gui'
+        Assert ($Info.WorkingDirectory -ceq $script:launchDir)
+        Assert ($Info.FileName -ceq [IO.Path]::Combine($script:launchDir, 'agent-daw-gui.exe'))
+        Assert ($script:lastChecked -ceq $Info.FileName)
+        Assert ($Info.Arguments -ceq $script:launchArgs)
+        if ($script:editOnLaunch) {
+            [IO.File]::WriteAllText("$script:launchDir/project.cdz", 'mine')
+        }
+        if ($script:failLaunch) { throw 'Test relaunch failure' }
+    }
+    return $process
+}
+
+function Assert-Events([string] $Expected = '') {
+    Assert (($script:events -join ' ') -ceq $Expected)
+    $script:events = @()
+}
+
+function Get-InnoScope($Dir) {
+    Assert ($Dir -ceq $script:dir)
+    return $script:scope
+}
+
+function Get-LocalAppData { return $script:localData }
 
 function New-Package([string] $Cli = 'new', [string] $Gui = 'new', [string] $Extra = '') {
     $stream = [IO.File]::Open($asset, 'Create', 'ReadWrite')
@@ -44,8 +96,11 @@ function New-Package([string] $Cli = 'new', [string] $Gui = 'new', [string] $Ext
     } finally { $archive.Dispose() }
 }
 
-$root = [IO.Path]::Combine([IO.Path]::GetTempPath(), ("Agent [2] & O'Brien " + [guid]::NewGuid()))
+$root = [IO.Path]::Combine([IO.Path]::GetTempPath(), ("Agent [2] & O'Brien " + [char]0x97F3 + [guid]::NewGuid()))
 $dir = [IO.Path]::Combine($root, 'Agent DAW')
+$project = [IO.Path]::Combine($root, ('Test $($HOME) & %TEMP% [4] ''mix'' ' + [char]0x266B + '.cdz'))
+$localData = [IO.Path]::Combine($root, 'Local')
+$target = [IO.Path]::Combine($localData, 'Agent DAW Portable')
 $download = [IO.Path]::Combine($root, 'download')
 $asset = [IO.Path]::Combine($download, 'asset.zip')
 $receipt = [IO.Path]::Combine($dir, '.agent-daw-install.json')
@@ -58,9 +113,22 @@ $env:DAW_UPDATE_VERSION = '1.2.3'
 $env:DAW_UPDATE_PARENT = '2147483647'
 $env:DAW_UPDATE_SHA256 = ''
 $env:DAW_UPDATE_RELAUNCH = '0'
+$env:DAW_UPDATE_PERSONAL = '0'
+$env:DAW_UPDATE_REOPEN = $project
+$events = @()
+$launchDir = $dir
+$launchArgs = '"' + $project + '"'
+$failLaunch = $false
+$editOnLaunch = $false
+$scope = '/CURRENTUSER'
+$setupExit = 0
+$installedGui = ''
 try {
+    Assert ((Get-QuotedPath 'C:\path\') -ceq '"C:\path\\"')
+    Reject { Get-QuotedPath 'x" /RELAUNCH=1' } 'Invalid Windows path'
     [void] [IO.Directory]::CreateDirectory($dir)
     [void] [IO.Directory]::CreateDirectory($download)
+    [IO.File]::WriteAllText($project, 'saved project')
     [IO.File]::WriteAllText($env:DAW_UPDATE_EXE, 'old')
     [IO.File]::WriteAllText("$dir/agent-daw-gui.exe", 'old')
     $initial = @{
@@ -123,27 +191,29 @@ try {
     Reject { Invoke-AgentUpdate } 'contents'
     Assert ((Read-AgentReceipt $dir $shortcut).Inventory -ceq $initial.Inventory)
 
-    function Start-VerifiedProcess($Info) {
-        if ($Info.FileName -eq $asset) {
-            $script:flags = $Info.Arguments
-            $p = [pscustomobject]@{ ExitCode = 0 }
-            $p | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value { }
-            $p | Add-Member -MemberType ScriptMethod -Name Dispose -Value { }
-            return $p
-        }
-        Assert ($Info.WorkingDirectory -eq $dir)
-        Assert ($Info.FileName -eq [IO.Path]::Combine($dir, 'agent-daw-gui.exe'))
-        throw 'Test relaunch failure'
-    }
+    # Managed ZIP preflight never starts a process, even with a restart flag.
+    $env:DAW_UPDATE_SHA256 = ''
     $env:DAW_UPDATE_RELAUNCH = '1'
     New-Package
+    Invoke-AgentUpdate
+    Assert-Events
+    $failLaunch = $true
     $env:DAW_UPDATE_SHA256 = (Get-FileHash -LiteralPath $asset).Hash
     Reject { Invoke-AgentUpdate } 'Test relaunch failure'
+    Assert-Events 'gui'
     Assert ((Read-AgentReceipt $dir $shortcut).Inventory -ceq $initial.Inventory)
+    New-Package -Gui 'changed signer'
+    $env:DAW_UPDATE_SHA256 = (Get-FileHash -LiteralPath $asset).Hash
+    Reject { Invoke-AgentUpdate } 'publisher'
+    Assert-Events
+    Assert ((Read-AgentReceipt $dir $shortcut).Inventory -ceq $initial.Inventory)
+    # A CLI update must ignore any project path and leave the GUI closed.
+    $failLaunch = $false
     $env:DAW_UPDATE_RELAUNCH = '0'
     New-Package
     $env:DAW_UPDATE_SHA256 = (Get-FileHash -LiteralPath $asset).Hash.ToLowerInvariant()
     Invoke-AgentUpdate
+    Assert-Events
     $updated = Read-AgentReceipt $dir $shortcut
     Assert ($updated.AddedPath -and $updated.Inventory -cne $initial.Inventory)
     Assert ([IO.File]::ReadAllText($env:DAW_UPDATE_EXE) -ceq 'new')
@@ -152,20 +222,163 @@ try {
     Assert (![IO.File]::Exists($asset))
     Assert ([IO.File]::ReadAllText("$download/foreign") -ceq 'mine')
 
-    function Get-InnoScope($Dir) { return '/CURRENTUSER' }
-    $flags = ''
-    $env:DAW_UPDATE_VERSION = ''
     $env:DAW_UPDATE_RELAUNCH = '1'
+    $env:DAW_UPDATE_EXE = [IO.Path]::Combine($dir, 'agent-daw-gui.exe')
+    New-Package -Gui 'updated GUI'
+    $env:DAW_UPDATE_SHA256 = (Get-FileHash -LiteralPath $asset).Hash
+    Invoke-AgentUpdate
+    Assert-Events 'gui'
+    Assert ([IO.File]::ReadAllText($env:DAW_UPDATE_EXE) -ceq 'updated GUI')
+
+    # Setup receives only install flags. Its successful exit must precede the
+    # final signature check and the original helper's one GUI launch.
+    $env:DAW_UPDATE_VERSION = ''
+    $env:DAW_UPDATE_DIR = ''
     [IO.File]::WriteAllText($asset, 'other')
     $env:DAW_UPDATE_SHA256 = (Get-FileHash -LiteralPath $asset).Hash
     Reject { Invoke-AgentUpdate } 'publisher'
-    Assert (!$flags)
     [IO.File]::WriteAllText($asset, 'valid')
+    $env:DAW_UPDATE_SHA256 = ''
+    Invoke-AgentUpdate
+    Assert-Events
+    $setupExit = 1
+    $env:DAW_UPDATE_SHA256 = (Get-FileHash -LiteralPath $asset).Hash
+    Reject { Invoke-AgentUpdate } 'Setup did not complete'
+    Assert-Events 'setup wait'
+    $setupExit = 0
+    $installedGui = 'other'
+    [IO.File]::WriteAllText($asset, 'valid')
+    Reject { Invoke-AgentUpdate } 'publisher'
+    Assert-Events 'setup wait'
+    [IO.File]::WriteAllText($env:DAW_UPDATE_EXE, 'valid')
+    $installedGui = 'new'
+    $failLaunch = $true
+    [IO.File]::WriteAllText($asset, 'valid')
+    Reject { Invoke-AgentUpdate } 'Test relaunch failure'
+    Assert-Events 'setup wait gui'
+    $failLaunch = $false
+    [IO.File]::WriteAllText($asset, 'valid')
+    Invoke-AgentUpdate
+    Assert-Events 'setup wait gui'
+    $scope = '/ALLUSERS'
+    $env:DAW_UPDATE_REOPEN = ''
+    $launchArgs = ''
+    [IO.File]::WriteAllText($asset, 'valid')
+    Invoke-AgentUpdate
+    Assert-Events 'setup wait gui'
+    $env:DAW_UPDATE_REOPEN = $project
+    $env:DAW_UPDATE_EXE = [IO.Path]::Combine($dir, 'agent-daw.exe')
+    $env:DAW_UPDATE_RELAUNCH = '0'
+    [IO.File]::WriteAllText($asset, 'valid')
+    Invoke-AgentUpdate
+    Assert-Events 'setup wait'
+
+    # The personal target comes from a known folder, never a caller's choice.
+    # The original editor has no receipt and must remain intact.
+    $source = [IO.Path]::Combine($root, 'Original')
+    [void] [IO.Directory]::CreateDirectory($localData)
+    [void] [IO.Directory]::CreateDirectory($source)
+    $editor = [IO.Path]::Combine($source, 'agent-daw-gui.exe')
+    [IO.File]::WriteAllText($editor, 'unsigned')
+    [IO.File]::WriteAllText("$source/agent-daw.exe", 'old')
+    [IO.File]::WriteAllText("$source/project.cdz", 'mine')
+    $env:DAW_UPDATE_EXE = $editor
+    $env:DAW_UPDATE_DIR = $target
+    $env:DAW_UPDATE_PERSONAL = '1'
+    $env:DAW_UPDATE_SHA256 = ''
+    New-Package
+    Reject { Invoke-AgentUpdate } 'requires an editor restart'
+    $env:DAW_UPDATE_VERSION = '1.2.3'
+    Reject { Invoke-AgentUpdate } 'Authenticode'
+    [IO.File]::WriteAllText($editor, 'old')
+    $env:DAW_UPDATE_DIR = [IO.Path]::Combine($localData, 'Other')
+    Reject { Invoke-AgentUpdate } 'Unexpected personal installation directory'
+    $env:DAW_UPDATE_DIR = $target
+    [IO.File]::WriteAllText($target, 'mine')
+    Reject { Invoke-AgentUpdate } 'already exists'
+    Assert ([IO.File]::ReadAllText($target) -ceq 'mine')
+    [IO.File]::Delete($target)
+    if ($env:OS -ne 'Windows_NT') {
+        [void] [IO.Directory]::CreateSymbolicLink($target, $missing)
+        Reject { Invoke-AgentUpdate } 'already exists'
+        [IO.File]::Delete($target)
+    }
+    New-Package -Cli 'other'
+    Reject { Invoke-AgentUpdate } 'publisher'
+    New-Package -Gui 'no timestamp'
+    Reject { Invoke-AgentUpdate } 'Authenticode'
+    New-Package
+    Invoke-AgentUpdate
+    Assert (![IO.Directory]::Exists($target))
+    $env:DAW_UPDATE_SHA256 = (Get-FileHash -LiteralPath $asset).Hash
+    Reject { Invoke-AgentUpdate } 'requires an editor restart'
+    $env:DAW_UPDATE_RELAUNCH = '1'
+    $launchDir = $target
+    $launchArgs = '"' + $project + '"'
+    [IO.File]::AppendAllText($asset, 'tampered')
+    Reject { Invoke-AgentUpdate } 'changed since verification'
+    New-Package -Gui 'swap'
+    $env:DAW_UPDATE_SHA256 = (Get-FileHash -LiteralPath $asset).Hash
+    Reject { Invoke-AgentUpdate } 'contents'
+    New-Package -Gui 'changed signer'
+    $env:DAW_UPDATE_SHA256 = (Get-FileHash -LiteralPath $asset).Hash
+    Reject { Invoke-AgentUpdate } 'publisher'
+    Assert ([IO.Directory]::GetFileSystemEntries($localData).Count -eq 0)
+    New-Package -Cli 'collision'
+    $env:DAW_UPDATE_SHA256 = (Get-FileHash -LiteralPath $asset).Hash
+    Reject { Invoke-AgentUpdate } 'Move'
+    Assert ([IO.File]::ReadAllText("$target/foreign") -ceq 'mine')
+    New-Package
+    $env:DAW_UPDATE_SHA256 = (Get-FileHash -LiteralPath $asset).Hash
+    Reject { Invoke-AgentUpdate } 'already exists'
+    Assert ([IO.File]::ReadAllText("$target/foreign") -ceq 'mine')
+    [IO.File]::Delete("$target/foreign")
+    [IO.Directory]::Delete($target)
+    Assert-Events
+
+    $failLaunch = $true
+    New-Package
+    $env:DAW_UPDATE_SHA256 = (Get-FileHash -LiteralPath $asset).Hash
+    Reject { Invoke-AgentUpdate } 'Test relaunch failure'
+    Assert-Events 'gui'
+    Assert ([IO.Directory]::GetFileSystemEntries($localData).Count -eq 0)
+    $editOnLaunch = $true
+    New-Package
+    $env:DAW_UPDATE_SHA256 = (Get-FileHash -LiteralPath $asset).Hash
+    Reject { Invoke-AgentUpdate } 'contents'
+    Assert-Events 'gui'
+    Assert ([IO.File]::ReadAllText("$target/project.cdz") -ceq 'mine')
+    [IO.Directory]::Move($target, [IO.Path]::Combine($root, 'preserved'))
+    $editOnLaunch = $false
+    $failLaunch = $false
+
+    # The editor can also be started through the GUI subcommand.
+    $env:DAW_UPDATE_EXE = [IO.Path]::Combine($source, 'agent-daw.exe')
+    New-Package
     $env:DAW_UPDATE_SHA256 = (Get-FileHash -LiteralPath $asset).Hash
     Invoke-AgentUpdate
-    Assert ($flags.Contains('/CURRENTUSER') -and $flags.Contains('/SILENT') -and $flags.Contains('/RELAUNCH=1'))
-    Start-Setup $asset '/ALLUSERS' $false
-    Assert ($flags.Contains('/ALLUSERS') -and !$flags.Contains('/RELAUNCH'))
+    Assert-Events 'gui'
+    $personalReceipt = Read-AgentReceipt $target $shortcut
+    Assert ($personalReceipt -and !$personalReceipt.AddedPath -and $personalReceipt.Shortcut -ceq $shortcut)
+    Assert ([IO.File]::ReadAllText($editor) -ceq 'old')
+    Assert ([IO.File]::ReadAllText($env:DAW_UPDATE_EXE) -ceq 'old')
+    Assert ([IO.File]::ReadAllText("$source/project.cdz") -ceq 'mine')
+    Assert ([IO.Directory]::GetFileSystemEntries($source).Count -eq 3)
+
+    # A future ordinary update must recognize this receipt, without claiming PATH.
+    $env:DAW_UPDATE_EXE = [IO.Path]::Combine($target, 'agent-daw-gui.exe')
+    $env:DAW_UPDATE_PERSONAL = '0'
+    $env:DAW_UPDATE_REOPEN = ''
+    $launchArgs = ''
+    New-Package -Gui 'next GUI'
+    $env:DAW_UPDATE_SHA256 = (Get-FileHash -LiteralPath $asset).Hash
+    Invoke-AgentUpdate
+    Assert-Events 'gui'
+    Assert (!(Read-AgentReceipt $target $shortcut).AddedPath)
+    Assert ([IO.File]::ReadAllText($env:DAW_UPDATE_EXE) -ceq 'next GUI')
+    Assert ([IO.Directory]::GetFileSystemEntries($localData).Count -eq 1)
+    Assert ([IO.File]::ReadAllText("$download/foreign") -ceq 'mine')
+    Assert ([IO.File]::ReadAllText($project) -ceq 'saved project')
     Write-Host 'Windows update checks passed'
 } finally {
     if ([IO.Directory]::Exists($root)) { [IO.Directory]::Delete($root, $true) }

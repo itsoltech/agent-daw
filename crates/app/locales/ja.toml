@@ -2471,6 +2471,8 @@
 "Open the verified disk image and drag Agent DAW to Applications." = "検証済みのディスクイメージを開き、Agent DAW を「アプリケーション」にドラッグしてください。"
 "Included automatically (no project content, file paths or API keys):" = "自動で含まれる内容 (プロジェクトの内容、ファイルパス、API キーは含みません):"
 "Install and restart" = "インストールして再起動"
+"Install Agent DAW at {path} and restart with the new copy? The original stays in place." = "Agent DAW を {path} にインストールし、新しいコピーで再起動しますか？ 元のアプリは現在の場所に残ります。"
+"Install for me and restart" = "自分用にインストールして再起動"
 "Later" = "後で"
 "Open the download page" = "ダウンロードページを開く"
 "Copy report" = "レポートをコピー"

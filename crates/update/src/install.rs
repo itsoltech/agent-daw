@@ -68,6 +68,8 @@ pub enum InstallKind {
 	AppImage {
 		file: PathBuf,
 	},
+	/// Editor-only offer of a fresh AppImage under ~/Applications.
+	LinuxPersonal,
 	/// The Linux tar.gz unpacked by `install.sh` in this folder: swapped for the new one.
 	Folder {
 		dir: PathBuf,
@@ -78,11 +80,13 @@ pub enum InstallKind {
 	WindowsZip {
 		dir: PathBuf,
 	},
-	/// macOS, this writable `.app` bundle: replaced from the new disk image.
+	/// Editor-only offer of a fresh portable ZIP under LocalAppData.
+	WindowsPersonal,
+	/// macOS, a bundle whose containing directory is writable.
 	MacApp {
 		bundle: PathBuf,
 	},
-	/// macOS, a bundle that cannot be replaced: the new disk image is opened.
+	/// macOS, a read-only location. The editor can offer a personal copy.
 	MacDmg,
 	Manual(ManualReason),
 }
@@ -97,10 +101,10 @@ impl InstallKind {
 	/// The release asset this install needs, for release version `version` (no `v`).
 	pub fn asset_name(&self, version: &str) -> Option<String> {
 		let suffix = match self {
-			Self::AppImage { .. } => "linux-x86_64.AppImage",
+			Self::AppImage { .. } | Self::LinuxPersonal => "linux-x86_64.AppImage",
 			Self::Folder { .. } => "linux-x86_64.tar.gz",
 			Self::WindowsInstaller => "windows-x86_64-setup.exe",
-			Self::WindowsZip { .. } => "windows-x86_64.zip",
+			Self::WindowsZip { .. } | Self::WindowsPersonal => "windows-x86_64.zip",
 			Self::MacApp { .. } | Self::MacDmg => "macos-universal.dmg",
 			Self::Manual(_) => return None,
 		};
@@ -111,7 +115,7 @@ impl InstallKind {
 /// File system questions [`detect`] asks (faked in tests).
 pub trait Probe {
 	fn exists(&self, path: &Path) -> bool;
-	/// Whether this user can create files in the folder `dir`.
+	/// Whether this user can stage an update in the folder `dir`.
 	fn writable(&self, dir: &Path) -> bool;
 }
 
@@ -123,6 +127,12 @@ impl Probe for RealProbe {
 	}
 
 	fn writable(&self, dir: &Path) -> bool {
+		// macOS ACLs can grant "add_file" and "add_subdirectory" separately.
+		#[cfg(target_os = "macos")]
+		{
+			crate::unix::staging_dir(dir).is_ok()
+		}
+		#[cfg(not(target_os = "macos"))]
 		tempfile::NamedTempFile::new_in(dir).is_ok()
 	}
 }
@@ -176,6 +186,42 @@ fn is_dev_build(exe: &Path) -> bool {
 			.skip(1)
 			.take(2)
 			.any(|a| a.file_name().is_some_and(|n| n == "target"))
+}
+
+/// The GUI can ask before creating a separate copy. A user-unpacked release
+/// has no trustworthy deletion inventory, so leave that folder intact.
+pub fn detect_for_editor(ctx: &Context, probe: &dyn Probe) -> InstallKind {
+	use InstallKind::*;
+	let kind = detect(ctx, probe);
+	if !matches!(
+		kind,
+		Manual(ManualReason::ReadOnly | ManualReason::Unmanaged)
+	) {
+		return kind;
+	}
+	let Some(dir) = ctx.exe.parent() else {
+		return kind;
+	};
+	if kind == Manual(ManualReason::Unmanaged) {
+		let binaries = match ctx.os {
+			Os::Linux => ["agent-daw", "agent-daw-gui"],
+			Os::Windows => ["agent-daw.exe", "agent-daw-gui.exe"],
+			_ => return kind,
+		};
+		if ctx.arch != "x86_64"
+			|| !binaries
+				.into_iter()
+				.chain(["LICENSE", "licenses/core-pack.json"])
+				.all(|name| probe.exists(&dir.join(name)))
+		{
+			return kind;
+		}
+	}
+	match ctx.os {
+		Os::Linux => LinuxPersonal,
+		Os::Windows => WindowsPersonal,
+		_ => kind,
+	}
 }
 
 pub fn detect(ctx: &Context, probe: &dyn Probe) -> InstallKind {
@@ -277,11 +323,10 @@ pub fn detect(ctx: &Context, probe: &dyn Probe) -> InstallKind {
 				.and_then(Path::parent)
 				.filter(|b| b.file_name().is_some_and(|e| e == "Agent DAW.app"));
 			match bundle {
-				Some(b) if probe.writable(b) && b.parent().is_some_and(|p| probe.writable(p)) => {
-					MacApp {
-						bundle: b.to_path_buf(),
-					}
-				}
+				// Exchange whole bundles. Never create probe files inside a signed app.
+				Some(b) if b.parent().is_some_and(|p| probe.writable(p)) => MacApp {
+					bundle: b.to_path_buf(),
+				},
 				Some(_) => MacDmg,
 				None => Manual(Unmanaged),
 			}
@@ -399,6 +444,44 @@ mod tests {
 	}
 
 	#[test]
+	fn only_the_editor_offers_a_separate_copy_for_unpacked_release_layouts() {
+		for (os, binaries, personal) in [
+			(
+				Os::Linux,
+				["agent-daw", "agent-daw-gui"],
+				InstallKind::LinuxPersonal,
+			),
+			(
+				Os::Windows,
+				["agent-daw.exe", "agent-daw-gui.exe"],
+				InstallKind::WindowsPersonal,
+			),
+		] {
+			let dir = Path::new("/home/u/extracted");
+			let c = ctx(os, dir.join(binaries[1]).to_str().unwrap());
+			let mut probe = Fake::default();
+			probe.files.extend(binaries.map(|name| dir.join(name)));
+			assert_eq!(
+				detect_for_editor(&c, &probe),
+				InstallKind::Manual(ManualReason::Unmanaged)
+			);
+			probe
+				.files
+				.extend(["LICENSE", "licenses/core-pack.json"].map(|name| dir.join(name)));
+			assert_eq!(detect_for_editor(&c, &probe), personal);
+			assert_eq!(
+				detect(&c, &probe),
+				InstallKind::Manual(ManualReason::Unmanaged)
+			);
+		}
+		let system = ctx(Os::Linux, "/usr/bin/agent-daw-gui");
+		assert_eq!(
+			detect_for_editor(&system, &Fake::default()),
+			InstallKind::Manual(ManualReason::PackageManager)
+		);
+	}
+
+	#[test]
 	fn appimage_wins_on_linux() {
 		let mut c = ctx(Os::Linux, "/tmp/.mount_cadXYZ/usr/bin/agent-daw-gui");
 		c.appimage = Some("/home/u/Apps/agent-daw.AppImage".into());
@@ -411,6 +494,10 @@ mod tests {
 		assert_eq!(
 			detect(&c, &fake(&[], &[])),
 			InstallKind::Manual(ManualReason::ReadOnly)
+		);
+		assert_eq!(
+			detect_for_editor(&c, &Fake::default()),
+			InstallKind::LinuxPersonal
 		);
 	}
 
@@ -431,6 +518,7 @@ mod tests {
 		probe.files.insert(dir.join("unins000.dat"));
 		assert_eq!(detect(&c, &probe), InstallKind::WindowsInstaller);
 		probe.files.insert(dir.join(".agent-daw-install.json"));
+		assert_eq!(detect_for_editor(&c, &probe), InstallKind::WindowsPersonal);
 		assert_eq!(
 			detect(&c, &probe),
 			InstallKind::Manual(ManualReason::ReadOnly)
@@ -448,15 +536,26 @@ mod tests {
 			"/Applications/Agent DAW.app/Contents/MacOS/agent-daw-gui",
 		);
 		assert_eq!(
-			detect(
-				&c,
-				&fake(&[], &["/Applications", "/Applications/Agent DAW.app"])
-			),
+			detect(&c, &fake(&[], &["/Applications"])),
 			InstallKind::MacApp {
 				bundle: "/Applications/Agent DAW.app".into()
 			}
 		);
 		assert_eq!(detect(&c, &fake(&[], &[])), InstallKind::MacDmg);
+		assert_eq!(
+			detect(
+				&ctx(
+					Os::MacOs,
+					"/Volumes/Agent DAW/Agent DAW.app/Contents/MacOS/agent-daw-gui"
+				),
+				&fake(&[], &["/Applications"]),
+			),
+			InstallKind::MacDmg
+		);
+		assert_eq!(
+			detect(&c, &fake(&[], &["/Applications/Agent DAW.app"])),
+			InstallKind::MacDmg
+		);
 		assert_eq!(
 			detect(
 				&ctx(Os::MacOs, "/opt/homebrew/bin/agent-daw"),

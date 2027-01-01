@@ -2472,6 +2472,8 @@
 "Open the verified disk image and drag Agent DAW to Applications." = "Откройте проверенный образ диска и перетащите Agent DAW в папку «Программы»."
 "Included automatically (no project content, file paths or API keys):" = "Добавляется автоматически (без содержимого проекта, путей к файлам и ключей API):"
 "Install and restart" = "Установить и перезапустить"
+"Install Agent DAW at {path} and restart with the new copy? The original stays in place." = "Установить Agent DAW по пути {path} и сразу запустить новую копию? Исходная копия останется на месте."
+"Install for me and restart" = "Установить для меня и перезапустить"
 "Later" = "Позже"
 "Open the download page" = "Открыть страницу загрузки"
 "Copy report" = "Скопировать отчёт"
