@@ -122,7 +122,8 @@ audio is decoded + resampled to the engine rate through `AudioCache::global()` a
 file leaves the zone silent with one warning naming track, device, file and key.
 
 `engine::factory::ensure_factory_samples` prepares one local factory folder on first use
-(`$CADENZA_FACTORY_SAMPLES` or `cadenza/samples/factory` under the OS data directory).
+(`$CADENZA_FACTORY_SAMPLES` or `cadenza/samples/factory` under the OS data directory,
+for example `$XDG_DATA_HOME/cadenza/samples/factory` on Linux).
 It renders versioned mono 48 kHz WAVs (drum_machine hits and a looped additive sine pad
 from C2 to C5) and copies the bundled FLACs. The Git checkout and release packages
 include 625 instrument recordings for the 34 Acoustic and six Guitar presets,
@@ -137,9 +138,15 @@ at its recorded MIDI key. Velocity layers and alternate takes have distinct file
 and share the same root. Reused kit files retain their drum mapping. `preset_zones`
 preserves velocity bounds, round-robin groups, gain, tuning and per-zone loop points.
 It checks the full map for missing files, including every layer and alternate, before
-replacing the current settings. `default_content(id)` starts a sampler with "Sine Pad" and a
-drum_sampler with "Synth Kit". `auto_zone(path)` and `detect_root` use the file name, then
-pitch detection, then C4 as a fallback.
+replacing the current settings.
+
+`default_content(id)` loads the first factory preset for each sample instrument.
+The defaults are "Sine Pad" for `sampler`, "Synth Kit" for `drum_sampler` and
+"Warm Keys" for `instrument_rack`. "Warm Keys" starts without sample zones.
+An empty Rack sample map leaves the other three layers playable. Only the sampler child
+receives the shared sample references. All four layers share one track's MIDI and inserts.
+`auto_zone(path)` and `detect_root` use the file name, then pitch detection, then
+C4 as a fallback.
 
 Freeze / bounce (phase 17, `engine::bounce`): `render_track(project, opts, track, &BounceScope::
 Track | Clips(ids), start, path)` renders a synthetic one-track project (the track at 0 dB,

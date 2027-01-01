@@ -103,7 +103,7 @@ pub(super) fn parameters(device: DeviceRef<'_>) -> impl Iterator<Item = Param<'_
                 default: p.default,
                 unit: if p.unit.is_empty() { "plain" } else { p.unit },
                 automatable: d.can_automate(p.id),
-                stepped: false,
+                stepped: cadenza_mcp::tools::devices::stepped(d.id, p.id),
             })
         })
         .chain(plugins.into_iter().flat_map(|d| {

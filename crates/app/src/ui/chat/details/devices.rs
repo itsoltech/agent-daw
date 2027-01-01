@@ -91,6 +91,7 @@ pub(super) fn fill(c: &mut Card, name: &str, a: &Value, r: &Value) -> bool {
 		}
 		"update_track" => {
 			c.text(tr("Name"), &a["name"]);
+			spec(c, tr("Instrument"), &a["instrument"]);
 			if a.get("color") == Some(&Value::Null) {
 				c.field(tr("Colour"), tr("None"));
 			} else {

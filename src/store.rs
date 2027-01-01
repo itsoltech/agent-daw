@@ -137,6 +137,7 @@ pub async fn execute(home: &Path, r: &Request, position: &mut (u64, u64)) -> Res
     let cmd = args.first().context("missing command")?.as_str();
     let sub = args.get(1).map_or("", String::as_str);
     let knowledge_lookup = cmd == "tool" && matches!(sub, "knowledge_search" | "knowledge_get");
+    let device_lookup = cmd == "tool" && matches!(sub, "list_devices" | "get_device_info");
     let delivery = cmd == "tool" && matches!(sub, "analyze_album" | "preview_codec");
     let mut conn = connect(home)?;
     // Take the writer slot BEFORE reading a revision to edit. Pure queries can
@@ -144,6 +145,7 @@ pub async fn execute(home: &Path, r: &Request, position: &mut (u64, u64)) -> Res
     let reader = r.id.is_none()
         && (matches!(cmd, "snapshot" | "diff" | "history" | "tools")
             || knowledge_lookup
+            || device_lookup
             || (cmd == "humanize" && matches!(sub, "preview" | "compare" | "profiles"))
             || (cmd == "project" && sub == "list"));
     let tx = conn.transaction_with_behavior(if reader {
@@ -181,6 +183,7 @@ pub async fn execute(home: &Path, r: &Request, position: &mut (u64, u64)) -> Res
     let fresh = cmd == "project" && matches!(sub, "new" | "open" | "restore");
     let available_without_project = matches!(cmd, "devices" | "tools")
         || knowledge_lookup
+        || device_lookup
         || delivery
         || (cmd == "plugin" && matches!(sub, "scan" | "list"))
         || (cmd == "project" && sub == "list")

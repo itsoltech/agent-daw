@@ -55,7 +55,10 @@ pub struct BodyCx<'a> {
 
 /// Whether the device's dock body has the on-screen keyboard (A–K play it).
 fn plays_keys(id: &str) -> bool {
-	matches!(id, "poly_synth" | "electric_piano")
+	matches!(
+		id,
+		"poly_synth" | "electric_piano" | "hybrid_synth" | "instrument_rack"
+	)
 }
 
 /// The arrow keys pressed this frame (consumed): ← → as `h`, ↑ ↓ as `v` (±1), with
@@ -167,6 +170,11 @@ impl DeviceEditorUi {
 		popped: bool,
 	) {
 		let full = ui.available_rect_before_wrap();
+		if self.instrument.designer_hit.is_some_and(|(r, _)| {
+			Some(r) != target || !ui.input(|i| i.focused && i.pointer.primary_down())
+		}) {
+			self.instrument.release_designer(state);
+		}
 		ui.allocate_rect(full, Sense::hover());
 		ui.painter().rect_filled(full, 0.0, theme::BG_DEEP);
 		self.header_rect = None;
@@ -248,6 +256,20 @@ impl DeviceEditorUi {
 			self.synth.release(state);
 		}
 		match cx.info.id {
+			"hybrid_synth" | "instrument_rack" | "drum_designer" | "vintage" => {
+				if cx.info.id != "instrument_rack" {
+					self.instrument.zones.release(state);
+					self.instrument.clear();
+				}
+				let keys = plays_keys(cx.info.id).then_some(&mut self.synth);
+				crate::ui::devices::sound_design::body(
+					ui,
+					state,
+					cx,
+					keys,
+					Some(&mut self.instrument),
+				);
+			}
 			"sampler" => self.instrument.sampler_body(ui, state, cx),
 			"drum_sampler" => self.instrument.drum_body(ui, state, cx),
 			"eq" => {
@@ -352,7 +374,7 @@ impl DeviceEditorUi {
 			});
 		}
 		match id.as_deref() {
-			Some("poly_synth" | "electric_piano") => self.synth.shortcuts(ctx, state, r),
+			Some(id) if plays_keys(id) => self.synth.shortcuts(ctx, state, r),
 			Some("drum_machine") => crate::ui::devices::drum_machine::shortcuts(ctx, state, r),
 			Some("drum_sampler") => crate::ui::devices::drum_sampler::shortcuts(
 				ctx,
@@ -369,6 +391,9 @@ impl DeviceEditorUi {
 			_ => {}
 		}
 		// ↑ ↓ the editors above left alone: the control touched last, else the main one.
+		if let Some(id) = id.as_deref() {
+			crate::ui::devices::sound_design::shortcuts(ctx, state, r, id);
+		}
 		let keys = arrows(ctx);
 		if keys.v != 0
 			&& let Some(id) = id.as_deref()
@@ -713,55 +738,63 @@ impl DeviceEditorUi {
 			} else {
 				tr("Presets")
 			});
-		egui::Popup::menu(&resp).show(|ui| {
-			ui.set_min_width(width.max(180.0));
-			if list.is_empty() {
-				ui.label(
-					egui::RichText::new(tr("No presets yet: Save stores the current settings"))
-						.color(theme::TEXT_FAINT),
-				);
-			}
-			for (user, title) in [(false, tr("Factory")), (true, tr("User"))] {
-				let entries: Vec<&PresetEntry> = list.iter().filter(|e| e.user == user).collect();
-				if entries.is_empty() {
-					continue;
+		egui::Popup::menu(&resp)
+			.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+			.show(|ui| {
+				ui.set_min_width(width.max(180.0));
+				if list.is_empty() {
+					ui.label(
+						egui::RichText::new(tr("No presets yet: Save stores the current settings"))
+							.color(theme::TEXT_FAINT),
+					);
 				}
-				ui.label(
-					egui::RichText::new(title)
-						.font(theme::small())
-						.color(theme::TEXT_FAINT),
-				);
-				let current = |e: &PresetEntry| {
-					status.name.as_deref() == Some(&e.name) && status.user == e.user
-				};
-				let mut pick = |ui: &mut Ui, e: &PresetEntry| {
-					let mut b = ui.selectable_label(current(e), &e.name);
-					if !e.description.is_empty() {
-						b = b.on_hover_text(&e.description);
-					}
-					if b.clicked() {
-						state.load_device_preset(r, e);
-						ui.close();
-					}
-				};
-				for (category, group) in device::preset_groups(&entries) {
-					if category.is_empty() {
-						for e in group {
-							pick(ui, e);
-						}
+				for (user, title) in [(false, tr("Factory")), (true, tr("User"))] {
+					let entries: Vec<&PresetEntry> =
+						list.iter().filter(|e| e.user == user).collect();
+					if entries.is_empty() {
 						continue;
 					}
-					let on = group.iter().any(|e| current(e));
-					let title = format!("{}{}", tr_str(category), if on { "  ●" } else { "" });
-					ui.menu_button(title, |ui| {
-						ui.set_min_width(200.0);
-						for e in group {
-							pick(ui, e);
+					ui.label(
+						egui::RichText::new(title)
+							.font(theme::small())
+							.color(theme::TEXT_FAINT),
+					);
+					let current = |e: &PresetEntry| {
+						status.name.as_deref() == Some(&e.name) && status.user == e.user
+					};
+					let mut pick = |ui: &mut Ui, e: &PresetEntry| {
+						ui.horizontal(|ui| {
+							if !e.user {
+								super::browser::preview_button(ui, state, r, &e.name);
+							}
+							let mut b = ui.selectable_label(current(e), &e.name);
+							if !e.description.is_empty() {
+								b = b.on_hover_text(&e.description);
+							}
+							if b.clicked() {
+								state.load_device_preset(r, e);
+								ui.close();
+							}
+						});
+					};
+					for (category, group) in device::preset_groups(&entries) {
+						if category.is_empty() {
+							for e in group {
+								pick(ui, e);
+							}
+							continue;
 						}
-					});
+						let on = group.iter().any(|e| current(e));
+						let title = format!("{}{}", tr_str(category), if on { "  ●" } else { "" });
+						ui.menu_button(title, |ui| {
+							ui.set_min_width(200.0);
+							for e in group {
+								pick(ui, e);
+							}
+						});
+					}
 				}
-			}
-		});
+			});
 	}
 
 	fn open_save(&mut self, r: DeviceRef, status: &PresetStatus) {

@@ -670,6 +670,9 @@ impl AppState {
 	}
 
 	pub(crate) fn producer_follow_up(&mut self, status: RequestStatus) {
+		if std::mem::take(&mut self.ai.preset_saved) {
+			self.device_presets = None;
+		}
 		self.producer_changed();
 		if self.ai.storage.unsaved {
 			return;

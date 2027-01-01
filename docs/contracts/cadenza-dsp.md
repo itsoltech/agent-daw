@@ -72,13 +72,18 @@ names every GM note 35-81. `engine/tests/drum_kits.rs`: every sample credited/us
 kit's genre groove -16..-10 LUFS momentary (or peak-limited) and <= -1 dBTP; `CADENZA_KIT_AUDITION_DIR
 ... --ignored audition_kits` writes WAVs.
 Other built-ins (`presets/instruments.rs`, `presets/effects.rs`): `drum_machine` 15 (genre
-`KIT_CATEGORIES`), `electric_piano` 13. Effects have ungrouped presets and built-in Guitar banks.
+`KIT_CATEGORIES`), `electric_piano` 13. The effect preset counts include the Guitar banks
+on `compressor` (16 total), `reverb` (15), `delay` (14), `chorus` (13) and `saturator` (12).
+The remaining presets on those effects are ungrouped, as are the presets on `eq` (16),
+`gain` (11), `pitch_correct` (10), `limiter` (8), `guitar_amp` (7) and `wah` (6).
 `guitar_amp` uses 4× oversampling and reports 12 samples of fixed latency, including the dry path.
 `wah` uses a manual pedal, a stereo-linked envelope or an LFO with no added latency.
-`sampler` has 13 presets in `SYNTH_CATEGORIES` (sine multisample, the 808 kit samples mapped
-chromatically from F1, a reversed crash FX) plus 34 Acoustic and six Guitar presets
-(`presets/recordings.rs`, 625 bundled FLACs). The [recorded MIDI ranges](../mixer.md#instrumenty-akustyczne)
-describe the source pitches. `keymap` assigns keys 0–127 to the nearest recorded root,
+
+`sampler` has 53 presets in total. The 13 presets in `SYNTH_CATEGORIES` use a sine
+multisample, 808 kit samples mapped chromatically from F1 or a reversed crash.
+The 34 Acoustic and six Guitar presets in `presets/recordings.rs` use 625 bundled
+FLACs. The [recorded MIDI ranges](../mixer.md#instrumenty-akustyczne) describe the
+source pitches. `keymap` assigns keys 0–127 to the nearest recorded root,
 with ties going to the lower root. All layers and takes of a root share its key range.
 
 `articulated` assigns inclusive velocity bounds. Grand Piano switches to Medium at
@@ -89,9 +94,27 @@ group. Timpani shares the root's counter across its two velocity layers and pick
 one of the two matching takes in the active layer. These six presets play without
 loops. Pipe Organ, sustained bowed strings, woodwinds and sustained brass use
 forward loops with crossfades. A zone can supply its own loop points and crossfade.
-The dsp test checks every preset (known params in range,
-valid category, unique names, >= 6 per device). `engine/tests/builtin_presets.rs` checks
-audibility and a peak of at most -1 dBTP, including the bundled Acoustic and Guitar presets.
+
+Native sound design adds four independent IDs. Existing instrument IDs keep their own
+processors and preset maps. `drum_designer` has 7 kits, plays GM 35–81, and publishes 8
+group triggers followed by one per note in ascending order. `seed` and `variation` affect
+the strike and never the event offset. `hybrid_synth` has 14 patches and 16 voices.
+`vintage` has 9 patches with tape, vinyl and sampler modes. A zero mix preserves dry
+samples. Noise and crackle default to zero. Processing uses prepared buffers.
+
+`instrument_rack` has 7 patches and four fixed children with `synth_`, `ep_`, `sample_`
+and `drum_` prefixes. It accepts a sampler zone map. Each macro adds two independently
+ranged offsets in percent of the destinations' spans. Sum before clamping. Read stable
+codes from `instruments::instrument_rack::macro_targets()`. Code zero disables a route.
+Each layer has 128 consecutive codes with its first 32 reserved for strip controls.
+Append new controls without reordering. No route can point back to a macro.
+
+The DSP tests check parameter IDs and ranges, valid categories, unique preset names
+and at least six presets per device. `engine/tests/builtin_presets.rs` checks that
+the presets are audible and peak at or below -1 dBTP, including the Acoustic and Guitar
+recordings. It tests effects on an electric piano part and verifies the recorded
+velocity transitions for both pianos and Timpani.
+
 Wavetables (T35, `util::wavetable`): poly_synth `oscN_wave` 4 = Wavetable (appended choice; defaults
 bit-identical; `wavetable_params_leave_the_classic_waves_bit_identical` checks table/position never touch the other waves) with `oscN_table`
 (Basic sine→tri→saw→square, PWM, Formant vowels, Harmonics sweep, Digital sync/crush) and

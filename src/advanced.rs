@@ -21,6 +21,7 @@ fn available(name: &str) -> bool {
             | "remove_send"
             | "list_presets"
             | "load_preset"
+            | "save_preset"
             | "capture_plugin_state"
             | "set_sidechain"
             | "set_midi_input"
@@ -114,7 +115,9 @@ fn production_refs(ctx: &Context, name: &str, payload: &mut Value) -> Result<()>
         Ok(())
     };
     match name {
-        "analyze_alignment" | "analyze_distortion" | "set_modulators" => {
+        "analyze_alignment" | "analyze_distortion" | "set_modulators" | "list_presets"
+        | "load_preset" | "save_preset" | "set_device_params" | "set_bypass" | "load_sample"
+        | "set_zone" | "set_pad" | "update_track" | "insert_device" => {
             for key in [
                 "track_id",
                 "reference_track_id",
@@ -125,8 +128,10 @@ fn production_refs(ctx: &Context, name: &str, payload: &mut Value) -> Result<()>
                     expand(v, "track")?;
                 }
             }
-            if let Some(v) = payload.get_mut("device_id") {
-                expand(v, "device")?;
+            for key in ["device_id", "replace_device_id"] {
+                if let Some(v) = payload.get_mut(key) {
+                    expand(v, "device")?;
+                }
             }
         }
         "analyze_harmony" | "map_stress" | "locate_words" | "edit_breaths" => {

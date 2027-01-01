@@ -559,6 +559,17 @@ pub fn check_param_range(
 			max: p.max,
 		});
 	}
+	if info.id == "instrument_rack"
+		&& param.starts_with("macro")
+		&& param.contains("_target")
+		&& value != 0.0
+		&& !cadenza_dsp::instruments::instrument_rack::macro_targets()
+			.any(|(code, _)| value == code as f32)
+	{
+		return Err(McpError::Invalid(format!(
+			"Unknown Rack destination {value} for {param}. Use 0 for off or the destination's macro_target_code from get_device_info."
+		)));
+	}
 	Ok(())
 }
 

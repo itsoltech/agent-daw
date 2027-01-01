@@ -31,14 +31,15 @@ pub enum ChatProvider {
 pub struct ChatArgs {
 	/// Project to work on (.cdz)
 	pub project: PathBuf,
-	/// What to do, e.g. "add a bridge after the second chorus"
+	/// What to do, e.g. "Add Warm Keys on Instrument Rack and Gentle Tape on Vintage".
+	/// For read-only guidance start with "/advice", e.g. "/advice How can I keep the piano clear of a rap vocal?"
 	pub request: String,
 	#[command(flatten)]
 	pub ai: ProviderArgs,
 	/// Write the result to this file instead of saving the project in place
 	#[arg(short, long)]
 	pub out: Option<PathBuf>,
-	/// Do not save the result
+	/// Skip the final project save. Use /advice to prevent edits and preset writes.
 	#[arg(long, conflicts_with = "out")]
 	pub no_save: bool,
 }

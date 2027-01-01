@@ -1450,7 +1450,8 @@ fn device_body(ui: &mut Ui, state: &mut AppState, r: DeviceRef) -> bool {
 		return true;
 	}
 	if let Some(
-		id @ ("poly_synth" | "electric_piano" | "drum_machine" | "drum_sampler" | "sampler"),
+		id @ ("poly_synth" | "electric_piano" | "drum_machine" | "drum_sampler" | "sampler"
+		| "instrument_rack" | "drum_designer" | "hybrid_synth" | "vintage"),
 	) = d.builtin_id()
 	{
 		compact_instrument(ui, state, r, id);
@@ -1784,6 +1785,7 @@ fn compact_instrument(ui: &mut Ui, state: &mut AppState, r: DeviceRef, id: &str)
 		"drum_machine" => drum_machine::compact_height(width),
 		"drum_sampler" => drum_sampler::compact_height(width),
 		"sampler" => sampler::compact_height(width),
+		"instrument_rack" | "hybrid_synth" | "drum_designer" | "vintage" => 460.0,
 		_ => poly_synth::compact_height(width, poly_synth::wavetable_count(state, r)),
 	};
 	let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
@@ -1811,6 +1813,9 @@ fn compact_instrument(ui: &mut Ui, state: &mut AppState, r: DeviceRef, id: &str)
 	};
 	match id {
 		"electric_piano" => electric_piano::electric_piano_body(ui, state, &cx, None),
+		"instrument_rack" | "hybrid_synth" | "drum_designer" | "vintage" => {
+			crate::ui::devices::sound_design::body(ui, state, &cx, None, None)
+		}
 		"drum_machine" => drum_machine::drum_machine_body(ui, state, &cx),
 		"drum_sampler" => {
 			let mut hits = drum_sampler::PadHits::default();

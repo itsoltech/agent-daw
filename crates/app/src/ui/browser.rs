@@ -145,7 +145,7 @@ impl BrowserUi {
 			.filter(|i| i.matches(&self.query))
 			.cloned()
 			.collect();
-		let presets_height = 150.0;
+		let presets_height = (ui.available_height() * 0.32).clamp(150.0, 280.0);
 		egui::ScrollArea::vertical()
 			.id_salt("browser-list")
 			.max_height((ui.available_height() - presets_height).max(80.0))
@@ -235,7 +235,7 @@ fn item_row(ui: &mut Ui, state: &mut AppState, item: &BrowserItem) {
 	let name_font = egui::FontId::proportional(12.0);
 	let mut elided = false;
 	let response = ui
-		.dnd_drag_source(id, Payload::Device(item.clone()), |ui| {
+		.scope(|ui| {
 			let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 24.0), Sense::hover());
 			let p = ui.painter();
 			let badge = egui::Rect::from_min_size(
@@ -291,7 +291,7 @@ fn item_row(ui: &mut Ui, state: &mut AppState, item: &BrowserItem) {
 		String::new()
 	};
 	let response = ui
-		.interact(response.rect, id.with("click"), Sense::click())
+		.interact(response.rect, id, Sense::click_and_drag())
 		.on_hover_text(format!(
 			"{name_line}{}\n\n{}",
 			item.description,
@@ -306,6 +306,16 @@ fn item_row(ui: &mut Ui, state: &mut AppState, item: &BrowserItem) {
 				),
 			}
 		));
+	response.widget_info(|| {
+		egui::WidgetInfo::labeled(
+			egui::WidgetType::Button,
+			ui.is_enabled(),
+			trf("Browser {name}", &[("name", &item.name)]),
+		)
+	});
+	if response.drag_started_by(egui::PointerButton::Primary) {
+		egui::DragAndDrop::set_payload(ui.ctx(), Payload::Device(item.clone()));
+	}
 	if response.hovered() {
 		ui.painter().rect_filled(
 			response.rect,
@@ -356,6 +366,66 @@ fn initials(name: &str) -> String {
 	letters.to_uppercase()
 }
 
+/// Listen before committing a patch. The adjacent name still loads or drags it.
+pub(super) fn preview_button(
+	ui: &mut Ui,
+	state: &mut AppState,
+	r: crate::state::selection::DeviceRef,
+	name: &str,
+) {
+	let active = state.auditioning_preset(r, name);
+	let title = format!(
+		"{} · {name}",
+		if active { tr("Stop") } else { tr("Preview") }
+	);
+	let enabled = !state.is_playing() && !state.play_intent();
+	let (rect, resp) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), Sense::click());
+	resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, &title));
+	let color = if active {
+		theme::PLAYING
+	} else if !enabled {
+		theme::TEXT_FAINT
+	} else if resp.hovered() {
+		theme::ACCENT_TEXT
+	} else {
+		theme::TEXT_DIM
+	};
+	ui.painter().rect_filled(
+		rect,
+		theme::RADIUS,
+		if resp.hovered() {
+			theme::BG_HOVER
+		} else {
+			theme::BG_WIDGET
+		},
+	);
+	let c = rect.center();
+	if active {
+		ui.painter().rect_filled(rect.shrink(6.0), 1.0, color);
+	} else {
+		ui.painter().add(egui::Shape::convex_polygon(
+			vec![
+				c + egui::vec2(-3.0, -5.0),
+				c + egui::vec2(5.0, 0.0),
+				c + egui::vec2(-3.0, 5.0),
+			],
+			color,
+			egui::Stroke::NONE,
+		));
+	}
+	if resp
+		.on_hover_text(if enabled {
+			title
+		} else {
+			tr("Stop playback to preview").to_owned()
+		})
+		.clicked()
+		&& enabled
+	{
+		state.audition_preset(r, name);
+	}
+}
+
 /// Factory presets of the selected built-in device.
 fn presets(ui: &mut Ui, state: &mut AppState) {
 	let device_name = state
@@ -393,7 +463,7 @@ fn presets(ui: &mut Ui, state: &mut AppState) {
 	let loaded = state.preset_status(r).name;
 	let filter_id = Id::new(("preset-filter", &id));
 	let mut filter: String = ui.data(|d| d.get_temp(filter_id)).unwrap_or_default();
-	if list.len() > 12 {
+	if list.len() > 5 {
 		ui.add(
 			egui::TextEdit::singleline(&mut filter)
 				.hint_text(tr("Search presets"))
@@ -424,36 +494,47 @@ fn presets(ui: &mut Ui, state: &mut AppState) {
 				);
 			}
 			let mut row = |ui: &mut Ui, preset: &'static cadenza_dsp::FactoryPreset| {
-				let payload = Payload::Preset {
-					device: id.clone(),
-					preset,
-				};
-				let drag_id = Id::new(("preset", &id, preset.name));
-				let current = loaded.as_deref() == Some(preset.name);
-				let resp = ui
-					.dnd_drag_source(drag_id, payload, |ui| {
-						let text = RichText::new(preset.name).color(if current {
-							theme::ACCENT
-						} else {
-							theme::TEXT
-						});
-						ui.add(egui::Label::new(text).selectable(false))
-					})
-					.response;
-				let resp = ui
-					.interact(resp.rect, drag_id.with("click"), Sense::click())
-					.on_hover_text(format!(
-						"{}\n\n{}",
-						preset.description,
-						tr("Click to load (undoable), or drag onto another track or device.")
-					));
-				if resp.hovered() {
-					ui.painter()
-						.rect_filled(resp.rect, 2.0, theme::BG_HOVER.gamma_multiply(0.5));
-				}
-				if resp.clicked() {
-					state.load_factory_preset(r, preset);
-				}
+				ui.horizontal(|ui| {
+					preview_button(ui, state, r, preset.name);
+					let current = loaded.as_deref() == Some(preset.name);
+					let text = RichText::new(preset.name).color(if current {
+						theme::ACCENT
+					} else {
+						theme::TEXT
+					});
+					// A drag-only source begins on mouse-down. In the overlay this
+					// also drops an ordinary click onto the mixer behind the list.
+					let resp = ui
+						.add(
+							egui::Label::new(text)
+								.selectable(false)
+								.sense(Sense::click_and_drag()),
+						)
+						.on_hover_text(format!(
+							"{}\n\n{}",
+							preset.description,
+							tr("Click to load (undoable), or drag onto another track or device.")
+						));
+					if resp.drag_started_by(egui::PointerButton::Primary) {
+						egui::DragAndDrop::set_payload(
+							ui.ctx(),
+							Payload::Preset {
+								device: id.clone(),
+								preset,
+							},
+						);
+					}
+					if resp.hovered() {
+						ui.painter().rect_filled(
+							resp.rect,
+							2.0,
+							theme::BG_HOVER.gamma_multiply(0.5),
+						);
+					}
+					if resp.clicked() {
+						state.load_factory_preset(r, preset);
+					}
+				});
 			};
 			// A guitar bank can coexist with the effect's original ungrouped presets.
 			for category in cadenza_dsp::PRESET_CATEGORIES {
@@ -464,7 +545,7 @@ fn presets(ui: &mut Ui, state: &mut AppState) {
 				let holds_loaded = group.iter().any(|p| loaded.as_deref() == Some(p.name));
 				egui::CollapsingHeader::new(format!("{} · {}", tr_str(category), group.len()))
 					.id_salt(("preset-category", &id, category))
-					.default_open(holds_loaded)
+					.default_open(holds_loaded || list.len() <= 12)
 					.open((!words.is_empty()).then_some(true))
 					.show(ui, |ui| {
 						for preset in group {

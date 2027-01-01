@@ -1831,6 +1831,76 @@
       "keywords": "reference energy contrast arrangement local audio video comparison section timeline transition low mid bands attack density pauses tempo meter observations hypotheses"
     },
     {
+      "id": "G046",
+      "kind": "guide",
+      "title": "Warm piano with quiet electric keys and tape movement",
+      "area": "Sound design",
+      "review": "Listen to the start of each word and the space after the chord. A second attack can compete even when the average level is low.",
+      "body": "Take two bars with a busy phrase and a gap. On one instrument_rack try Warm Keys. Solo the synth layer to hear its attack, then bring in the electric layer from silence. Stop when removing it makes the chord feel smaller. Keep both layers on the original clip. Check the lowest voicing in mono.\n\nFor a second version keep the part fixed. Add vintage after the Rack and try Gentle Tape. Leave noise and crackle at zero. Compare a held chord and a short answer at matched playback loudness. Reduce wow if the bass and keys seem out of tune. If the words become harder to follow, shorten the competing tail or try the first version. See G041 for a separate arrangement test.\n\nKeep the chosen device settings editable. A Rack preset stores the layers. A shared track insert has its own preset. Keep the project for the complete chain and its automation.",
+      "source": "Listening guide G046",
+      "keywords": "warm piano tape layered keys rap gentle wobble electric felt drift vocal space accompaniment"
+    },
+    {
+      "id": "G047",
+      "kind": "guide",
+      "title": "Drum Designer ghost notes and changing strikes",
+      "area": "Sound design",
+      "review": "Repeat from the same start. Listen for a different contact sound on soft hits and a stable pulse through the accents.",
+      "body": "Use one drum_designer on a MIDI track. Try Warm Break. In a fresh bar play kick on 1 and 3, snare on 2 and 4 and a quiet snare a sixteenth before 4. Alternate soft and firm eighths on the closed hat. Let an open hat on the final offbeat meet a closed hat on the next downbeat.\n\nKeep note offsets fixed. Compare two passes with the same seed. Raise variation a little and check the soft hit against the backbeat. Reduce stick or wires if the quiet hit sounds like a second accent. Tune the kick shell against the head, then shorten decay until the next low note is distinct. Add room last. Compare the dry loop and full beat at matched loudness. Restore the dry setting if the choke loses definition. Use G002 for a separate accent test.",
+      "source": "Listening guide G047",
+      "keywords": "drum designer ghost notes seeded variation snare wires kick shell membrane stick metallic cymbals damping boom bap"
+    },
+    {
+      "id": "G048",
+      "kind": "guide",
+      "title": "Layer bass with a repeatable sub phase",
+      "area": "Sound design",
+      "review": "Check repeated attacks at several pitches. One phase setting can improve the first note and weaken the next.",
+      "body": "Start with Layer Bass on instrument_rack. Solo the lowest layer. Hold its phase reset on, drift at zero and the low image centered. Listen to four evenly spaced notes, then one connected pair. Raise the upper layer only until pitch is clear on a small speaker.\n\nTest synth_sub_phase at 0 and 90 degrees with the same velocities. Check the combined sound against the kick in mono. Compare attacks and the sustained level separately. If the low end varies, try reducing overlap with the upper layer using its low cut. Leave MIDI timing intact. Restore the previous phase if the change solves only one note. See G019 for a broader mono check.",
+      "source": "Listening guide G048",
+      "keywords": "layer bass sub phase reset mono stable start octave low end instrument rack"
+    },
+    {
+      "id": "G049",
+      "kind": "guide",
+      "title": "FM, additive partials and a plucked string resonator",
+      "area": "Sound design",
+      "review": "Check quiet and loud attacks separately. A short bright onset can carry the note while leaving the sustain soft.",
+      "body": "On hybrid_synth start with a quiet sine and audition one source at a time. For a mallet, add the FM carrier with a frequency ratio of 2. Try a short positive index envelope with low sustain. Reduce its depth if a hard strike rings above the melody.\n\nFor a steadier tail, isolate the additive bank and compare just the fundamental with a small third harmonic. For a plucked response, raise string and move the pluck towards the middle. Increase damping to shorten bright overtones. Try a little resonator for a separate body ring. Keep the amp decay long enough to hear the source. Compare a low note and a high chord at matched loudness. Keep only the sources that contribute a distinct part of the sound.",
+      "source": "Listening guide G049",
+      "keywords": "fm additive string resonator index envelope physical modeling mallet partials hammer damping"
+    },
+    {
+      "id": "G050",
+      "kind": "guide",
+      "title": "Vintage tape wow, vinyl crackle and sampler bit depth",
+      "area": "Sound design",
+      "review": "Match output level before deciding. Listen for softened attacks, unstable chords, folded high tones and unwanted sound in rests.",
+      "body": "Try vintage on a held chord followed by short percussion and a full beat of silence. In Tape mode start with noise and crackle off. Increase slow wow on the chord. Add fast flutter only if the held pitch still has a clear center. Compare bypass with the processed signal at the same perceived level.\n\nFor Vinyl try a little crackle in the gap and check the next attack. In Sampler mode lower the rate first, then compare bit depths at that rate. Ease back if high notes produce a second pitch. Blend with mix and trim output. Check mono and the full arrangement. Leave both noise controls at zero when rests must stay silent. Retain the clean version if the groove loses its leading edge.",
+      "source": "Listening guide G050",
+      "keywords": "vintage tape wow flutter vinyl crackle sampler bit depth sample rate saturation bandwidth dry wet"
+    },
+    {
+      "id": "G051",
+      "kind": "guide",
+      "title": "Rack sampler velocity split and ranged macro",
+      "area": "Sound design",
+      "review": "Play just above and below each boundary. Check note releases with the pedal held through a split change.",
+      "body": "In instrument_rack, play a short synth body and a sampled attack from one clip. Use licensed sample zones with a known root. Put alternate takes in one round-robin group. Check the sampler by itself before setting the layer velocity limits. Test the boundary on both sides. Overlapping ranges stack layers.\n\nChoose the sample fader as a macro target. Start with zero offset at one end and a small positive offset at the other. The offsets are percentages of the destination range. Use a second destination with reversed offsets to pull the body back. Test the middle as well as both ends before recording automation. Check the result in mono. If the attack disappears on soft notes, widen the velocity range.\n\nFor sharing, export the Rack with every authorized take. Reopen it in a fresh Rack and play both velocity ranges. Keep shared inserts and automation in the project.",
+      "source": "Listening guide G051",
+      "keywords": "rack sampler velocity split macro layers round robin keyboard zones attack body portable preset"
+    },
+    {
+      "id": "G052",
+      "kind": "guide",
+      "title": "Mono legato glide between connected notes",
+      "area": "Sound design",
+      "review": "Compare an overlap and a gap. The next fresh phrase should start on its own pitch.",
+      "body": "In hybrid_synth enable mono and legato. Try 80 ms of glide on a rising fourth. Hold the first key through the start of the second, release the upper key, then lift both. Play the same pitches with a gap. Listen for a connected slide, a return to the held note and a fresh attack after silence.\n\nSet glide to zero to isolate the envelope behavior. Disable legato to hear a new attack on overlaps. For a separate trial add a small downward pitch sweep with a fast decay. A sweep belongs to the note attack. Glide joins two pitches. Keep notes and velocity fixed when comparing. Shorten the slide if the next rhythmic accent loses its pitch center.",
+      "source": "Listening guide G052",
+      "keywords": "mono legato glide portamento pitch envelope slide overlapping notes last key priority hybrid synth"
+    },
+    {
       "id": "V001",
       "kind": "plugin",
       "title": "Blend two oscillator types",
@@ -2169,6 +2239,76 @@
       "body": "The project and both local reference versions are in 4/4 at 120 BPM. The hook starts at project beat 32, at 20 seconds in the audio and at 27 seconds in a video cut. Write separate ranges for two bars on each side. List the evidence needed to compare low and mid energy, attacks and rests. Give one hypothesis and a test. Leave unknowns blank and the project untouched.",
       "source": "Prompt exercise P114",
       "keywords": "producer chat reference energy contrast section local audio video timeline transition"
+    },
+    {
+      "id": "P115",
+      "kind": "prompt",
+      "title": "Compare two keyboard colors under a verse",
+      "area": "Producer chat",
+      "review": "Use G046. Protect the vocal timing. Describe which controls would change and save only the selected sound when asked.",
+      "body": "Build a warm piano with quiet electric keys underneath and leave room for a rap verse. Use my selected MIDI part. Give me a dry version and one with light tape movement. Keep the vocal and notes fixed. Tell me how to compare them before I choose a preset to save.",
+      "source": "Prompt exercise P115",
+      "keywords": "producer chat warm piano tape layered keys rap gentle wobble electric felt drift vocal space accompaniment"
+    },
+    {
+      "id": "P116",
+      "kind": "prompt",
+      "title": "Change the snare touch on one drum lane",
+      "area": "Producer chat",
+      "review": "Use G047. Compare the same MIDI and seed. Avoid any new groove offsets.",
+      "body": "My drum loop has quiet snare pickups and a loud backbeat. Suggest a drier body and less wire noise on one editable kit. Explain how to check the closed hat cuts the open one. Leave the project untouched.",
+      "source": "Prompt exercise P116",
+      "keywords": "producer chat drum designer ghost notes seeded variation snare wires kick shell membrane stick metallic cymbals damping boom bap"
+    },
+    {
+      "id": "P117",
+      "kind": "prompt",
+      "title": "Find a consistent sub attack",
+      "area": "Producer chat",
+      "review": "Use G048. Keep the upper layer, playback level and kick fixed while testing the sub.",
+      "body": "On a fresh Rack bass part, compare two starting phases across three pitches and one overlap. Propose a way to make the pitch clearer without widening the low end. Describe what would make you reject the change.",
+      "source": "Prompt exercise P117",
+      "keywords": "producer chat layer bass sub phase reset mono stable start octave low end instrument rack"
+    },
+    {
+      "id": "P118",
+      "kind": "prompt",
+      "title": "Make a short strike with a soft tail",
+      "area": "Producer chat",
+      "review": "Use G049. Use the same note length and velocity for the first comparison.",
+      "body": "Give me two editable mallet ideas in the hybrid synth. Compare a brief FM attack over additive partials with a damped string and a quiet resonator. Explain which envelope changes the brightness and which one ends the whole sound. Advice only.",
+      "source": "Prompt exercise P118",
+      "keywords": "producer chat fm additive string resonator index envelope physical modeling mallet partials hammer damping"
+    },
+    {
+      "id": "P119",
+      "kind": "prompt",
+      "title": "Choose between three forms of wear",
+      "area": "Producer chat",
+      "review": "Use G050. Separate pitch movement, bandwidth and background sound.",
+      "body": "Explain how to get a slight tape wobble, a worn vinyl texture and a reduced sampler rate from the same insert. Give one comparison at equal loudness for each. Keep the rests silent and make no edits.",
+      "source": "Prompt exercise P119",
+      "keywords": "producer chat vintage tape wow flutter vinyl crackle sampler bit depth sample rate saturation bandwidth dry wet"
+    },
+    {
+      "id": "P120",
+      "kind": "prompt",
+      "title": "Crossfade a sampled attack into a sustained body",
+      "area": "Producer chat",
+      "review": "Use G051. Verify each zone and lower the macro depth if the combined sound jumps in level.",
+      "body": "Plan a keyboard split with a quiet sampled attack above the midpoint of the velocity range. Show how one macro could trade attack for body. Include a pedal test and a checklist for sharing the preset. Do not edit.",
+      "source": "Prompt exercise P120",
+      "keywords": "producer chat rack sampler velocity split macro layers round robin keyboard zones attack body portable preset"
+    },
+    {
+      "id": "P121",
+      "kind": "prompt",
+      "title": "Distinguish a slide from an attack sweep",
+      "area": "Producer chat",
+      "review": "Use G052. Test overlap, return and a clean phrase start.",
+      "body": "Prepare a two-bar mono lead exercise on an empty track with one rising overlap and one separated pair. Keep the same pitches in both bars. Compare legato glide with a short pitch envelope. Explain which version needs a second key held.",
+      "source": "Prompt exercise P121",
+      "keywords": "producer chat mono legato glide portamento pitch envelope slide overlapping notes last key priority hybrid synth"
     }
   ]
 }

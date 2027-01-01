@@ -407,6 +407,12 @@ pub(super) fn inspect(ctx: &mut Context, args: &[String]) -> Result<Value> {
         )?;
         let mut row = json!({"id":id, "key":p.id, "name":p.name, "unit":p.unit, "value":value,
             "min":p.min, "max":p.max, "default":p.default,"automatable":p.automatable, "stepped":p.stepped});
+        if key == "builtin:instrument_rack"
+            && let Some(code) = cadenza_mcp::tools::devices::macro_target_code(p.id)
+        {
+            row["macro_target_code"] = json!(code);
+            write!(text, " macro_target_code={code}")?;
+        }
         if !p.module.is_empty() {
             row["module"] = json!(p.module);
         }

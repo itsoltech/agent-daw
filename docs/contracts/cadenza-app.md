@@ -6,6 +6,23 @@ Desktop app (`cadenza-app [project]`, or `cadenza gui [project]`, which execs th
 the CLI so the CLI stays free of GPU/windowing deps). egui 0.36 / eframe with the wgpu renderer
 (the crate sets `rust-version = 1.95`); native file dialogs through `rfd` (xdg-desktop-portal).
 
+The floating and docked editors for `drum_designer`, `instrument_rack`, `hybrid_synth` and
+`vintage` share `ui::devices::sound_design`. Controls use registered parameter addresses.
+The Rack prefixes the same child controls and embeds the existing zone editor. A pad press
+previews a note without editing MIDI. The drum plot renders an isolated strike before layer
+and track processing. A factory preview renders a separate short phrase in a worker while
+transport is stopped. Previewing leaves the active document, cursor and history untouched.
+The editor preset menu and the browser's Presets list for the selected built-in
+device share the same preview state. Clicking the active preview again stops it.
+For Acoustic and Guitar sampler presets, `state::preset_audition::recorded_phrase`
+keeps pitches in the recorded range and demonstrates the dynamics and alternating
+takes with repeated notes.
+
+`state::rack` exports and imports a folder through background jobs. Compare the session's
+epoch and revision under the edit lock before applying an import. An import is one history
+step. Undo keeps the copied samples available to Redo. F10's explicit `/advice` mode only
+exposes read tools. A confirmed preset write is a file operation outside Undo.
+
 - `state::AppState` (no egui; unit-tested) holds the `cadenza_mcp::Session` as a
   `SharedSession` — the same document + undo history + path + plugin catalog + hosting the MCP
   tools and the in-app AI agent use — plus selection (ids only, pruned after edits), view
@@ -474,9 +491,10 @@ the CLI so the CLI stays free of GPU/windowing deps). egui 0.36 / eframe with th
   its sends/output rows and Mono / Dim −20 toggles (`AppState::set_monitor_fx`, monitoring only,
   kept across device reopens).
 - The Devices tab lists 34 sampler presets under Acoustic and six under Guitar.
-  Family subheadings within Acoustic group the rows for browsing. The preset category
-  stays `Acoustic`. Both device shortcuts and the sampler preset list match English
-  names and Polish search terms such as `skrzypce` and `saksofon tenorowy`.
+  The unfiltered Acoustic list groups shortcuts under family subheadings. Searching
+  hides the subheadings and keeps the preset category `Acoustic`. Both device
+  shortcuts and the sampler preset list match English names and Polish search
+  terms such as `skrzypce` and `saksofon tenorowy`.
   Inserting a shortcut passes the preset to the sampler insertion command in one
   undo step. All 40 presets work offline, including when reopening a project.
 - Guitar Amp and Wah use `ui::devices::guitar` in the dock, floating window and inspector.

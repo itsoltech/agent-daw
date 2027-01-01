@@ -198,7 +198,7 @@ impl Zone {
 
 /// Built-in devices that play sample zones (they accept [`crate::Processor::set_zones`]).
 pub fn uses_samples(device_id: &str) -> bool {
-	matches!(device_id, "sampler" | "drum_sampler")
+	matches!(device_id, "sampler" | "drum_sampler" | "instrument_rack")
 }
 
 #[cfg(test)]

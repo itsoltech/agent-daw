@@ -80,7 +80,9 @@ impl Batch {
 }
 
 pub(super) struct Team<'a> {
+	pub(super) epoch: u64,
 	pub(super) factory: Option<BackendFactory>,
+	pub(super) preset_access: Option<super::PresetAccess>,
 	config: SessionConfig,
 	audio: Option<AudioAccess>,
 	isolated: bool,
@@ -105,6 +107,7 @@ impl<'a> Team<'a> {
 		observer: &'a dyn AgentObserver,
 		cancel: &'a CancelToken,
 		transcript: &'a Transcript,
+		epoch: u64,
 	) -> Self {
 		let isolated = lead.provider.isolated();
 		let mut budget = if isolated {
@@ -114,7 +117,9 @@ impl<'a> Team<'a> {
 		};
 		budget.price = lead.config.price;
 		Self {
+			epoch,
 			factory: lead.factory.clone(),
+			preset_access: lead.preset_access.clone(),
 			config: lead.config.clone(),
 			audio: match &lead.provider {
 				SessionBackend::Codex(c) => c.audio.clone(),

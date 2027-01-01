@@ -11,7 +11,10 @@
 //!   stored with `Command::SetDeviceState`, so it is undoable and reloads exactly. It runs
 //!   after loading a preset, on demand (`capture_plugin_state`) and on `save_project`.
 
+pub mod rack;
+
 use std::collections::BTreeMap;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use cadenza_core::{DeviceId, TrackId};
@@ -53,7 +56,7 @@ pub struct UserPreset {
 	/// Plugin state (base64), if the device has one.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub state: Option<String>,
-	/// Sample zones (sampler / drum_sampler), with absolute sample paths.
+	/// Sampler, Drum Sampler or Rack zones with absolute local sample paths.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub zones: Vec<cadenza_model::SampleZone>,
 	/// Modulators with built-in parameter keys or stable plugin parameter IDs.
@@ -323,9 +326,13 @@ pub fn load_preset(
 ) -> Result<LoadPresetOutput, McpError> {
 	let device = find_device(session, args.track_id, args.device_id)?;
 	let wanted = args.name.trim().to_lowercase();
-	let user = user_presets(session.preset_dir(), &device)
-		.into_iter()
-		.find(|(p, _)| p.name.to_lowercase() == wanted);
+	let user = if args.source == Some(PresetSource::Factory) {
+		None
+	} else {
+		user_presets(session.preset_dir(), &device)
+			.into_iter()
+			.find(|(p, _)| p.name.to_lowercase() == wanted)
+	};
 	let factory = if args.source == Some(PresetSource::User) {
 		Vec::new()
 	} else {
@@ -345,6 +352,17 @@ pub fn load_preset(
 		(None, Some(_), None) => PresetSource::Factory,
 		_ => PresetSource::User,
 	};
+	apply_selected(session, args, device, source, factory, user)
+}
+
+fn apply_selected(
+	session: &mut Session,
+	args: LoadPresetArgs,
+	device: Device,
+	source: PresetSource,
+	factory: Option<PresetOut>,
+	user: Option<(UserPreset, PathBuf)>,
+) -> Result<LoadPresetOutput, McpError> {
 	let not_found = || {
 		McpError::Invalid(format!(
 			"no {} preset named '{}' for device '{}'; see list_presets",
@@ -558,6 +576,7 @@ pub fn save_preset(
 		modulators: device.modulators.clone(),
 	};
 	let folder = session.preset_dir().join(device_folder(&device));
+	super::portable::check_directory(&folder)?;
 	let path = folder.join(format!("{file_name}.json"));
 	if path.exists() && !args.overwrite {
 		return Err(McpError::Invalid(format!(
@@ -568,7 +587,18 @@ pub fn save_preset(
 	}
 	std::fs::create_dir_all(&folder).map_err(|e| io_err(&folder, e))?;
 	let json = serde_json::to_vec_pretty(&preset).map_err(|e| io_err(&path, e))?;
-	std::fs::write(&path, json).map_err(|e| io_err(&path, e))?;
+	// Readers only see complete manifests. A second session racing the
+	// same new name cannot turn a non-overwriting save into an overwrite.
+	super::portable::check_directory(&folder)?;
+	let mut pending = tempfile::NamedTempFile::new_in(&folder).map_err(|e| io_err(&path, e))?;
+	pending.write_all(&json).map_err(|e| io_err(&path, e))?;
+	pending.as_file().sync_all().map_err(|e| io_err(&path, e))?;
+	if args.overwrite {
+		pending.persist(&path)
+	} else {
+		pending.persist_noclobber(&path)
+	}
+	.map_err(|e| io_err(&path, e.error))?;
 	Ok(SavePresetOutput {
 		path: path.display().to_string(),
 	})

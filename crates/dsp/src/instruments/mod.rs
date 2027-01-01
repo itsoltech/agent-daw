@@ -1,8 +1,11 @@
 //! Built-in instruments and shared voice management.
 
+pub mod drum_designer;
 pub mod drum_machine;
 pub mod drum_sampler;
 pub mod electric_piano;
+pub mod hybrid_synth;
+pub mod instrument_rack;
 mod percussion;
 pub mod poly_synth;
 pub mod sample_voice;

@@ -1,11 +1,12 @@
-//! Explicit consent to send a **new** excerpt. The Codex conversation keeps its
-//! context across permission changes, including audio already sent.
+//! Consent to send a **new** excerpt or to save one built-in device locally.
+//! The Codex conversation keeps its context, including audio already sent.
 use crate::{
 	i18n::{tr, tr_str},
 	state::ai::AiChat,
 	theme,
 };
 use cadenza_agent::listen::{AudioAccess, AudioPermission, AudioRequest};
+use cadenza_agent::session::PresetRequest;
 use egui::{Context, Frame, Id, Margin, RichText, Stroke, Ui};
 
 pub(super) fn settings(ui: &mut Ui, mode: &mut AudioPermission, access: &AudioAccess) {
@@ -68,6 +69,12 @@ pub(in crate::ui) fn show(ctx: &Context, ai: &mut AiChat) {
 	}
 	// Keep the gate reachable even if the drawer is closed or the mixer is showing.
 	ctx.request_repaint_after(std::time::Duration::from_millis(150));
+	if let Some(request) = ai.preset_access.pending() {
+		if let Some(allow) = preset_dialog(ctx, &request) {
+			ai.preset_access.answer(request.id, allow);
+		}
+		return;
+	}
 	let Some(request) = ai.listening.pending() else {
 		return;
 	};
@@ -84,6 +91,53 @@ pub(in crate::ui) fn show(ctx: &Context, ai: &mut AiChat) {
 					.answer(request.id, matches!(decision, Choice::Once));
 			}
 		}
+	}
+}
+
+fn preset_dialog(ctx: &Context, request: &PresetRequest) -> Option<bool> {
+	let mut decision = None;
+	let device =
+		cadenza_dsp::device_info(&request.device).map_or(request.device.as_str(), |d| d.name);
+	let modal = egui::Modal::new(Id::new(("save-preset", request.id))).show(ctx, |ui| {
+		ui.set_width((ctx.content_rect().width() - 64.).clamp(240., 400.));
+		ui.spacing_mut().item_spacing.y = 8.;
+		ui.heading(tr("Save preset"));
+		ui.label(tr("Save these settings as a user preset"));
+		egui::ScrollArea::vertical()
+			.max_height((ctx.content_rect().height() - 200.).clamp(72., 240.))
+			.show(ui, |ui| {
+				for (label, value) in [
+					(tr("Preset"), request.name.as_str()),
+					(tr("Device"), device),
+					(
+						tr("Track"),
+						request.track.as_deref().unwrap_or(tr("Master")),
+					),
+					(tr("Project"), &request.project),
+				] {
+					ui.horizontal_top(|ui| {
+						ui.label(RichText::new(label).color(theme::TEXT_DIM));
+						ui.add(egui::Label::new(value).wrap());
+					});
+				}
+				if request.zones > 0 {
+					ui.label(format!("{}  {}", tr("Zones"), request.zones));
+				}
+			});
+		ui.horizontal_wrapped(|ui| {
+			ui.spacing_mut().interact_size.y = 28.;
+			if ui.button(tr("Cancel")).clicked() {
+				decision = Some(false);
+			}
+			if theme::primary_button(ui, tr("Save")).clicked() {
+				decision = Some(true);
+			}
+		});
+	});
+	if modal.should_close() {
+		Some(false)
+	} else {
+		decision
 	}
 }
 
@@ -236,6 +290,49 @@ mod tests {
 					seconds: 8.,
 				},
 			);
+		}
+	}
+
+	#[test]
+	fn preset_decisions_are_local_and_escape_declines_on_a_small_screen() {
+		for (label, expected) in [("Save", true), ("Cancel", false), ("", false)] {
+			let mut h = Harness::builder()
+				.with_size(egui::vec2(375., 396.))
+				.build_ui_state(
+					|ui, choice| {
+						if theme::needs_apply(ui.ctx()) {
+							theme::apply(ui.ctx());
+							ui.ctx().request_discard("fonts");
+						} else if choice.is_none() {
+							*choice = preset_dialog(
+								ui.ctx(),
+								&PresetRequest {
+									id: 42,
+									project: "First Light".into(),
+									track: Some("Verse".into()),
+									device: "instrument_rack".into(),
+									name: "Verse Keys".into(),
+									zones: 2,
+								},
+							);
+						}
+					},
+					None,
+				);
+			h.run_steps(3);
+			for label in ["Verse Keys", "Instrument Rack", "Verse", "First Light"] {
+				assert!(h.query_by_label(label).is_some(), "{label}");
+			}
+			assert!(h.query_by_label("Allow all").is_none());
+			if label.is_empty() {
+				h.key_press(egui::Key::Escape);
+			} else {
+				let button = h.get_by_label(label);
+				assert!(button.rect().right() <= 375. && button.rect().bottom() <= 396.);
+				button.click();
+			}
+			h.run_steps(2);
+			assert_eq!(*h.state(), Some(expected), "{label}");
 		}
 	}
 

@@ -21,7 +21,7 @@ pub enum SampleKind {
 /// The sample instrument kind of `device`, if it is one.
 pub fn kind(device: &Device) -> Option<SampleKind> {
 	match device.builtin_id()? {
-		"sampler" => Some(SampleKind::Sampler),
+		"sampler" | "instrument_rack" => Some(SampleKind::Sampler),
 		"drum_sampler" => Some(SampleKind::Drums),
 		_ => None,
 	}

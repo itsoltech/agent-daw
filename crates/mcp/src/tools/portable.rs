@@ -69,7 +69,7 @@ impl Drop for PendingFile {
 }
 
 /// Avoid writing through redirecting directories, including Windows junctions.
-fn check_directory(path: &Path) -> Result<(), McpError> {
+pub(super) fn check_directory(path: &Path) -> Result<(), McpError> {
 	match path.symlink_metadata() {
 		Ok(meta) => {
 			#[cfg(windows)]

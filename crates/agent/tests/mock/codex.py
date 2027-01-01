@@ -171,10 +171,13 @@ def turn(message, thread_id, names, arrangement_queries):
             data = [check_audio(part, meta) for part in audio]
             if name == "compare_audio":
                 assert meta["source"] == "comparison" and meta["loudness_match"] == "LUFS"
-                assert abs(meta["a"]["gain_db"] + 12.0) < 0.01 and abs(meta["b"]["gain_db"]) < 0.01
                 assert meta["a"]["label"] == "A · Before" and meta["b"]["label"] == "B · After"
                 a, b = [struct.unpack(f"<{len(s) // 2}h", s) for s in data]
-                assert max(abs(x - y) for x, y in zip(a, b)) <= 1
+                if "Compare the softer keys" in text:
+                    assert max(abs(x - y) for x, y in zip(a, b)) > 100
+                else:
+                    assert abs(meta["a"]["gain_db"] + 12.0) < 0.01 and abs(meta["b"]["gain_db"]) < 0.01
+                    assert max(abs(x - y) for x, y in zip(a, b)) <= 1
             else:
                 assert len(audio) == 1
                 assert meta["source"] == ("master" if name == "listen_to_mix" else name[10:])
@@ -270,6 +273,63 @@ def turn(message, thread_id, names, arrangement_queries):
     elif "List the tracks" in text:
         tracks = json.loads(tool("get_project", {}))["tracks"]
         chunks = [track["name"] for track in tracks] or ["No tracks."]
+    elif "warm piano with subtle tape drift" in text:
+        hits = json.loads(tool("knowledge_search", dict(query="warm piano tape", kind="guide")))
+        assert hits["results"][0]["id"] == "G046"
+        card = json.loads(tool("knowledge_get", {"id": "G046"}))
+        assert "Warm Keys" in card["body"] and "Gentle Tape" in card["body"]
+        keys, guide = json.loads(tool("get_project", {}))["tracks"]
+        assert keys["name"] == "Keys" and guide["name"] == "Vocal guide"
+        rack = {"device": "instrument_rack", "preset": "Warm Keys"}
+        change = dict(track_id=keys["id"], replace_device_id=keys["instrument"]["id"], instrument=rack)
+        if "/advice" in text:
+            assert names.isdisjoint({"update_track", "save_preset", "load_preset", "run_subagents"})
+            tool("update_track", change, success=False)
+            tool("save_preset", {}, success=False)
+            chunks = ["G046. Check the electric layer against the words. No changes."]
+        else:
+            assert "list_presets" not in names
+            found = json.loads(tool("list_devices", {}))["devices"]
+            assert {"vintage", "hybrid_synth", "instrument_rack", "drum_designer"} <= {d["id"] for d in found}
+            page = json.loads(tool("get_device_info", {"device": "instrument_rack"}))
+            assert page["next_offset"] == 32 and "Warm Keys" in str(page["presets"])
+            level, = json.loads(tool("get_device_info", {"device": "instrument_rack", "param_query": "ep_level"}))["params"]
+            assert level["unit"] == "dB" and level["macro_target_code"] > 0
+            inst = json.loads(tool("update_track", change))["instrument_device_id"]
+            tool("set_device_params", dict(track_id=keys["id"], device_id=inst, params={"ep_level": -18}))
+            fx = json.loads(tool("insert_device", dict(track_id=keys["id"], device="vintage")))["device_id"]
+            target = dict(track_id=keys["id"], device_id=fx, name="Gentle Tape")
+            tool("load_preset", dict(target, source="user"), success=False)
+            patch = json.loads(tool("load_preset", target))
+            assert patch["source"] == "factory" and patch["params"]["wow"] > 0
+            tool("listen_to_track", dict(excerpt, track_id=keys["id"]))
+            chunks = ["G046. A uses Warm Keys and Gentle Tape. Try B with a quieter electric layer and less drift."]
+    elif "Compare the softer keys" in text:
+        keys, guide = json.loads(tool("get_project", {}))["tracks"]
+        assert keys["name"] == "Keys" and guide["name"] == "Vocal guide"
+        track = keys["id"]
+        before = json.loads(tool("analyze_track", dict(excerpt, track_id=track)))
+        tool("set_device_params", dict(track_id=track, device_id=keys["instrument"]["id"], params={"ep_level": -24, "macro4": 20}))
+        tool("set_device_params", dict(track_id=track, device_id=keys["inserts"][0]["id"], params={"wow": 4}))
+        after = json.loads(tool("analyze_track", dict(excerpt, track_id=track)))
+        assert before["peak_db"] > -70 and after["peak_db"] > -70
+        tool("listen_to_track", dict(excerpt, track_id=track))
+        tool("compare_audio", excerpt)
+        chunks = [f"A and B over beats 2–6. Peaks {before['peak_db']} and {after['peak_db']} dBFS. ",
+                  "B lowers the electric layer, reduces drift and raises macro 4 to clear the low mids. Check the vocal in context."]
+    elif "Save the chosen keys" in text:
+        keys, guide = json.loads(tool("get_project", {}))["tracks"]
+        assert keys["name"] == "Keys" and guide["name"] == "Vocal guide"
+        assert "save_preset" in names and "list_presets" not in names
+        for device, name in [(keys["instrument"], "Verse Keys"), (keys["inserts"][0], "Verse Tape")]:
+            args = dict(track_id=keys["id"], device_id=device["id"], name=name)
+            tool("save_preset", dict(args, overwrite=True), success=False)
+            saved = json.loads(tool("save_preset", args))
+            assert saved == {"name": name, "saved": True}
+            # Even a newly saved user patch cannot be recalled without library access.
+            tool("load_preset", args, success=False)
+            tool("load_preset", dict(args, source="user"), success=False)
+        chunks = ["Saved Verse Keys and Verse Tape separately."]
     elif arrangement_queries:
         # Exercise the actual examples sent to the model and the real tool bridge.
         # The scripted peer does no translation or musical reasoning of its own.

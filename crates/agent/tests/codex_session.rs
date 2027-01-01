@@ -10,6 +10,7 @@ use std::{env, fs};
 use cadenza_agent::codex::{CodexConfig, list_models};
 use cadenza_agent::listen::{AudioAccess, AudioPermission, AudioRequest};
 use cadenza_agent::observer::NullObserver;
+use cadenza_agent::session::PresetAccess;
 use cadenza_agent::{
 	AgentEvent, AgentObserver, AppContext, CancelToken, ProviderConfig, RequestStatus,
 	SessionAgent, SessionBackend, SessionConfig,
@@ -491,6 +492,43 @@ async fn explain_allows_inspection_and_rejects_edits() {
 }
 
 #[tokio::test]
+async fn advice_does_not_close_or_revert_another_editors_group() {
+	if !in_fixture("advice_does_not_close_or_revert_another_editors_group").await {
+		return;
+	}
+	let (mut agent, session, ctx) = fixture("studio");
+	let before = {
+		let mut guard = session.lock().unwrap();
+		let doc = guard.document_mut();
+		doc.begin_group("Set tempo");
+		doc.execute(Command::SetTempo {
+			tick: Tick::ZERO,
+			bpm: 83.,
+		})
+		.unwrap();
+		doc.project().clone()
+	};
+	let cancel = CancelToken::new();
+	assert!(
+		agent
+			.run_request("Add a bass", &ctx, &NullObserver, &cancel)
+			.await
+			.is_err()
+	);
+	let advice = agent
+		.run_request("/advice Explain the mix", &ctx, &NullObserver, &cancel)
+		.await
+		.unwrap();
+	assert_eq!(advice.status, RequestStatus::Completed);
+	assert!(!advice.edited);
+	let mut guard = session.lock().unwrap();
+	let doc = guard.document_mut();
+	assert_eq!(doc.project(), &before);
+	assert!(doc.end_group());
+	assert_eq!(doc.history_labels(), ["Set tempo"]);
+}
+
+#[tokio::test]
 async fn no_turn_without_explicit_isolation_and_ephemerality() {
 	if !in_fixture("no_turn_without_explicit_isolation_and_ephemerality").await {
 		return;
@@ -655,6 +693,153 @@ async fn pending_audio(access: &AudioAccess) -> AudioRequest {
 	})
 	.await
 	.expect("expected a listening prompt")
+}
+
+#[tokio::test]
+async fn sound_design_advice_variants_and_confirmed_saves() {
+	if !in_fixture("sound_design_advice_variants_and_confirmed_saves").await {
+		return;
+	}
+	let audio = AudioAccess::default();
+	audio.set_mode(AudioPermission::AllowAll);
+	let (mut agent, session, ctx) = fixture_with_access("audio-model", Some(&audio));
+	let presets = PresetAccess::default();
+	let folder = env::current_dir().unwrap().join("presets");
+	session.lock().unwrap().set_preset_dir(&folder);
+	agent.enable_preset_save(presets.clone());
+	let cancel = CancelToken::new();
+	let goal = "warm piano with subtle tape drift, quiet electric keys and space for a rap vocal";
+	let read = || session.lock().unwrap().document().project().clone();
+	let mut original = read();
+	// A pitched timing guide lets the A/B cover a second part without using
+	// a recorded voice. It must not be changed by the keys request.
+	let mut guide = Track::new("Vocal guide", TrackKind::Instrument)
+		.with_instrument(Device::builtin("poly_synth", "Guide").with_param("gain", -18.));
+	let beat = Tick::from_beats;
+	guide
+		.clips
+		.push(Clip::midi("Verse", beat(2.), beat(4.)).with_notes([
+			Note::new(55, Tick::ZERO, beat(0.5), 0.7),
+			Note::new(57, beat(1.25), beat(0.75), 0.8),
+		]));
+	original.tracks.push(guide);
+	session
+		.lock()
+		.unwrap()
+		.reset(Document::new(original.clone()), None);
+	let advice = agent
+		.run_request(
+			&format!("/advice Suggest {goal}."),
+			&ctx,
+			&NullObserver,
+			&cancel,
+		)
+		.await
+		.unwrap();
+	assert_eq!(advice.status, RequestStatus::Completed);
+	assert!(!advice.edited && !folder.exists());
+	assert_eq!(read(), original);
+	let edit = agent
+		.run_request(
+			&format!("Replace the instrument on Keys with {goal}. Keep all MIDI."),
+			&ctx,
+			&NullObserver,
+			&cancel,
+		)
+		.await
+		.unwrap();
+	assert_eq!(edit.status, RequestStatus::Completed);
+	assert!(edit.edited);
+	let a = read();
+	let keys = &a.tracks[0];
+	assert_eq!(a.tracks[1], original.tracks[1]);
+	assert_eq!(keys.clips, original.tracks[0].clips);
+	assert_eq!(
+		keys.instrument.as_ref().unwrap().builtin_id(),
+		Some("instrument_rack")
+	);
+	assert_eq!(keys.instrument.as_ref().unwrap().params["ep_level"], -18.);
+	assert_eq!(keys.channel.inserts[0].builtin_id(), Some("vintage"));
+	let comparison = agent
+		.run_request(
+			"Compare the softer keys of B with A and leave B active.",
+			&ctx,
+			&NullObserver,
+			&cancel,
+		)
+		.await
+		.unwrap();
+	assert_eq!(comparison.status, RequestStatus::Completed);
+	assert!(comparison.edited && comparison.final_message.unwrap().contains("dBFS"));
+	let b = read();
+	assert_eq!(b.tracks[1], original.tracks[1]);
+	assert_eq!(
+		b.tracks[0].instrument.as_ref().unwrap().params["macro4"],
+		20.
+	);
+	assert_eq!(b.tracks[0].clips, original.tracks[0].clips);
+	assert_eq!(
+		b.tracks[0].instrument.as_ref().unwrap().params["ep_level"],
+		-24.
+	);
+	assert_eq!(b.tracks[0].channel.inserts[0].params["wow"], 4.);
+	let approve = async {
+		for (device, name) in [("instrument_rack", "Verse Keys"), ("vintage", "Verse Tape")] {
+			let request = tokio::time::timeout(Duration::from_secs(3), async {
+				loop {
+					if let Some(r) = presets.pending() {
+						break r;
+					}
+					tokio::time::sleep(Duration::from_millis(5)).await;
+				}
+			})
+			.await
+			.expect("expected a preset dialog");
+			assert_eq!(request.name, name);
+			assert_eq!(request.device, device);
+			assert_eq!(request.track.as_deref(), Some("Keys"));
+			let patch = b.tracks[0]
+				.devices()
+				.find(|d| d.builtin_id() == Some(device))
+				.unwrap();
+			assert_eq!(request.zones, patch.zones.len());
+			assert!(presets.answer(request.id, true));
+			assert!(!presets.answer(request.id, true));
+		}
+	};
+	let (saved, ()) = tokio::join!(
+		agent.run_request(
+			"Save the chosen keys and tape as two new presets.",
+			&ctx,
+			&NullObserver,
+			&cancel
+		),
+		approve
+	);
+	let saved = saved.unwrap();
+	assert_eq!(saved.status, RequestStatus::Completed);
+	assert!(!saved.edited);
+	assert_eq!(read(), b);
+	for (file, param, value) in [
+		("instrument_rack/Verse Keys.json", "ep_level", -24.),
+		("vintage/Verse Tape.json", "wow", 4.),
+	] {
+		let patch: cadenza_mcp::tools::presets::UserPreset =
+			serde_json::from_slice(&fs::read(folder.join(file)).unwrap()).unwrap();
+		assert_eq!(patch.params[param], value);
+	}
+	assert!(
+		!fs::read_to_string("transcript.jsonl")
+			.unwrap()
+			.contains(&folder.display().to_string())
+	);
+	let mut guard = session.lock().unwrap();
+	let doc = guard.document_mut();
+	assert_eq!(doc.history_labels().len(), 2);
+	doc.undo().unwrap();
+	assert_eq!(doc.project(), &a);
+	doc.undo().unwrap();
+	assert_eq!(doc.project(), &original);
 }
 
 #[tokio::test]

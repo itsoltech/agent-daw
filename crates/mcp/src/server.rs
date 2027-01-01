@@ -33,9 +33,8 @@ use crate::tools::{
 };
 
 const INSTRUCTIONS: &str = "\
-You are the arranger and mix engineer for this project in Agent DAW. Everything you do goes \
-through undoable commands, so experiment freely and use `undo`/`redo`/`history` to back \
-out of mistakes.\n\n\
+You are the arranger and mix engineer for this project in Agent DAW. Advice leaves the project \
+untouched. Project edits are undoable. File writes, including saved presets, are permanent.\n\n\
 Typical workflow:\n\
 1. `get_project` for the current state; `list_devices` to find instruments and effects. \
 Built-in devices are always available. Third-party plugins (e.g. Surge XT, LSP) appear \
@@ -44,7 +43,11 @@ reports no plugins); search them with `list_devices { query, role, source }` and
 their parameters with `get_device_info { device, param_query }` — plugins can have \
 hundreds of params, so always filter. Plugin device ids look like \"clap:<plugin id>\".\n\
 2. `create_track` for each instrument (synth, bass, drums...), optionally loading an \
-instrument device inline.\n\
+instrument device inline. To replace an existing instrument on request use `update_track` \
+with its current replace_device_id. For editable layers use instrument_rack (Warm Keys), \
+for synthesis hybrid_synth (Felt Keys), for drums drum_designer (Warm Break), for tape, \
+vinyl or early sampling the vintage insert (Gentle Tape). Compare the same notes at matched \
+levels before saving a chosen patch. Save the instrument and each insert separately.\n\
 3. Write parts with `write_chord_progression` (chord symbols or roman numerals + a key, \
 with voicing and comping pattern) and `write_drum_pattern` (ASCII step grids on GM lanes \
 like kick/snare/closed_hat); or build clips by hand with `add_midi_clip`/`add_notes`. Use \
@@ -61,9 +64,9 @@ writing grooves note by note; vary with `fill_every`/`vary`, then edit by hand o
 makes the song unique (melody, hook). Clips named `Name [pack/id]` came from the library.\n\
 4. Route tracks to reverb/delay buses with `create_track` (kind: bus) + `add_send`; shape \
 tone with `insert_device`/`set_device_params` on a track or the master.\n\
-Samples: the built-in `drum_sampler` (16 GM pads, starts with the factory 'Synth Kit') and \
-`sampler` (multi-zone, starts with 'Sine Pad') play audio files: `list_factory_samples`, \
-`load_sample` (pad or zone), `set_pad`, `set_zone`; their zones show in get_project. \
+Use `list_factory_samples` and `load_sample` for `drum_sampler` pads (Synth Kit), \
+`sampler` zones (Sine Pad) and the `instrument_rack` sample layer. Inspect get_project \
+before using `set_pad` or `set_zone`. Loading without keys or zone replaces the zone map.\n\
 Use sampler presets from Acoustic (Grand Piano, Solo Violin, Chamber Cellos, Tenor Sax, \
 Timpani). Vary velocity on Grand Piano and Timpani for recorded dynamics. For repeated \
 notes try Staccato Violins or Staccato Trumpet with alternating attacks. Guitar presets \
@@ -364,10 +367,10 @@ impl CadenzaServer {
 
 	#[tool(
 		description = "Searches available instruments and effects: built-in devices (always \
-			available, returned with their full parameter lists) and scanned third-party plugins \
+			available, pass compact=true to omit parameter lists) and scanned third-party plugins \
 			(compact entries: id, name, vendor, format, role, features, param_count, latency; \
 			use get_device_info for their params). Filter with role, query (case-insensitive \
-			words over name/vendor/features/description) and source (builtin|plugin|all); \
+			words over name/vendor/features/description and factory patches) and source (builtin|plugin|all); \
 			paged with limit (default 50)/offset. Device ids are stable: built-ins use plain ids \
 			(\"poly_synth\"), plugins use \"clap:<plugin id>\" or \"vst3:<class id>\"; pass \
 			them to create_track.instrument or insert_device. When a plugin is listed in both \
@@ -385,8 +388,9 @@ impl CadenzaServer {
 	#[tool(
 		description = "Describes one device (built-in id or plugin id like \"clap:<plugin id>\") \
 			with its parameters: id, name, module (plugin group), min, max, default, stepped. \
-			Filter with param_query (words matched against name/module, e.g. \"filter cutoff\") \
-			and page with limit (default 100)/offset. Non-automatable plugin params are hidden \
+			Filter with param_query (words matched against ID/name/module, e.g. \"ep_level\"). \
+			On instrument_rack use each destination's macro_target_code for macroN_target or \
+			macroN_target2. Page with limit/offset. Non-automatable parameters are hidden \
 			unless include_non_automatable is true. Plugin params can then be set by id or by \
 			exact name / \"module/name\"."
 	)]
@@ -417,7 +421,7 @@ impl CadenzaServer {
 	#[tool(
 		description = "Creates a track (instrument, audio, bus or folder), optionally with an instrument \
 			loaded: a built-in id (\"poly_synth\") or a plugin id (\"clap:<plugin id>\") from \
-			list_devices, plus optional params."
+			list_devices, plus an optional factory preset and params."
 	)]
 	fn create_track(
 		&self,
@@ -426,12 +430,14 @@ impl CadenzaServer {
 		Ok(Json(self.run_mut(|s| tracks::create_track(s, args))?))
 	}
 
-	#[tool(description = "Renames a track and/or changes its color.")]
+	#[tool(
+		description = "Change track name, color, input or instrument. Pass instrument to fill an empty MIDI slot. To replace an existing instrument also supply replace_device_id, its current instance ID. This retains clips and inserts but removes the old instrument and its automation. For a different patch on the same instrument prefer load_preset or set_device_params."
+	)]
 	fn update_track(
 		&self,
 		Parameters(args): Parameters<tracks::UpdateTrackArgs>,
-	) -> Result<(), ErrorData> {
-		self.run_mut(|s| tracks::update_track(s, args))
+	) -> Result<Json<tracks::UpdateTrackOutput>, ErrorData> {
+		Ok(Json(self.run_mut(|s| tracks::update_track(s, args))?))
 	}
 
 	#[tool(
@@ -500,7 +506,7 @@ impl CadenzaServer {
 	#[tool(
 		description = "Loads a preset (by name from list_presets) into a device in one undo \
 			step. It replaces the device's explicit params (built-ins: the preset's values, \
-			others at defaults), modulation assignments and any stored plugin state. \
+			others at defaults), sample zones, modulation assignments and any stored plugin state. \
 			Tweak afterwards with set_device_params. To create a device already on a factory \
 			preset, pass `preset` in create_track's instrument or insert_device instead."
 	)]
@@ -512,9 +518,9 @@ impl CadenzaServer {
 	}
 
 	#[tool(
-		description = "Saves a device's explicit params, modulation assignments and any plugin \
-			state as a user preset named `name`, reusable in any project \
-			with load_preset. Files live in the user preset folder (one JSON per preset)."
+		description = "Save one device's parameters, modulation, sample references and plugin \
+			state to a user preset for load_preset. Other inserts and track automation are \
+			excluded. Samples stay in place. Undo cannot remove preset files."
 	)]
 	fn save_preset(
 		&self,
@@ -853,7 +859,7 @@ impl CadenzaServer {
 			snares, claps, hats, 808s, acoustic kit pieces, Latin and African percussion; recorded \
 			acoustic instruments; synthesized kit and sine pad) with absolute paths for load_sample, each \
 			with its kind (drum with its GM note, or tonal with its recorded pitch), plus the \
-			factory kits and instruments by category (load_preset on a drum_sampler / sampler, or \
+			factory kits and instruments by category (load_preset on a drum_sampler, sampler or instrument_rack, or \
 			create_track with preset). Filter with query (words in the file name, e.g. \
 			\"909 clap\", \"upright piano\") and pad (a drum name or note). Limit defaults to 40. \
 			Pass next_offset as offset to continue."
@@ -866,12 +872,13 @@ impl CadenzaServer {
 	}
 
 	#[tool(
-		description = "Loads an audio file into the built-in sampler or drum_sampler of a track \
+		description = "Loads an audio file into the built-in sampler, instrument_rack sample layer or drum_sampler of a track \
 			(track_id; device_id defaults to the track's instrument). drum_sampler: pass pad \
 			(kick, snare, clap, rim, closed_hat, pedal_hat, open_hat, low_tom, mid_tom, high_tom, \
 			crash, ride, tambourine, cowbell, or a note like \"C2\"/36) — replaces that pad's \
-			sample keeping its settings, or adds a layer with layer: true. sampler: with nothing \
-			else the file is mapped across the whole keyboard at its root (from the file name \
+			sample keeping its settings, or adds a layer with layer: true. On sampler and \
+			instrument_rack, omitting zone and keys replaces all zones with one full-keyboard \
+			mapping at its root (from the file name \
 			like \"Piano C3\", else detected pitch, else C4; override with root); zone: N \
 			replaces one zone's sample; keys: \"C2-B3\" adds a zone on that range. path must be \
 			absolute. One undo step; returns the zones."
@@ -884,7 +891,7 @@ impl CadenzaServer {
 	}
 
 	#[tool(
-		description = "Edits one zone of a sampler or drum_sampler by index (see get_project \
+		description = "Edits one zone of a sampler, instrument_rack or drum_sampler by index (see get_project \
 			instrument zones): key range, root, velocity range (layers), tune, gain_db, pan, \
 			start/end (seconds into the file; end 0 = file end), loop_mode off|forward|ping_pong \
 			with loop_start/loop_end/loop_crossfade (seconds; a 0.02-0.1 s crossfade hides the \
@@ -1156,7 +1163,7 @@ impl CadenzaServer {
 		description = "Writes a drum pattern into a new MIDI clip from ASCII step grids, one per \
 			GM lane (kick, snare, clap, rim, closed_hat, pedal_hat, open_hat, low_tom, mid_tom, \
 			high_tom, crash, ride, tambourine, cowbell, shaker, claves, hi_bongo, open_conga..., \
-			or any note name/MIDI number); plays on drum_machine and drum_sampler alike \
+			or any note name/MIDI number); plays on drum_machine, drum_designer and drum_sampler \
 			(warnings name lanes the kit cannot play). Steps: X accent, x normal, o ghost, '.'/'-' rest; \
 			spaces and '|' are ignored; the pattern repeats to fill the requested bars."
 	)]

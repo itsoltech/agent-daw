@@ -58,8 +58,9 @@ na początek wyników. `data.devices` zawiera `id` (np. `@d1`), `name`, `role`,
 można podać zamiast `@d1`. Skanowanie działa przed otwarciem projektu.
 Krótkie identyfikatory katalogowe pobieraj w aktywnej sesji.
 
-Wbudowane instrumenty to `poly_synth`, `drum_machine`, `electric_piano`,
-`sampler` i `drum_sampler`. Efekty to `gain`, `eq`, `compressor`, `limiter`,
+Wbudowane instrumenty to `poly_synth`, `hybrid_synth`, `instrument_rack`,
+`drum_designer`, `drum_machine`, `electric_piano`, `sampler` i `drum_sampler`.
+Efekty to `gain`, `eq`, `compressor`, `limiter`, `vintage`,
 `reverb`, `delay`, `chorus`, `saturator`, `pitch_correct`, `transient_shaper`,
 `rate_reducer`, `amp_cab`, `multiband_saturator`, `resonant_saturator`, `guitar_amp` i `wah`. Dodaj przed nazwą
 `builtin:`. Lista fabrycznych ustawień jest dostępna przez `inspect --presets`.
@@ -75,6 +76,11 @@ Przeciągnij instrument pod ostatnią ścieżkę, aby utworzyć nową.
 Podwójne kliknięcie zastępuje instrument na zaznaczonej ścieżce
 instrumentalnej. Jeśli to Sampler, możesz też zmienić brzmienie w jego menu
 **Preset → Acoustic**. Zmianę cofniesz przez **Ctrl+Z**.
+
+Żeby porównać brzmienia bez zmiany ścieżki, zatrzymaj odtwarzanie, zaznacz
+sampler i kliknij trójkąt obok nazwy na liście **Presets**. Każda fraza
+mieści się w rejestrze nagranego instrumentu. Na fortepianie usłyszysz
+różne siły uderzenia, a na kotłach także naprzemienne wykonania.
 
 Sampler dobiera najbliższe nagranie i zmienia jego wysokość. Możesz zagrać
 na całej klawiaturze, ale barwa będzie najbardziej naturalna w podanym

@@ -131,3 +131,44 @@ fn filtered_search_leads_to_usable_examples_and_guidance() {
 		);
 	}
 }
+
+#[test]
+fn sound_design_questions_pair_editable_controls_with_listening_tests() {
+	for (query, guide, exercise, device) in [
+		("warm piano tape", "G046", "P115", "instrument_rack"),
+		("drum designer ghost notes", "G047", "P116", "drum_designer"),
+		("layer bass sub phase", "G048", "P117", "instrument_rack"),
+		(
+			"fm additive string resonator",
+			"G049",
+			"P118",
+			"hybrid_synth",
+		),
+		("vintage wow flutter bit depth", "G050", "P119", "vintage"),
+		(
+			"rack sampler velocity split macro",
+			"G051",
+			"P120",
+			"instrument_rack",
+		),
+		("mono legato glide", "G052", "P121", "hybrid_synth"),
+	] {
+		for (kind, expected) in [
+			(None, guide),
+			(Some(Kind::Guide), guide),
+			(Some(Kind::Prompt), exercise),
+		] {
+			let hits = top_three(query, kind);
+			assert_eq!(
+				hits.first().map(String::as_str),
+				Some(expected),
+				"{query:?} {kind:?}: {hits:?}"
+			);
+		}
+		for (id, field, term) in [(guide, "body", device), (exercise, "review", guide)] {
+			let entry = get(GetArgs { id: id.into() }).unwrap();
+			assert!(entry[field].as_str().unwrap().contains(term), "{id}");
+			assert!(entry.get("round").is_none());
+		}
+	}
+}

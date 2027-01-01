@@ -77,7 +77,30 @@ python3 examples/vocal_arrangement.py --bin target/debug/agent-daw
 
 The [design note](design/vocal-arrangement.md) describes proposed local energy maps, reference alignment, pause candidates and preview/apply. These are future capabilities.
 
+## Native sound design
+
+Describe the goal in any language. Translate the musical intent into a short English query.
+For example, ask F10 to prepare two editable versions of warm keys with a quiet electric
+layer, gentle tape movement and room for a rap vocal. Preserve the playing and compare
+the same bars at matched loudness. When asking only for advice, use `/advice` to keep
+the session read-only. Save the selected instrument and any track insert separately.
+
+| Search terms | Guide | Exercise | What to compare |
+|---|---|---|---|
+| `warm piano tape` | G046 | P115 | Quiet electric layer and tape drift against the dry keys |
+| `drum designer ghost notes` | G047 | P116 | Snare body, wire decay and accent contrast on one clip |
+| `layer bass sub phase` | G048 | P117 | Repeated starts and low notes in mono |
+| `fm additive string resonator` | G049 | P118 | Hammer attack, harmonic balance and ringing tail |
+| `vintage wow flutter bit depth` | G050 | P119 | Pitch movement and bandwidth with noise off |
+| `rack sampler velocity split macro` | G051 | P120 | Layer boundaries and macro travel |
+| `mono legato glide` | G052 | P121 | Overlapping notes and released notes |
+
+Open [the editable example](../examples/after_hours.cdz) for a four-bar test.
+The [implementation notes](design/native-sound-design.md) cover controls and preset exchange.
+
 ## Catalog
+
+The catalog contains 221 entries. Only historical technique entries carry a research round.
 
 | Kind | IDs | Contents |
 |---|---|---|
@@ -85,9 +108,11 @@ The [design note](design/vocal-arrangement.md) describes proposed local energy m
 | `guide` | G001–G024 | Eight listening paths, a stopping protocol and fifteen decision guides |
 | `guide` | G025–G039 | Writing a brief, planning sections, checking stems and comparing five pairs of prompts |
 | `guide` | G040–G045 | Verse pacing, vocal space, beat dropouts, replies, hook exits and reference comparison |
+| `guide` | G046–G052 | Native synthesis, drum dynamics, layered instruments and vintage processing |
 | `prompt` | P001–P028 | Ten melody briefs, four full arrangements and fourteen individual parts |
 | `prompt` | P101–P108 | Eight producer chat exercises linked to techniques |
 | `prompt` | P109–P114 | Six arrangement exercises linked to G040–G045 |
+| `prompt` | P115–P121 | Seven sound design exercises linked to G046–G052 |
 | `plugin` | V001–V020 | Listening tests for instrument and effect categories |
 
 For example, P108 sketches a 16-bar song. P102 develops smooth R&B chord changes and P103 focuses on hi-hat dynamics. P104 and P106 request a diagnosis before an edit. Reading an example grants no permission to perform it. The catalog has no generator or plugin installer. Check model support, local devices, licenses and allowed operations before using a suggestion. The Codex editor session only exposes built-in devices.

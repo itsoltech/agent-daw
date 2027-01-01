@@ -123,9 +123,14 @@ pub fn ask_button(ui: &mut Ui, state: &mut AppState, r: DeviceRef, ask: &mut Ask
 		return;
 	};
 	let name = d.name.clone();
-	let suggestions = d
-		.builtin_id()
-		.map_or(ai_changes::GENERIC, ai_changes::suggestions);
+	let suggestions = match d.builtin_id() {
+		Some("drum_designer") => ai_changes::suggestions("drum_machine"),
+		Some("hybrid_synth") => ai_changes::suggestions("poly_synth"),
+		Some("vintage") => ai_changes::suggestions("saturator"),
+		Some("instrument_rack") => &["Clean up the low end", "Wider", "Shorter release"],
+		Some(id) => ai_changes::suggestions(id),
+		None => ai_changes::GENERIC,
+	};
 	egui::Popup::menu(&resp)
 		.id(popover_id(r))
 		.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
@@ -167,9 +172,15 @@ pub fn ask_button(ui: &mut Ui, state: &mut AppState, r: DeviceRef, ask: &mut Ask
 						.filter(|_| suggestions != ai_changes::GENERIC)
 						.take(1),
 				) {
-					let s = crate::i18n::tr_str(s);
-					if chip(ui, s).clicked() {
-						send = Some(s.to_owned());
+					if chip(ui, crate::i18n::tr_str(s)).clicked() {
+						if *s == "Explain these settings" {
+							if state.explain_device(r) {
+								ask.text.clear();
+								ui.close();
+							}
+						} else {
+							send = Some((*s).to_owned());
+						}
 					}
 				}
 			});

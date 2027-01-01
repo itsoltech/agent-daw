@@ -15,8 +15,8 @@ const HIDDEN_TOOLS: &[&str] = &["play", "stop", "transport_status", "restart_plu
 /// throw away the user's work and its undo history.
 pub const SESSION_HIDDEN_TOOLS: &[&str] = &["new_project", "open_project"];
 /// The isolated live editor leaves saving and project-wide file operations to the GUI.
-/// Preset tools read the global user library even for factory presets. Built-in factory
-/// sounds are still available via get_device_info and create_track / insert_device.
+/// User preset access stays private. Explicit factory loads do not read user files.
+/// The desktop can separately offer a confirmed save through its own consent dialog.
 pub const ISOLATED_HIDDEN_TOOLS: &[&str] = &[
 	"new_project",
 	"open_project",
@@ -25,7 +25,6 @@ pub const ISOLATED_HIDDEN_TOOLS: &[&str] = &[
 	"capture_plugin_state",
 	"relink_plugins",
 	"list_presets",
-	"load_preset",
 	"save_preset",
 	"collect_files",
 	"relink_files",
@@ -45,6 +44,8 @@ const READ_ONLY_TOOLS: &[&str] = &[
 	"history",
 	"list_devices",
 	"get_device_info",
+	"list_presets",
+	"save_preset",
 	"scan_plugins",
 	"scale_info",
 	"analyze_mix",
@@ -366,10 +367,28 @@ impl ToolBridge {
 			.tool_definitions()
 			.into_iter()
 			.filter(|d| offered(&d.name, allow_plugins) && !hidden.contains(&d.name.as_str()))
-			.map(|d| ToolSpec {
-				description: describe(&d.name, d.description),
-				parameters: sanitize_schema(d.input_schema),
-				name: d.name,
+			.map(|d| {
+				let mut parameters = sanitize_schema(d.input_schema);
+				if d.name == "list_devices" {
+					parameters["properties"]["compact"]["default"] = Value::Bool(true);
+				}
+				let description = if d.name == "load_preset" && hidden.contains(&"list_presets") {
+					parameters["properties"]["source"] =
+						serde_json::json!({"type":"string","enum":["factory"]});
+					parameters["properties"]["name"]["description"] =
+						Value::from("Factory preset name from get_device_info.");
+					"Load a built-in factory patch from get_device_info into an existing device. \
+					 Replaces parameters, modulation and sample zones in one undo step. \
+					 Only source=factory is allowed."
+						.into()
+				} else {
+					describe(&d.name, d.description)
+				};
+				ToolSpec {
+					name: d.name,
+					parameters,
+					description,
+				}
 			})
 			.collect();
 		Self {
@@ -497,10 +516,12 @@ impl ToolBridge {
 		// MCP trims device IDs and resolves bare catalog IDs too. Require a recognized
 		// built-in at each selector, including the nested instrument specification.
 		let spec = match name {
-			"create_track" => args.get("instrument").filter(|v| !v.is_null()),
+			"create_track" | "update_track" => args.get("instrument").filter(|v| !v.is_null()),
 			"insert_device" | "get_device_info" => Some(&*args),
 			_ => None,
 		};
+		let touches_instrument =
+			name == "set_output_routes" || (name == "update_track" && spec.is_some());
 		let device = spec
 			.map(|s| {
 				s.get("device")
@@ -557,7 +578,7 @@ impl ToolBridge {
 				matches!(address.target, cadenza_core::ParamTarget::Device { device, .. }
 					if is_plugin(address.track, device))
 			}
-			"set_output_routes" => {
+			_ if touches_instrument => {
 				let track = serde_json::from_value(args["track_id"].clone())
 					.map_err(|_| "invalid 'track_id'")?;
 				session()
@@ -593,6 +614,25 @@ impl ToolBridge {
 		}
 		let obj = args.as_object_mut().expect("checked above");
 		match name {
+			"list_devices" => {
+				obj.entry("compact").or_insert(Value::Bool(true));
+			}
+			"get_device_info" => {
+				// Rack patches have hundreds of destinations. Preserve the preset
+				// names and next_offset even on the first unfiltered lookup.
+				if obj.get("limit").is_none_or(Value::is_null) {
+					obj.insert("limit".into(), Value::from(32));
+				}
+			}
+			"load_preset" if self.hidden.contains(&"list_presets") => {
+				if obj
+					.get("source")
+					.is_some_and(|s| !s.is_null() && s != "factory")
+				{
+					return Err("Only factory presets are available in this session.".into());
+				}
+				obj.insert("source".into(), Value::String("factory".into()));
+			}
 			"save_project" => {
 				let raw = obj.get("path").and_then(Value::as_str).unwrap_or(
 					self.policy
@@ -767,6 +807,12 @@ fn offered(name: &str, allow_plugins: bool) -> bool {
 /// File-path tools get a note that paths are relative to the session folder.
 fn describe(name: &str, description: String) -> String {
 	match name {
+		"list_devices" => {
+			format!("{description} Compact by default. Inspect controls with get_device_info.")
+		}
+		"get_device_info" => {
+			format!("{description} Default page size 32. Follow next_offset or narrow param_query.")
+		}
 		"save_project" | "open_project" | "render" | "import_audio" | "import_midi"
 		| "export_midi" | "get_audio_info" | "relink_files" | "pack_project" | "export_stems"
 		| "audio_to_midi" | "print_mix" | "analyze_album" | "preview_codec" => format!(
@@ -1260,9 +1306,14 @@ mod tests {
 			"\tvst3:abc",
 			"ABCDEF012345",
 		] {
-			for name in ["get_device_info", "insert_device", "create_track"] {
+			for name in [
+				"get_device_info",
+				"insert_device",
+				"create_track",
+				"update_track",
+			] {
 				let spec = json!({"device": id});
-				let args = if name == "create_track" {
+				let args = if matches!(name, "create_track" | "update_track") {
 					json!({"instrument": spec})
 				} else {
 					spec
@@ -1363,6 +1414,10 @@ mod tests {
 		blocked(
 			"set_output_routes",
 			json!({"track_id":external,"routes":[]}),
+		);
+		blocked(
+			"update_track",
+			json!({"track_id":external,"instrument":{"device":"instrument_rack"}}),
 		);
 		for (name, args) in [
 			("add_marker", json!({"name":"Intro","beat":0})),

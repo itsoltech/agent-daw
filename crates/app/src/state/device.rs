@@ -56,6 +56,21 @@ impl KnobSpec {
 		self
 	}
 
+	/// The unitless rack ranges include both switches and continuous values.
+	pub fn registered(p: &ParamInfo) -> Self {
+		let mut spec = Self::for_param(p.min, p.max, p.default, p.unit);
+		if p.id.ends_with("_pan") || p.id.ends_with("_vel_low") || p.id.ends_with("_vel_high") {
+			spec.integer = false;
+		} else if matches!(p.unit, "MIDI" | "bit")
+			|| p.id.ends_with("_shift")
+			|| matches!(p.id, "seed" | "drum_seed")
+			|| p.id.starts_with("macro") && p.id.contains("_target")
+		{
+			spec.integer = true;
+		}
+		spec
+	}
+
 	/// Ranges around zero (pan, gain, tune) fill their arc from zero.
 	pub fn bipolar(&self) -> bool {
 		self.min < 0.0 && self.max > 0.0
@@ -150,25 +165,31 @@ pub fn parse_value(
 	if matches!(lower.as_str(), "-inf" | "-∞" | "off") && unit == "dB" {
 		return Ok(clamped(min, min, max));
 	}
-	if unit == "pan%" {
+	if matches!(unit, "pan" | "pan%") {
+		let scale = if unit == "pan" { 0.01 } else { 1.0 };
 		if lower == "c" {
 			return Ok(clamped(0.0, min, max));
 		}
 		if let Some(rest) = lower.strip_prefix('l')
 			&& let Ok(v) = rest.trim().parse::<f32>()
 		{
-			return Ok(clamped(-v, min, max));
+			return Ok(clamped(-v * scale, min, max));
 		}
 		if let Some(rest) = lower.strip_prefix('r')
 			&& let Ok(v) = rest.trim().parse::<f32>()
 		{
-			return Ok(clamped(v, min, max));
+			return Ok(clamped(v * scale, min, max));
 		}
 	}
 	if unit == "Hz"
 		&& let Some(hz) = note_to_hz(&text)
 	{
 		return Ok(clamped(hz, min, max));
+	}
+	if unit == "MIDI"
+		&& let Some(n) = note_to_midi(&text)
+	{
+		return Ok(clamped(n as f32, min, max));
 	}
 	if let Some(v) = parse_fraction(&lower) {
 		return Ok(clamped(v, min, max));
@@ -227,12 +248,15 @@ fn unit_scale(suffix: &str, unit: &str) -> Option<f32> {
 		},
 		"dB" => (s == "db").then_some(1.0),
 		"%" | "pan%" => (s == "%" || s == "pct").then_some(1.0),
+		"pan" => (s == "%" || s == "pct").then_some(0.01),
 		"cents" => matches!(s, "c" | "ct" | "cent" | "cents").then_some(1.0),
 		"semitones" => {
 			matches!(s, "st" | "semi" | "semis" | "semitone" | "semitones").then_some(1.0)
 		}
 		"ratio" => matches!(s, ":1" | ": 1").then_some(1.0),
 		"voices" => matches!(s, "v" | "voice" | "voices").then_some(1.0),
+		"deg" => matches!(s, "°" | "deg").then_some(1.0),
+		"bit" | "x" | "MIDI" => unit.eq_ignore_ascii_case(s).then_some(1.0),
 		_ => None,
 	}
 }
@@ -266,6 +290,11 @@ fn parse_fraction(s: &str) -> Option<f32> {
 
 /// Frequency of a note name ("C4" = middle C, "A4" = 440 Hz, "F#2", "Bb3"; the sharp and flat signs too).
 pub fn note_to_hz(text: &str) -> Option<f32> {
+	let midi = note_to_midi(text)?;
+	Some(440.0 * 2f32.powf((midi as f32 - 69.) / 12.0))
+}
+
+fn note_to_midi(text: &str) -> Option<i32> {
 	let mut chars = text.trim().chars().peekable();
 	let letter = chars.next()?.to_ascii_uppercase();
 	let base = match letter {
@@ -288,8 +317,7 @@ pub fn note_to_hz(text: &str) -> Option<f32> {
 		chars.next();
 	}
 	let octave: i32 = chars.collect::<String>().trim().parse().ok()?;
-	let midi = (octave + 1) * 12 + semis;
-	Some(440.0 * 2f32.powf((midi - 69) as f32 / 12.0))
+	octave.checked_add(1)?.checked_mul(12)?.checked_add(semis)
 }
 
 /// Text normalized for comparing choices: lower case, no spaces, "dotted x" = "x.",
@@ -401,6 +429,7 @@ fn format_value_en(value: f32, unit: &str) -> String {
 				format!("{v:.0} %")
 			}
 		}
+		"pan" => format_value_en(v * 100.0, "pan%"),
 		"pan%" => {
 			let p = v.round() as i32;
 			match p {
@@ -419,6 +448,11 @@ fn format_value_en(value: f32, unit: &str) -> String {
 		}
 		"ratio" => format!("{v:.1}:1"),
 		"voices" => format!("{v:.0}"),
+		"deg" => format!("{v:.0}°"),
+		"bit" => format!("{v:.0} bit"),
+		"x" => format!("{v:.2}x"),
+		"MIDI" => cadenza_model::note_name(v.round().clamp(0., 127.) as u8),
+		"seed" => format!("{v:.0}"),
 		// Stepped/choice params go through `format_choice` instead; a Knob with an empty
 		// unit is always a continuous value (e.g. EQ Q), so it always gets 2 decimals.
 		"" => format!("{v:.2}"),
@@ -579,6 +613,16 @@ pub fn param_choices(device: &str, param: &str) -> Option<&'static [&'static str
 		("delay", "sync") => delay_sync_choices(),
 		("saturator", "mode") => &const { [mark("Tape"), mark("Tube"), mark("Hard clip")] },
 		("wah", "mode") => &const { [mark("Manual"), mark("Envelope"), "LFO"] },
+		("vintage", "mode") => &const { [mark("Tape"), mark("Vinyl"), mark("Sampler")] },
+		("hybrid_synth", "osc1_wave" | "osc2_wave" | "osc3_wave") => {
+			&crate::state::poly_synth_editor::WAVE_NAMES[..4]
+		}
+		("instrument_rack", p) if p.starts_with("synth_") => {
+			return param_choices("hybrid_synth", &p[6..]);
+		}
+		("instrument_rack", p) if p.starts_with("sample_") => {
+			return param_choices("sampler", &p[7..]);
+		}
 		("poly_synth", "osc1_wave" | "osc2_wave") => &crate::state::poly_synth_editor::WAVE_NAMES,
 		("poly_synth", "osc1_table" | "osc2_table") => {
 			&crate::state::poly_synth_editor::TABLE_NAMES
@@ -805,7 +849,7 @@ fn capitalize(word: &str) -> String {
 /// One ↑ / ↓ key press on a parameter (`dir` ±1): 0.5 dB (Shift: 0.1) on dB values, one
 /// step on whole-number ones, else 1 % of the knob travel (Shift: 0.1 %).
 pub fn nudge(p: &ParamInfo, value: f32, dir: f32, fine: bool) -> f32 {
-	let spec = KnobSpec::for_param(p.min, p.max, p.default, p.unit);
+	let spec = KnobSpec::registered(p);
 	let v = if p.unit == "dB" {
 		let step = if fine { 0.1 } else { 0.5 };
 		((value + dir * step) / step).round() * step
@@ -830,6 +874,9 @@ pub fn main_param(device: &str) -> Option<&'static str> {
 		"wah" => "position",
 		"gain" => "gain",
 		"poly_synth" => "filter_cutoff",
+		"hybrid_synth" => "cutoff",
+		"instrument_rack" => "macro1",
+		"vintage" => "wow",
 		"electric_piano" => "brightness",
 		_ => return None,
 	})
@@ -890,6 +937,11 @@ mod tests {
 
 	#[test]
 	fn parses_numbers_units_and_shorthand() {
+		assert_eq!(parse("C#4", "MIDI", 0., 127.).value, 61.);
+		assert_eq!(format_value(61., "MIDI"), "C#4");
+		assert_eq!(parse("L25", "pan", -1., 1.).value, -0.25);
+		assert_eq!(parse("25%", "pan", -1., 1.).value, 0.25);
+		assert_eq!(format_value(-0.25, "pan"), "L25");
 		assert!(close(parse("3.2k", "Hz", 20.0, 20_000.0).value, 3200.0));
 		assert!(close(parse("3.2 kHz", "Hz", 20.0, 20_000.0).value, 3200.0));
 		assert!(close(parse("440hz", "Hz", 20.0, 20_000.0).value, 440.0));

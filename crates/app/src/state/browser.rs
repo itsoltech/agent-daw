@@ -42,6 +42,12 @@ impl BrowserItem {
 					|| match self.source {
 						Source::Sampler(category) => instrument_match(category, &self.name, word),
 						Source::Builtin => match self.id.as_str() {
+							"drum_designer" => "snare kick ghost kit cymbal percussion",
+							"hybrid_synth" => {
+								"synthesizer fm additive physical string resonator mono sub"
+							}
+							"instrument_rack" => "layer split multisample macro",
+							"vintage" => "tape vinyl wow flutter lo-fi lofi early sampler",
 							"pitch_correct" => {
 								"vocal tune auto tune autotune auto-tune pitch correction"
 							}

@@ -2,18 +2,26 @@
 
 use crate::effects::{
 	amp_cab, chorus, compressor, delay, eq, gain, guitar_amp, limiter, multiband_saturator,
-	pitch_correct, rate_reducer, resonant_saturator, reverb, saturator, transient_shaper, wah,
+	pitch_correct, rate_reducer, resonant_saturator, reverb, saturator, transient_shaper, vintage,
+	wah,
 };
-use crate::instruments::{drum_machine, drum_sampler, electric_piano, poly_synth, sampler};
+use crate::instruments::{
+	drum_designer, drum_machine, drum_sampler, electric_piano, hybrid_synth, instrument_rack,
+	poly_synth, sampler,
+};
 use crate::processor::{DeviceInfo, Processor};
 
-static REGISTRY: [&DeviceInfo; 21] = [
+static REGISTRY: [&DeviceInfo; 25] = [
 	&poly_synth::INFO,
+	&instrument_rack::INFO,
+	&hybrid_synth::INFO,
+	&drum_designer::INFO,
 	&drum_machine::INFO,
 	&electric_piano::INFO,
 	&sampler::INFO,
 	&drum_sampler::INFO,
 	&eq::INFO,
+	&vintage::INFO,
 	&compressor::INFO,
 	&limiter::INFO,
 	&reverb::INFO,
@@ -59,11 +67,15 @@ pub fn effect_takes_midi(device: &str) -> bool {
 /// Instantiates a built-in device by id. Call `prepare` before `process`.
 pub fn create(id: &str) -> Option<Box<dyn Processor>> {
 	Some(match id {
+		"drum_designer" => Box::new(drum_designer::DrumDesigner::new()),
+		"hybrid_synth" => Box::new(hybrid_synth::HybridSynth::new()),
+		"instrument_rack" => Box::new(instrument_rack::InstrumentRack::new()),
 		"poly_synth" => Box::new(poly_synth::PolySynth::new()),
 		"drum_machine" => Box::new(drum_machine::DrumMachine::new()),
 		"electric_piano" => Box::new(electric_piano::ElectricPiano::new()),
 		"sampler" => Box::new(sampler::Sampler::new()),
 		"drum_sampler" => Box::new(drum_sampler::DrumSampler::new()),
+		"vintage" => Box::new(vintage::Vintage::new()),
 		"eq" => Box::new(eq::Eq::new()),
 		"compressor" => Box::new(compressor::Compressor::new()),
 		"limiter" => Box::new(limiter::Limiter::new()),

@@ -437,7 +437,8 @@ pub fn apply_preset(device: &mut Device, preset: &FactoryPreset) -> Result<(), E
 }
 
 /// What a freshly created built-in device starts with: the params and zones of its first
-/// sampled factory preset (`sampler`: "Sine Pad", `drum_sampler`: "Synth Kit"), so it
+/// factory preset (`sampler`: "Sine Pad", `drum_sampler`: "Synth Kit",
+/// `instrument_rack`: "Warm Keys" with optional sample zones), so it
 /// makes sound out of the box. `None` for devices that do not play samples.
 pub fn default_content(device_id: &str) -> Result<Option<DeviceContent>, EngineError> {
 	if !cadenza_dsp::uses_samples(device_id) {

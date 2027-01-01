@@ -545,6 +545,28 @@ fn header_menu(ui: &mut Ui, state: &mut AppState) {
 		.accesskit_node_builder(button.id, |node| node.set_expanded(open));
 	menu.show(|ui| {
 		ui.set_min_width(260.0);
+		let advice = state.ai.input.split_whitespace().next() == Some("/advice");
+		if ui
+			.add_enabled(
+				!state.ai.busy() && !state.ai.work.paused,
+				egui::Button::selectable(advice, format!("{}  /advice", tr("Explain"))),
+			)
+			.clicked()
+		{
+			if advice {
+				state.ai.input = state
+					.ai
+					.input
+					.trim_start()
+					.trim_start_matches("/advice")
+					.trim_start()
+					.to_owned();
+			} else {
+				state.ai.input.insert_str(0, "/advice ");
+			}
+			ui.memory_mut(|m| m.request_focus(Id::new(INPUT_ID)));
+			ui.close();
+		}
 		if ui
 			.add_enabled(!state.ai.busy(), egui::Button::new(tr("New conversation")))
 			.clicked()
@@ -1467,11 +1489,8 @@ mod tests {
 	use egui_kittest::{Harness, kittest::Queryable};
 	use std::time::{Duration, Instant};
 
-	#[test]
-	fn work_controls_and_history_stay_put_through_the_whole_turn() {
-		let mut state = AppState::headless();
-		state.ai.items.push(ChatItem::User("Anchor".into()));
-		let mut h = Harness::builder().build_ui_state(
+	fn chat_harness(state: AppState) -> Harness<'static, (ChatUi, AppState)> {
+		Harness::builder().build_ui_state(
 			|ui, (chat, state): &mut (ChatUi, AppState)| {
 				if theme::needs_apply(ui.ctx()) {
 					theme::apply(ui.ctx());
@@ -1481,7 +1500,31 @@ mod tests {
 				chat.show(ui, state);
 			},
 			(ChatUi::default(), state),
-		);
+		)
+	}
+
+	#[test]
+	fn advice_toggle_keeps_the_request_in_the_composer() {
+		let mut state = AppState::headless();
+		let draft = "How can I leave room for a vocal over Warm Keys?";
+		state.ai.input = draft.into();
+		let mut h = chat_harness(state);
+		h.run_steps(3);
+		for expected in [format!("/advice {draft}"), draft.to_owned()] {
+			h.get_by_label("More").click();
+			h.run_steps(3);
+			h.get_by_label_contains("/advice").click();
+			h.run_steps(2);
+			assert_eq!(h.state().1.ai.input, expected);
+			assert!(!h.state().1.ai.busy());
+		}
+	}
+
+	#[test]
+	fn work_controls_and_history_stay_put_through_the_whole_turn() {
+		let mut state = AppState::headless();
+		state.ai.items.push(ChatItem::User("Anchor".into()));
+		let mut h = chat_harness(state);
 		let anchors = |h: &Harness<'_, (ChatUi, AppState)>| {
 			[
 				"Anchor",

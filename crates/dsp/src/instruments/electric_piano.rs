@@ -341,7 +341,7 @@ impl Processor for ElectricPiano {
 		}
 		self.lfo_phase = 0.0;
 		self.held.clear();
-		self.expr.reset_controllers();
+		self.expr = Expression::default();
 		self.trem_depth.snap();
 		self.gain.snap();
 	}

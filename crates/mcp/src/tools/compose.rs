@@ -206,7 +206,7 @@ fn lane_pitch(name: &str) -> Result<u8, McpError> {
 }
 
 /// Lanes the track's drum instrument would leave silent: a drum_sampler pad with no sample,
-/// or a note the drum_machine has no sound for.
+/// or a note the current drum synthesizer has no sound for.
 pub(crate) fn drum_lane_warnings<'a>(
 	project: &cadenza_model::Project,
 	track: TrackId,
@@ -216,6 +216,14 @@ pub(crate) fn drum_lane_warnings<'a>(
 		return Vec::new();
 	};
 	let mut warnings = Vec::new();
+	if device.builtin_id() == Some("instrument_rack")
+		&& device
+			.params
+			.get("drum_mute")
+			.is_none_or(|mute| *mute >= 0.5)
+	{
+		warnings.push("The Rack drum layer is muted. Check drum_mute and the active layers before playing this drum pattern.".into());
+	}
 	for (lane, pitch) in lanes {
 		match device.builtin_id() {
 			Some("drum_sampler")
@@ -234,6 +242,11 @@ pub(crate) fn drum_lane_warnings<'a>(
 				warnings.push(format!(
 					"lane '{lane}' ({pitch}) is silent on drum_machine (it plays GM notes 35-81: \
 					 kit, cymbals and Latin percussion): use a drum_sampler with a sample on that pad"
+				));
+			}
+			Some("drum_designer") if !cadenza_dsp::instruments::drum_designer::plays(pitch) => {
+				warnings.push(format!(
+					"lane '{lane}' ({pitch}) is silent on drum_designer. Use GM notes 35–81."
 				));
 			}
 			_ => {}
