@@ -14,3 +14,4 @@ pub mod resonant_saturator;
 pub mod reverb;
 pub mod saturator;
 pub mod transient_shaper;
+pub mod vintage;

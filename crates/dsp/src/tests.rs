@@ -193,7 +193,7 @@ fn instruments_sound_and_decay_to_silence() {
 		.iter()
 		.filter(|d| d.role == DeviceRole::Instrument)
 	{
-		let notes: &[u8] = if info.id == "drum_machine" {
+		let notes: &[u8] = if matches!(info.id, "drum_machine" | "drum_designer") {
 			&[
 				36, 37, 38, 39, 42, 46, 41, 45, 48, 49, 51, 52, 53, 54, 55, 56, 60, 61, 62, 63, 64,
 				65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81,
@@ -241,7 +241,11 @@ fn note_on_is_sample_accurate() {
 		let mut r = vec![0.0_f32; 512];
 		let ev = [MidiEvent::NoteOn {
 			offset: 200,
-			pitch: if info.id == "drum_machine" { 38 } else { 60 },
+			pitch: if matches!(info.id, "drum_machine" | "drum_designer") {
+				38
+			} else {
+				60
+			},
 			velocity: 1.0,
 		}];
 		p.process(&mut l, &mut r, &ev, &Transport::default());

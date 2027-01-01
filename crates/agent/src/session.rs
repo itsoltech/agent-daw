@@ -21,7 +21,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+mod presets;
 mod progress;
+pub use presets::{PresetAccess, PresetRequest};
 mod team;
 use team::Team;
 pub use team::{BackendFactory, MAX_SUBAGENTS, RUN_SUBAGENTS};
@@ -81,6 +83,12 @@ pub const EXPLAIN_TOOLS: &[&str] = &[
 pub const DEFAULT_SESSION_MAX_TURNS: u32 = 40;
 /// Condense the conversation once a request's input reaches this many tokens.
 pub const DEFAULT_SESSION_COMPACT_AT: u64 = 60_000;
+
+/// Explicit read-only requests work in any language after the command.
+pub fn is_advice_request(request: &str) -> bool {
+	request.split_whitespace().next() == Some("/advice")
+		|| request.trim_start().starts_with("Explain this device")
+}
 
 /// Settings of an in-app conversation.
 #[derive(Debug, Clone)]
@@ -203,7 +211,14 @@ impl SessionTools<'_> {
 		tokio::select! {
 			biased;
 			_ = self.team.cancel.cancelled() => None,
-			guard = self.team.gate.lock() => Some(guard),
+			guard = self.team.gate.lock() => {
+				if lock(&self.session()).change_key().0 != self.team.epoch {
+					// A new document must not receive edits or audio requests from an old turn.
+					self.team.cancel.cancel();
+					return None;
+				}
+				Some(guard)
+			},
 		}
 	}
 
@@ -212,7 +227,9 @@ impl SessionTools<'_> {
 			.specs()
 			.iter()
 			.filter(|s| !self.read_only || EXPLAIN_TOOLS.contains(&s.name.as_str()))
-			.filter(|s| self.actor == 0 || !matches!(s.name.as_str(), "undo" | "redo"))
+			.filter(|s| {
+				self.actor == 0 || !matches!(s.name.as_str(), "undo" | "redo" | "save_preset")
+			})
 	}
 
 	pub async fn call(&self, call: &ToolCall) -> ToolOutcome {
@@ -251,7 +268,27 @@ impl SessionTools<'_> {
 					.on_tool_result(&call.name, &outcome.summary, None);
 				return outcome;
 			}
-			self.bridge.call_with_result(call).await
+			if call.name == "save_preset"
+				&& let Some(access) = &self.team.preset_access
+			{
+				match access
+					.save(&self.session(), &call.arguments, self.team.cancel)
+					.await
+				{
+					Ok(result) => (
+						ToolOutcome {
+							content: result.to_string(),
+							is_error: false,
+							effect: crate::tools::Effect::None,
+							summary: "Saved user preset".into(),
+						},
+						Some(result),
+					),
+					Err(message) => refusal(message),
+				}
+			} else {
+				self.bridge.call_with_result(call).await
+			}
 		};
 		self.observer
 			.on_tool_result(&call.name, &outcome.summary, result.as_ref());
@@ -267,6 +304,7 @@ struct TurnResult {
 
 pub struct SessionAgent {
 	factory: Option<BackendFactory>,
+	preset_access: Option<PresetAccess>,
 	config: SessionConfig,
 	provider: SessionBackend,
 	tools: ToolBridge,
@@ -311,6 +349,7 @@ impl SessionAgent {
 		let tools = Self::bridge(&config, &session, provider.isolated())?;
 		Ok(Self {
 			factory: None,
+			preset_access: None,
 			total: Budget::new(f64::INFINITY),
 			config,
 			provider,
@@ -372,6 +411,7 @@ impl SessionAgent {
 		}
 		if switched {
 			// Never forward a hosted agent's conversation to a different backend.
+			self.preset_access = None;
 			self.clear();
 		}
 		if provider.model() != self.provider.model() || provider.name() != self.provider.name() {
@@ -441,6 +481,34 @@ impl SessionAgent {
 	/// Enable structured progress only in hosts that present it to the user.
 	pub fn enable_planning(&mut self) {
 		self.tools.add_session_tool(progress::spec());
+	}
+
+	/// Let the isolated desktop backend request one user-confirmed built-in preset
+	/// save at a time. Other providers retain their normal MCP preset capabilities.
+	pub fn enable_preset_save(&mut self, access: PresetAccess) {
+		let SessionBackend::Codex(c) = &mut self.provider else {
+			return;
+		};
+		self.preset_access = Some(access);
+		if !self.tools.specs().iter().any(|s| s.name == "save_preset")
+			&& let Some(d) = self
+				.tools
+				.server()
+				.tool_definitions()
+				.into_iter()
+				.find(|d| d.name == "save_preset")
+		{
+			c.clear();
+			let mut parameters = crate::tools::sanitize_schema(d.input_schema);
+			if let Some(fields) = parameters["properties"].as_object_mut() {
+				fields.remove("overwrite");
+			}
+			self.tools.add_session_tool(ToolSpec {
+				name: d.name,
+				description: "When explicitly asked to keep a selected sound, request confirmation in the editor to save this built-in device as a new user preset. Includes sample references and modulation. Does not include other devices. Cannot overwrite. Respect a refusal.".into(),
+				parameters,
+			});
+		}
 	}
 
 	pub fn tools(&self) -> &[ToolSpec] {
@@ -547,13 +615,20 @@ impl SessionAgent {
 		cancel: &CancelToken,
 	) -> Result<RequestOutcome, AgentError> {
 		let label = format!("AI: {}", clip(request.trim(), 60));
-		self.run_labeled(request, label, false, context, observer, cancel)
-			.await
+		self.run_labeled(
+			request,
+			label,
+			is_advice_request(request),
+			context,
+			observer,
+			cancel,
+		)
+		.await
 	}
 
 	/// A read-only request ("Explain this device"): the model may only read the project
-	/// ([`EXPLAIN_TOOLS`]); any other tool call is refused, and whatever changed anyway is
-	/// reverted, so the request leaves no undo step. `request` is usually
+	/// ([`EXPLAIN_TOOLS`]); any other tool call is refused. It never opens or unwinds
+	/// another producer's undo group. `request` is usually
 	/// [`prompt::explain_request`].
 	pub async fn run_explain(
 		&mut self,
@@ -622,6 +697,16 @@ impl SessionAgent {
 	) -> Result<RequestOutcome, AgentError> {
 		self.update_policy(context)?;
 		self.transcript()?;
+		let key = {
+			let mut session = lock(&self.session);
+			if !read_only {
+				if session.document().in_group() {
+					return Err(AgentError::Config("Another edit is in progress. Finish it before starting a producer request.".into()));
+				}
+				session.document_mut().begin_group(undo_label.clone());
+			}
+			session.change_key()
+		};
 		let transcript = self.transcript.take().expect("created above");
 		let result = self
 			.run_request_inner(
@@ -632,6 +717,7 @@ impl SessionAgent {
 				observer,
 				cancel,
 				&transcript,
+				key,
 			)
 			.await;
 		self.transcript = Some(transcript);
@@ -648,6 +734,7 @@ impl SessionAgent {
 		observer: &dyn AgentObserver,
 		cancel: &CancelToken,
 		transcript: &Transcript,
+		key: ChangeKey,
 	) -> RequestOutcome {
 		let tee = TeeObserver {
 			user: observer,
@@ -667,15 +754,10 @@ impl SessionAgent {
 				"context": context.render(),
 			}),
 		);
-		let key = self.change_key();
 		if self.seen.is_some_and(|seen| seen.0 != key.0) && self.provider.isolated() {
 			self.clear();
 		}
-		lock(&self.session)
-			.document_mut()
-			.begin_group(undo_label.clone());
-
-		let team = Team::new(self, request, context, observer, cancel, transcript);
+		let team = Team::new(self, request, context, observer, cancel, transcript, key.0);
 		let TurnResult {
 			status,
 			error,
@@ -686,14 +768,14 @@ impl SessionAgent {
 
 		let edited = {
 			let mut session = lock(&self.session);
-			let edited = if read_only {
-				// Nothing a read-only request did may stay (nor leave an undo step).
-				let _ = session.document_mut().abort_group();
-				false
+			let owns_group = !read_only && session.change_key().0 == key.0;
+			let edited = owns_group && session.document_mut().end_group();
+			// A simultaneous edit during advice was never shown to this provider.
+			self.seen = Some(if owns_group {
+				session.change_key()
 			} else {
-				session.document_mut().end_group()
-			};
-			self.seen = Some(session.change_key());
+				key
+			});
 			edited
 		};
 		self.total.absorb(&budget);

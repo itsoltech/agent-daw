@@ -471,9 +471,10 @@ pub fn build_pattern_clip(
 			args.start_beat, pattern.id, pattern.meter
 		));
 	}
+	let instrument = track.instrument.as_ref().and_then(|d| d.builtin_id());
 	let drums = matches!(
-		track.instrument.as_ref().and_then(|d| d.builtin_id()),
-		Some("drum_machine" | "drum_sampler")
+		instrument,
+		Some("drum_machine" | "drum_sampler" | "drum_designer")
 	);
 	if pattern.role.is_percussive() && pattern.harmony == Harmony::None {
 		let mut lanes: Vec<(&str, u8)> = Vec::new();
@@ -483,9 +484,9 @@ pub fn build_pattern_clip(
 			}
 		}
 		warnings.extend(drum_lane_warnings(project, args.track_id, lanes));
-		if track.instrument.is_some() && !drums {
+		if track.instrument.is_some() && instrument != Some("instrument_rack") && !drums {
 			warnings.push(format!(
-				"'{}' is a drum pattern but track '{}' has no drum instrument (drum_machine or \
+				"'{}' is a drum pattern but track '{}' has no drum instrument (drum_machine, drum_designer or \
 				 drum_sampler): its notes will play as pitches",
 				pattern.id, track.name
 			));

@@ -717,7 +717,7 @@ impl Processor for Sampler {
 		self.last_pitch = None;
 		self.rr = [0; 17];
 		self.held.clear();
-		self.expr.reset_controllers();
+		self.expr = Expression::default();
 	}
 
 	fn tail_seconds(&self) -> f32 {

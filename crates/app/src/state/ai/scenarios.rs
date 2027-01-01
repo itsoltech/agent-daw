@@ -194,6 +194,78 @@ fn assert_limited(s: &AppState) {
 }
 
 #[test]
+fn sound_design_advice_is_read_only_and_saved_settings_appear_in_the_open_editor() {
+	use crate::state::selection::DeviceRef;
+	use serde_json::json;
+	let dir = tempfile::tempdir().unwrap();
+	let mut song = Project::new("Verse");
+	let keys = Track::new("Keys", TrackKind::Instrument)
+		.with_instrument(Device::builtin("instrument_rack", "Instrument Rack"));
+	let rack = DeviceRef {
+		track: Some(keys.id),
+		device: keys.instrument.as_ref().unwrap().id,
+	};
+	song.tracks.push(keys);
+	song.save_json(dir.path().join("Guitars.cdz")).unwrap();
+	let load = json!({"track_id":rack.track,"device_id":rack.device,
+		"source":"factory","name":"Warm Keys"})
+	.to_string();
+	let edit = json!({"track_id":rack.track,"device_id":rack.device,
+		"params":{"ep_level":-20}})
+	.to_string();
+	let save = json!({"track_id":rack.track,"device_id":rack.device,
+		"name":"Verse Keys"})
+	.to_string();
+	let (mut s, _) = editor(
+		dir.path(),
+		[
+			ScriptedTurn::tools(
+				None,
+				&[("set_device_params", &edit), ("save_preset", &save)],
+			),
+			ScriptedTurn::text("Keep the electric layer low."),
+			ScriptedTurn::tools(
+				None,
+				&[("load_preset", &load), ("set_device_params", &edit)],
+			),
+			ScriptedTurn::text("The electric layer is at -20 dB."),
+			ScriptedTurn::tools(None, &[("save_preset", &save)]),
+			ScriptedTurn::text("Saved Verse Keys."),
+		],
+	);
+	let presets = dir.path().join("presets");
+	s.session().set_preset_dir(&presets);
+	assert!(s.open_device_editor(rack));
+	assert!(!s.device_presets(rack).iter().any(|entry| entry.user));
+	assert!(s.submit_producer(
+		"/advice How can I keep the piano clear of a rap vocal?",
+		"",
+		false
+	));
+	finish(&mut s);
+	assert_eq!(s.project(), &song);
+	assert!(!presets.exists());
+	assert!(s.submit_producer(
+		"Load Warm Keys and set the electric layer to -20 dB.",
+		"",
+		false
+	));
+	finish(&mut s);
+	assert_eq!(s.device(rack).unwrap().params["ep_level"], -20.);
+	assert!(!s.device_presets(rack).iter().any(|entry| entry.user));
+	assert!(s.submit_producer("Save this as Verse Keys.", "", false));
+	finish(&mut s);
+	assert!(
+		s.device_presets(rack)
+			.iter()
+			.any(|entry| entry.user && entry.name == "Verse Keys")
+	);
+	assert_eq!(s.document().history_labels().len(), 1);
+	s.undo();
+	assert_eq!(s.project(), &song);
+}
+
+#[test]
 fn suggestions_reopen_with_their_chat_and_expire_on_the_next_request() {
 	let dir = tempfile::tempdir().unwrap();
 	let (mut s, trace) = editor(

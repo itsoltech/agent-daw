@@ -188,6 +188,12 @@ pub enum FileAction {
 	PadLayer,
 	/// A folder of drum samples mapped onto the pads by name.
 	KitFolder,
+	ExportRack(crate::state::selection::DeviceRef),
+	ImportRack(crate::state::selection::DeviceRef),
+	RackSample(
+		crate::state::selection::DeviceRef,
+		crate::state::samples::SampleSlot,
+	),
 	/// The MPE file of a Convert to MIDI preview.
 	ExportMpe,
 }
@@ -208,6 +214,9 @@ impl FileAction {
 			Self::PadSample => tr("Load a sample into the pad"),
 			Self::PadLayer => tr("Add a layer to the pad"),
 			Self::KitFolder => tr("Map a folder of drum samples onto the pads"),
+			Self::ExportRack(_) => tr("Export Rack"),
+			Self::ImportRack(_) => tr("Import Rack"),
+			Self::RackSample(..) => tr("Load sample"),
 			Self::ExportMpe => tr("Export MPE MIDI file"),
 		}
 	}
@@ -239,6 +248,7 @@ pub fn file_dialog(
 			FileAction::ImportAudio
 			| FileAction::MixReference
 			| FileAction::MatchReference
+			| FileAction::RackSample(..)
 			| FileAction::PadSample
 			| FileAction::PadLayer => dialog
 				.add_filter("Audio", crate::state::AUDIO_EXTENSIONS)
@@ -247,6 +257,8 @@ pub fn file_dialog(
 			FileAction::ExportFolder
 			| FileAction::UnpackFolder
 			| FileAction::RelinkFolder
+			| FileAction::ExportRack(_)
+			| FileAction::ImportRack(_)
 			| FileAction::KitFolder => dialog.pick_folder(),
 			FileAction::PackArchive => dialog
 				.add_filter("Agent DAW project archive", &["cdzpack"])

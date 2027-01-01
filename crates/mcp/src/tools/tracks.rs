@@ -104,16 +104,72 @@ pub fn create_track(
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct UpdateTrackArgs {
 	pub track_id: TrackId,
+	/// Set an instrument on this MIDI track. Keep clips, mixer and inserts.
+	#[serde(default)]
+	pub instrument: Option<DeviceSpec>,
+	/// Required when replacing an instrument. Pass its current instance ID from get_project.
+	/// Replacement removes that instrument's automation. Use set_device_params to edit in place.
+	#[serde(default)]
+	pub replace_device_id: Option<DeviceId>,
 	#[serde(flatten)]
 	pub patch: TrackPatch,
 }
 
-pub fn update_track(session: &mut Session, args: UpdateTrackArgs) -> Result<(), McpError> {
-	session.document_mut().execute(Command::UpdateTrack {
-		track: args.track_id,
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct UpdateTrackOutput {
+	pub ok: bool,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub instrument_device_id: Option<DeviceId>,
+}
+
+pub fn update_track(
+	session: &mut Session,
+	args: UpdateTrackArgs,
+) -> Result<UpdateTrackOutput, McpError> {
+	let track = args.track_id;
+	let empty = args.patch == TrackPatch::default();
+	let update = Command::UpdateTrack {
+		track,
 		patch: args.patch,
-	})?;
-	Ok(())
+	};
+	let mut instrument_device_id = None;
+	let command = if let Some(spec) = args.instrument {
+		let t = session
+			.document()
+			.project()
+			.track(track)
+			.ok_or(cadenza_model::ModelError::TrackNotFound(track))?;
+		if t.instrument.as_ref().map(|d| d.id) != args.replace_device_id {
+			return Err(McpError::Invalid(
+				"Check get_project. To replace the instrument pass its current replace_device_id. Omit it for an empty slot.".into()
+			));
+		}
+		let device = build_spec(session, &spec, DeviceRole::Instrument)?;
+		instrument_device_id = Some(device.id);
+		let set = Command::SetInstrument {
+			track,
+			device: Some(device),
+		};
+		if empty {
+			set
+		} else {
+			Command::Batch {
+				label: "Update track and instrument".into(),
+				commands: vec![update, set],
+			}
+		}
+	} else if args.replace_device_id.is_some() {
+		return Err(McpError::Invalid(
+			"replace_device_id requires an instrument.".into(),
+		));
+	} else {
+		update
+	};
+	session.document_mut().execute(command)?;
+	Ok(UpdateTrackOutput {
+		ok: true,
+		instrument_device_id,
+	})
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

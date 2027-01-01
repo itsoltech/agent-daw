@@ -101,6 +101,8 @@ pub struct AiChat {
 	pub settings: AiSettings,
 	/// Shared with the active Codex session so a decision affects pending audio requests.
 	pub listening: cadenza_agent::listen::AudioAccess,
+	pub preset_access: cadenza_agent::session::PresetAccess,
+	preset_saved: bool,
 	pub items: Vec<ChatItem>,
 	/// The input box.
 	pub input: String,
@@ -167,6 +169,8 @@ impl AiChat {
 			storage: work::Storage::default(),
 			settings: AiSettings::default(),
 			listening: cadenza_agent::listen::AudioAccess::default(),
+			preset_access: Default::default(),
+			preset_saved: false,
 			items: Vec::new(),
 			input: String::new(),
 			total_usd: 0.0,
@@ -230,6 +234,10 @@ impl AiChat {
 
 	/// Sends a request (ignored while one runs or when empty). Returns whether it was sent.
 	pub fn send(&mut self, request: &str, context: AppContext, session: &SharedSession) -> bool {
+		if cadenza_agent::session::is_advice_request(request) {
+			// Keep the read-only capability if a paused job is resumed with feedback.
+			return self.send_explain(request, request.to_owned(), context, session);
+		}
 		self.send_with(request, worker::Pass::Chat, context, session)
 	}
 
@@ -312,6 +320,7 @@ impl AiChat {
 		let settings = self.settings.clone();
 		self.listening.set_mode(self.settings.audio_permission);
 		let listening = self.listening.clone();
+		let preset_access = self.preset_access.clone();
 		let sent = self.worker(session).send(worker::Command::Run {
 			job: Box::new(job),
 			request,
@@ -319,6 +328,7 @@ impl AiChat {
 			context: Box::new(context),
 			settings,
 			listening,
+			preset_access,
 		});
 		if !sent {
 			self.worker = None;
@@ -469,6 +479,7 @@ impl AiChat {
 				summary,
 				result,
 			} => {
+				self.preset_saved |= ok && name == "save_preset";
 				let slot = self.current_request_rev().find_map(|item| match item {
 					ChatItem::Tool {
 						agent: a,

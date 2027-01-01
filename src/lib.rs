@@ -128,7 +128,7 @@ async fn apply(ctx: &mut Context, args: &[String]) -> Result<Value> {
                 }
                 ("mix", "suggest" | "apply")
                 | ("midi", "export")
-                | ("tool", "print_mix" | "preview_codec" | "analyze_album") => {
+                | ("tool", "print_mix" | "preview_codec" | "analyze_album" | "save_preset") => {
                     bail!("operation cannot be batched")
                 }
                 (

@@ -2,10 +2,14 @@
 //! modulators). Loading one replaces a device's explicit parameter values (params left
 //! out return to their defaults) and its modulators.
 
+mod drum_designer;
 mod drum_sampler;
 mod effects;
+mod hybrid_synth;
+mod instrument_rack;
 mod instruments;
 mod poly_synth;
+mod vintage;
 
 pub use drum_sampler::KIT_SAMPLES;
 
@@ -444,6 +448,10 @@ const TIGHT_SYNTH_KIT: FactoryPreset = sampled(
 /// Factory presets of the built-in device `id` (empty for unknown ids).
 pub fn factory_presets(id: &str) -> &'static [FactoryPreset] {
 	match id {
+		"drum_designer" => drum_designer::PRESETS,
+		"hybrid_synth" => hybrid_synth::PRESETS,
+		"instrument_rack" => instrument_rack::PRESETS,
+		"vintage" => vintage::PRESETS,
 		"poly_synth" => &poly_synth::PRESETS,
 		"drum_machine" => instruments::DRUM_MACHINE,
 		"electric_piano" => instruments::ELECTRIC_PIANO,
@@ -511,12 +519,23 @@ mod tests {
 				assert!(z.key_low <= z.key_high && z.key_high <= 127 && z.root_key <= 127);
 				assert!(z.sample.ends_with(".wav") || z.sample.ends_with(".flac"));
 			}
-			assert_eq!(
-				crate::uses_samples(info.id),
-				presets.iter().all(|p| !p.zones.is_empty()) && !presets.is_empty(),
-				"{}: sample devices ship sampled presets",
-				info.id
-			);
+			// A Rack can play its synth layers without a sample map. Its
+			// library must exercise both standalone and sampled patches.
+			if info.id == "instrument_rack" {
+				assert!(crate::uses_samples(info.id));
+				assert!(presets.iter().any(|p| p.zones.is_empty()));
+				assert!(presets.iter().any(|p| !p.zones.is_empty()));
+			} else {
+				for p in presets {
+					assert_eq!(
+						crate::uses_samples(info.id),
+						!p.zones.is_empty(),
+						"{}/{}",
+						info.id,
+						p.name
+					);
+				}
+			}
 			let mut names: Vec<_> = presets.iter().map(|p| p.name).collect();
 			names.sort_unstable();
 			names.dedup();

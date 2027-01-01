@@ -53,6 +53,7 @@ pub enum Command {
 		context: Box<AppContext>,
 		settings: AiSettings,
 		listening: cadenza_agent::listen::AudioAccess,
+		preset_access: cadenza_agent::session::PresetAccess,
 	},
 	/// Starts a new conversation.
 	Clear,
@@ -452,6 +453,7 @@ fn run(setup: WorkerSetup, commands: Receiver<Command>, events: Sender<Event>) {
 				context,
 				settings,
 				listening,
+				preset_access,
 			} => {
 				let (key, source) =
 					resolve_key(settings.provider, &setup.env_dir, setup.store.as_ref());
@@ -493,6 +495,7 @@ fn run(setup: WorkerSetup, commands: Receiver<Command>, events: Sender<Event>) {
 				}
 				let a = agent.as_mut().expect("set above");
 				a.enable_planning();
+				a.enable_preset_save(preset_access);
 				a.enable_subagents(setup.factory.clone());
 				if let Err(e) = job.start(&setup.session, tr("Before agent edits")) {
 					forward.send(Event::Finished(failure(e)));

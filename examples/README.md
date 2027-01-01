@@ -1,3 +1,30 @@
+# After Hours
+
+Open [After Hours](./after_hours.cdz) directly in the desktop app. The four MIDI tracks
+need no external samples. Double-click a track header to play and edit its instrument.
+
+- Use the snare pad and **Ghost note** to hear two velocities without changing the clip.
+  Edit **Wires**, **Shell** or **Damping**. The variation seed stays with the project.
+- Open **Warm Keys** and solo the electric piano. Restore the layers and watch **Macro 2**
+  change the electric level and bell during playback. Bypass **Gentle Tape** in the mixer
+  for a dry comparison.
+- Open **Phase Bass** to compare mono legato and separate attacks, then inspect the
+  physical model in **Paper Harp**. Leave space between the short answers and the chords.
+
+The optional [Rust example](./sound_design.rs) builds a fresh listening folder. Choose a
+new path. It writes the two alternate projects, six stereo 24-bit A/B files and two
+portable projects with samples. Every comparison plays A for ten seconds and B for ten
+seconds at matched integrated loudness. **Layers** separates attack and body and adds
+a layered bass. **One-Clip** routes a single clip across four layers of a Rack.
+Select **Import Rack** on a Rack and choose **Pocket-Rack** to reuse those layers
+in a different project. **Close-Kit** isolates the same drum performance with a
+different strike, wire response and one editable EQ. **Tape-Vinyl** and
+**Vinyl-Sampler** compare the three processing modes on identical layered keys.
+
+```sh
+cargo run --locked --example sound_design -- dist/Sound-Design
+```
+
 # Night Ferry
 
 Instrumental w fis-moll, 100 BPM, metrum 4/4. [Skrypt](./night_ferry.py)

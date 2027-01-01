@@ -78,6 +78,21 @@ Other built-ins (`presets/instruments.rs`, `presets/effects.rs`): `drum_machine`
 chromatically from F1, a reversed crash FX). The dsp test checks every preset (known params in range,
 valid category, unique names, >= 6 per device); `engine/tests/builtin_presets.rs` plays each (effects on
 a keys part): audible and <= -1 dBTP.
+
+Native sound design adds four independent IDs. Existing instrument IDs keep their own
+processors and preset maps. `drum_designer` has 7 kits, plays GM 35–81, and publishes 8
+group triggers followed by one per note in ascending order. `seed` and `variation` affect
+the strike and never the event offset. `hybrid_synth` has 14 patches and 16 voices.
+`vintage` has 9 patches with tape, vinyl and sampler modes. A zero mix preserves dry
+samples. Noise and crackle default to zero. Processing uses prepared buffers.
+
+`instrument_rack` has 7 patches and four fixed children with `synth_`, `ep_`, `sample_`
+and `drum_` prefixes. It accepts a sampler zone map. Each macro adds two independently
+ranged offsets in percent of the destinations' spans. Sum before clamping. Read stable
+codes from `instruments::instrument_rack::macro_targets()`. Code zero disables a route.
+Each layer has 128 consecutive codes with its first 32 reserved for strip controls.
+Append new controls without reordering. No route can point back to a macro.
+
 Wavetables (T35, `util::wavetable`): poly_synth `oscN_wave` 4 = Wavetable (appended choice; defaults
 bit-identical; `wavetable_params_leave_the_classic_waves_bit_identical` checks table/position never touch the other waves) with `oscN_table`
 (Basic sine→tri→saw→square, PWM, Formant vowels, Harmonics sweep, Digital sync/crush) and

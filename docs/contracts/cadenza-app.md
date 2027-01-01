@@ -6,6 +6,19 @@ Desktop app (`cadenza-app [project]`, or `cadenza gui [project]`, which execs th
 the CLI so the CLI stays free of GPU/windowing deps). egui 0.36 / eframe with the wgpu renderer
 (the crate sets `rust-version = 1.95`); native file dialogs through `rfd` (xdg-desktop-portal).
 
+The floating and docked editors for `drum_designer`, `instrument_rack`, `hybrid_synth` and
+`vintage` share `ui::devices::sound_design`. Controls use registered parameter addresses.
+The Rack prefixes the same child controls and embeds the existing zone editor. A pad press
+previews a note without editing MIDI. The drum plot renders an isolated strike before layer
+and track processing. A factory preview renders a separate short phrase in a worker while
+transport is stopped. Previewing leaves the active document, cursor and history untouched.
+The preset menu and browser use the same preview state.
+
+`state::rack` exports and imports a folder through background jobs. Compare the session's
+epoch and revision under the edit lock before applying an import. An import is one history
+step. Undo keeps the copied samples available to Redo. F10's explicit `/advice` mode only
+exposes read tools. A confirmed preset write is a file operation outside Undo.
+
 - `state::AppState` (no egui; unit-tested) holds the `cadenza_mcp::Session` as a
   `SharedSession` — the same document + undo history + path + plugin catalog + hosting the MCP
   tools and the in-app AI agent use — plus selection (ids only, pruned after edits), view

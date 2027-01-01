@@ -289,6 +289,19 @@ pub fn sampler_body(ui: &mut Ui, state: &mut AppState, cx: &BodyCx, hits: &mut Z
 		devices::compact_scroll(ui, cx, height, |ui, rect| {
 			compact(ui, state, cx, &mut v, hits, &d, rect);
 		});
+	} else if cx.info.id == "instrument_rack" {
+		// Rack globals live on the sampler layer's own page, with prefixed IDs.
+		let (map, zone) = if rect.width() >= 800.0 {
+			let mid = rect.center().x;
+			(rect.with_max_x(mid - 5.0), rect.with_min_x(mid + 5.0))
+		} else {
+			(
+				rect.with_max_y(rect.top() + STACK_MAP),
+				rect.with_min_y(rect.top() + STACK_MAP + GAP),
+			)
+		};
+		zone_map_section(ui, state, cx, &mut v, hits, &d, map);
+		zone_panel(ui, state, cx, &mut v, hits, &d, zone);
 	} else if rect.width() < STACK_BELOW {
 		scrolled(ui, cx, stacked_height(), |ui, area| {
 			stacked(ui, state, cx, &mut v, hits, &d, area);

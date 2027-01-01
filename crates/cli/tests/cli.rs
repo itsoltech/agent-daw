@@ -221,6 +221,73 @@ fn chat_applies_one_request_and_saves_the_project() {
 }
 
 #[test]
+fn chat_sound_design_respects_advice_and_preserves_existing_notes() {
+	use serde_json::json;
+	let dir = tempfile::tempdir().unwrap();
+	let path = dir.path().join("verse.cdz");
+	song(&path);
+	let original = Project::load_json(&path).unwrap();
+	let keys = &original.tracks[0];
+	let args = json!({
+		"track_id": keys.id, "replace_device_id": keys.instrument.as_ref().unwrap().id,
+		"instrument": {"device":"instrument_rack","preset":"Warm Keys","params":{"ep_level":-20}}
+	});
+	// Try the identical edit in both modes. The CLI must enforce read-only
+	// requests even if the provider ignores its instructions.
+	let edit = json!({
+		"id":"a","model":"local","choices":[{"index":0,"finish_reason":"tool_calls",
+		"message":{"role":"assistant","content":"","tool_calls":[{
+			"id":"c1","type":"function","function":{"name":"update_track","arguments":args.to_string()}
+		}]}}],"usage":{"prompt_tokens":100,"completion_tokens":10}
+	});
+	let done = json!({
+		"id":"b","model":"local","choices":[{"index":0,"finish_reason":"stop",
+		"message":{"role":"assistant","content":"Check the electric layer under the vocal."}}],
+		"usage":{"prompt_tokens":120,"completion_tokens":10}
+	});
+	let chat = |request| {
+		let url = mock_completions(vec![edit.to_string(), done.to_string()]);
+		let out = Command::new(env!("CARGO_BIN_EXE_cadenza"))
+			.current_dir(dir.path())
+			.args([
+				"chat",
+				s(&path),
+				request,
+				"--provider",
+				"openai-compatible",
+				"--base-url",
+				&url,
+				"--model",
+				"local",
+				"--reasoning-effort",
+				"none",
+			])
+			.env("XDG_STATE_HOME", dir.path().join("state"))
+			.env("CADENZA_PRESET_DIR", dir.path().join("presets"))
+			.env("CADENZA_FACTORY_SAMPLES", dir.path().join("samples"))
+			.env("OPENAI_API_KEY", "local-test")
+			.output()
+			.unwrap();
+		assert!(
+			out.status.success(),
+			"{}",
+			String::from_utf8_lossy(&out.stderr)
+		);
+		Project::load_json(&path).unwrap()
+	};
+	assert_eq!(
+		chat("/advice How can I keep the electric piano quiet?"),
+		original
+	);
+	let edited = chat("Replace the instrument on Keys with Warm Keys, electric layer at -20 dB.");
+	assert_eq!(edited.tracks[0].clips, keys.clips);
+	assert_eq!(edited.tracks[1], original.tracks[1]);
+	let rack = edited.tracks[0].instrument.as_ref().unwrap();
+	assert_eq!(rack.builtin_id(), Some("instrument_rack"));
+	assert_eq!(rack.params["ep_level"], -20.);
+}
+
+#[test]
 fn mix_runs_an_engineer_pass_and_prints_what_changed() {
 	let dir = tempfile::tempdir().unwrap();
 	let path = dir.path().join("song.cdz");

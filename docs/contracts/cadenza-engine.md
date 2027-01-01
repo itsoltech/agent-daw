@@ -126,7 +126,10 @@ pad C2-C5, mono 48 kHz WAV) in `$CADENZA_FACTORY_SAMPLES` or
 versioned) + the bundled kit samples (`bundled_sample_dir`: `$CADENZA_BUNDLED_SAMPLES`, next to
 the exe `samples/`, `../share/cadenza/samples`, `../Resources/samples`, else repo `assets/samples`;
 must hold `CREDITS.md`; copied once per process, `.part` + rename), `list_factory_samples`, `preset_zones`, `default_content(id)` (a new sampler starts
-with "Sine Pad", a drum_sampler with "Synth Kit"). `auto_zone(path)`/`detect_root`: name, else
+with "Sine Pad", a drum_sampler with "Synth Kit", an instrument_rack with "Warm Keys").
+An empty Rack sample map leaves the other three layers playable. Only the sampler child
+receives the shared sample references. All four layers share one track's MIDI and inserts.
+`auto_zone(path)`/`detect_root`: name, else
 pitch, else C4.
 Freeze / bounce (phase 17, `engine::bounce`): `render_track(project, opts, track, &BounceScope::
 Track | Clips(ids), start, path)` renders a synthetic one-track project (the track at 0 dB,

@@ -360,6 +360,50 @@ impl AgentObserver for StopAfterFirstTool {
 }
 
 #[tokio::test]
+async fn an_old_request_cannot_put_its_instrument_in_a_new_project() {
+	struct Switch(SharedSession);
+	impl AgentObserver for Switch {
+		fn on_event(&self, event: &AgentEvent<'_>) {
+			if let AgentEvent::ToolResult {
+				name: "get_project",
+				..
+			} = event
+			{
+				let mut session = self.0.lock().unwrap();
+				session.reset(cadenza_model::Document::new(Project::new("New song")), None);
+				session.document_mut().begin_group("New edit");
+			}
+		}
+	}
+	let server = MockServer::start(|_, _| streamed(
+		None, None,
+		&[
+			("c1","get_project","{}"),
+			("c2","create_track",r#"{"name":"Keys","kind":"instrument","instrument":{"device":"instrument_rack","preset":"Warm Keys"}}"#),
+		],
+		"tool_calls", usage(3000, 50, 0, 0.001)
+	)).await;
+	let mut f = fixture(&server, |_| {});
+	let observer = Switch(f.session.clone());
+	let outcome = f
+		.agent
+		.run_request(
+			"Add Warm Keys",
+			&context(&f),
+			&observer,
+			&CancelToken::new(),
+		)
+		.await
+		.unwrap();
+	assert_eq!(outcome.status, RequestStatus::Cancelled);
+	assert!(!outcome.edited);
+	let guard = f.session.lock().unwrap();
+	assert_eq!(guard.document().project().name, "New song");
+	assert!(guard.document().project().tracks.is_empty());
+	assert!(guard.document().in_group());
+}
+
+#[tokio::test]
 async fn stop_ends_at_the_next_tool_boundary_and_keeps_one_undo_step() {
 	let server = MockServer::start(|_, index| match index {
 		0 => streamed(

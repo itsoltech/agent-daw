@@ -1238,13 +1238,18 @@ impl<'a> ParamKnob<'a> {
 		let Some(info) = param_info(state, r, self.param) else {
 			return ui.allocate_response(Vec2::ZERO, Sense::hover());
 		};
-		let spec = KnobSpec::for_param(info.min, info.max, info.default, info.unit);
+		let spec = KnobSpec::registered(info);
 		let address = ParamAddress::device(r.track, r.device, info.id);
 		let value =
 			activity::param_value(state, r.track, r.device, info.id).unwrap_or(info.default);
 		let playing = state.automated(&address);
 		// Bipolar pan reads "C"/"L25"/"R25" like the mixer, not "0 %"/"-25 %".
-		let unit = if info.id == "pan" { "pan%" } else { info.unit };
+		let unit = match info.id {
+			"pan" => "pan%",
+			"seed" | "drum_seed" => "seed",
+			id if info.unit.is_empty() && id.ends_with("_pan") => "pan",
+			_ => info.unit,
+		};
 		let fmt = ValueFmt {
 			unit,
 			choices: self.choices,

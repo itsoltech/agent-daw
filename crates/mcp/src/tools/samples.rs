@@ -1,4 +1,4 @@
-//! Samples for the built-in `sampler` and `drum_sampler`: loading files into zones and
+//! Samples for the built-in sampler, instrument rack and drum sampler: loading files into zones and
 //! pads, editing them, and the factory sample library. Every edit is one undoable
 //! `SetSampleZones` (plus the output route a pad needs, in the same batch).
 
@@ -78,18 +78,19 @@ fn sample_device(
 		None => t.instrument.as_ref().ok_or_else(|| {
 			McpError::Invalid(format!(
 				"track '{}' has no instrument; create one with create_track instrument \
-				 \"sampler\" or \"drum_sampler\"",
+				 \"sampler\", \"instrument_rack\" or \"drum_sampler\"",
 				t.name
 			))
 		})?,
 	};
 	let kind = match d.builtin_id() {
 		Some("sampler") => "sampler",
+		Some("instrument_rack") => "instrument_rack",
 		Some("drum_sampler") => "drum_sampler",
 		_ => {
 			return Err(McpError::Invalid(format!(
-				"device '{}' does not play samples; samples load into the built-in \"sampler\" or \
-				 \"drum_sampler\" (set_instrument / create_track)",
+				"device '{}' does not play samples; use \"sampler\", \"instrument_rack\" or \
+				 \"drum_sampler\" (update_track / create_track)",
 				d.name
 			)));
 		}
@@ -130,6 +131,11 @@ fn commit(
 		.is_some_and(|i| i.id == device.id);
 	let mut routes = device.aux_outputs.clone();
 	for port in zones.iter().map(|z| u32::from(z.output)).filter(|p| *p > 0) {
+		if device.builtin_id() == Some("instrument_rack") {
+			return Err(McpError::Invalid(
+				"Rack sample zones play through the sample layer. Use output 0.".into(),
+			));
+		}
 		if port as usize > cadenza_dsp::instruments::drum_sampler::AUX_OUTPUTS {
 			return Err(McpError::Invalid(format!(
 				"output {port} does not exist; the drum_sampler has extra outputs 1..=8 (0 = main)"
@@ -166,7 +172,7 @@ fn commit(
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct LoadSampleArgs {
-	/// Track whose sampler / drum_sampler receives the sample.
+	/// Track whose sampler, instrument_rack sample layer or drum_sampler receives the sample.
 	pub track_id: TrackId,
 	/// The device on that track; omit for the track's instrument.
 	#[serde(default)]
@@ -182,10 +188,10 @@ pub struct LoadSampleArgs {
 	/// (then split the layers with set_zone vel_low/vel_high or round_robin).
 	#[serde(default)]
 	pub layer: bool,
-	/// sampler: replace the sample of this zone index (keeps its mapping).
+	/// sampler or instrument_rack: replace the sample of this zone index (keeps its mapping).
 	#[serde(default)]
 	pub zone: Option<usize>,
-	/// sampler: add a new zone on this key range ("C2-B3", "60-72" or one note) instead of
+	/// sampler or instrument_rack: add a zone on this key range ("C2-B3", "60-72" or one note) instead of
 	/// mapping the file across the whole keyboard.
 	#[serde(default)]
 	pub keys: Option<String>,
@@ -233,6 +239,11 @@ pub fn load_sample(
 	args: LoadSampleArgs,
 ) -> Result<LoadSampleOutput, McpError> {
 	let (device, kind) = sample_device(session, args.track_id, args.device_id)?;
+	if kind == "instrument_rack" && args.layer {
+		return Err(McpError::Invalid(
+			"Use keys to add a Rack zone and set_zone for velocity splits. The layer flag is for drum_sampler pads.".into(),
+		));
+	}
 	let path = PathBuf::from(args.path.trim());
 	if !path.is_absolute() {
 		return Err(McpError::Invalid(format!(
@@ -662,10 +673,10 @@ pub fn list_factory_samples(
 	let total = matching.len();
 	let limit = args.limit.unwrap_or(40).clamp(1, 400);
 	let mut presets = Vec::new();
-	for id in ["drum_sampler", "sampler"] {
+	for id in ["drum_sampler", "sampler", "instrument_rack"] {
 		let all = cadenza_dsp::factory_presets(id);
 		let mut categories: Vec<&str> = Vec::new();
-		for p in all {
+		for p in all.iter().filter(|p| !p.zones.is_empty()) {
 			if !categories.contains(&p.category) {
 				categories.push(p.category);
 			}
@@ -673,7 +684,7 @@ pub fn list_factory_samples(
 		for c in categories {
 			let names: Vec<&str> = all
 				.iter()
-				.filter(|p| p.category == c)
+				.filter(|p| p.category == c && !p.zones.is_empty())
 				.map(|p| p.name)
 				.collect();
 			let head = if c.is_empty() {

@@ -138,6 +138,20 @@ fn drum_machine_presets_sound_without_overs() {
 }
 
 #[test]
+fn sound_design_presets_sound_without_overs() {
+	let mut problems = instrument_presets("drum_designer", |_| DRUMS);
+	problems.extend(instrument_presets("hybrid_synth", sampler_phrase));
+	problems.extend(instrument_presets("instrument_rack", |p| {
+		if cadenza_dsp::KIT_CATEGORIES.contains(&p.category) {
+			DRUMS
+		} else {
+			sampler_phrase(p)
+		}
+	}));
+	assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
 fn electric_piano_presets_sound_without_overs() {
 	let problems = instrument_presets("electric_piano", |_| KEYS);
 	assert!(problems.is_empty(), "{}", problems.join("\n"));

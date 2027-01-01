@@ -152,10 +152,15 @@ pub fn is_drum_pattern(pattern: &Pattern) -> bool {
 }
 
 pub(super) fn is_kit(track: &Track) -> bool {
-	matches!(
-		track.instrument.as_ref().and_then(|d| d.builtin_id()),
-		Some("drum_machine" | "drum_sampler")
-	)
+	let Some(d) = &track.instrument else {
+		return false;
+	};
+	match d.builtin_id() {
+		Some("drum_machine" | "drum_sampler" | "drum_designer") => true,
+		// Rack starts with its GM layer muted. Drum patches enable that layer.
+		Some("instrument_rack") => d.params.get("drum_mute").is_some_and(|v| *v < 0.5),
+		_ => false,
+	}
 }
 
 /// A new instrument track for a pattern: a drum machine for drum patterns, else a synth

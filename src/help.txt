@@ -31,6 +31,25 @@ Production tools
   tool preview_codec '{"path":"mix.wav"}'
   Album and codec tools work without a project. See docs/production-tools.md.
 
+Sound design
+  tool list_devices '{"source":"builtin","compact":true}'
+  tool get_device_info '{"device":"instrument_rack","param_query":"ep_level"}'
+  track add Keys --instrument builtin:instrument_rack --preset "Warm Keys"
+  fx add @t1 builtin:vintage --preset "Gentle Tape"
+  midi clip add @t1 --length 4 --note 60,0,1,80 --note 67,0,1,69
+  tool set_device_params '{"track_id":"@t1","device_id":"@i1","params":{"ep_level":-18}}'
+  render A.wav --start 0 --end 4 --target-lufs -20 --strict
+  fx set @i1 ep_level -24
+  render B.wav --start 0 --end 4 --target-lufs -20 --strict
+  Compare the same notes at matched loudness. Undo to choose A or keep B.
+  tool list_presets '{"track_id":"@t1","device_id":"@i1","query":"keys"}'
+  tool save_preset '{"track_id":"@t1","device_id":"@i1","name":"Verse Keys"}'
+  tool load_preset '{"track_id":"@t1","device_id":"@i1","source":"user","name":"Verse Keys"}'
+  Also try hybrid_synth "Felt Keys" or "Phase Bass", drum_designer "Warm Break"
+  and instrument_rack "Layer Bass" or "Attack and Body". Inspect @i1 and @f1.
+  Device discovery works without a project. Save each device separately outside
+  atomic edits. Undo does not remove preset files. Check epoch and rev first.
+
 Compose
   audio import PATH --at 0                          track add Piano --type midi
   track add Synth --instrument builtin:poly_synth    track add Room --type bus

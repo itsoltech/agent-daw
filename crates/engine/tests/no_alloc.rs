@@ -471,6 +471,73 @@ fn stopped_note_preview_does_not_allocate() {
 }
 
 #[test]
+fn sound_design_live_input_changes_and_transport_stay_off_the_heap() {
+	use cadenza_dsp::MidiEvent;
+	use cadenza_model::Device;
+
+	for (id, pitch, knob) in [
+		("drum_designer", 38, "tone"),
+		("hybrid_synth", 64, "drift"),
+		("instrument_rack", 60, "macro2"),
+	] {
+		let mut device = Device::builtin(id, id);
+		cadenza_engine::factory::apply_preset(&mut device, &cadenza_dsp::factory_presets(id)[0])
+			.unwrap();
+		let instrument = device.id;
+		let mut track = instrument_track(id, device, &[(pitch, 0., 0.25)], 1.);
+		let monitor = track.id;
+		let tape = Device::builtin("vintage", "Tape");
+		let fx = tape.id;
+		track.channel.inserts.push(tape);
+		let p = project(vec![track]);
+		for rate in [44_100, 48_000, 96_000] {
+			let mut graph = compile(&p, rate, 1024).unwrap();
+			assert!(graph.warnings().is_empty(), "{:?}", graph.warnings());
+			assert_eq!(graph.latency_samples(), 0);
+			let param = graph.param_index(instrument, knob).unwrap();
+			let mix = graph.param_index(fx, "mix").unwrap();
+			assert!(graph.set_monitor_track(Some(monitor)));
+			let mut left = [0f32; 1024];
+			let mut right = [0f32; 1024];
+			let mut loudest = 0f32;
+			TRACKING.with(|t| t.set(true));
+			for i in 0..96 {
+				let size = [1, 37, 512, 1024][i % 4];
+				assert!(match i % 16 {
+					0 => graph.push_live_event(MidiEvent::NoteOn {
+						offset: 0,
+						pitch,
+						velocity: 0.8,
+					}),
+					4 | 12 => graph.push_live_event(MidiEvent::ControlChange {
+						offset: 0,
+						controller: 64,
+						value: if i % 16 == 4 { 1. } else { 0. },
+					}),
+					8 => graph.push_live_event(MidiEvent::NoteOff { offset: 0, pitch }),
+					_ => true,
+				});
+				assert!(graph.set_device_param(instrument, param, i as f32));
+				assert!(graph.set_device_param(fx, mix, 100. - i as f32));
+				graph.process(&mut left[..size], &mut right[..size]);
+				for sample in left[..size].iter().chain(&right[..size]) {
+					assert!(sample.is_finite());
+					loudest = loudest.max(sample.abs());
+				}
+			}
+			graph.seek(beats(0.));
+			graph.play();
+			graph.process(&mut left, &mut right);
+			graph.stop();
+			graph.process(&mut left, &mut right);
+			TRACKING.with(|t| t.set(false));
+			assert_no_allocations();
+			assert!(loudest > 0.001, "silent {id} preview at {rate}");
+		}
+	}
+}
+
+#[test]
 fn looping_auditioning_and_rescheduling_do_not_allocate() {
 	let mut p = mini_song();
 	// Overlapping audio clips across the loop (automatic crossfade, micro-fades at the

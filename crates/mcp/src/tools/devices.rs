@@ -43,12 +43,15 @@ pub struct ListDevicesArgs {
 	#[serde(default)]
 	pub role: Option<RoleFilter>,
 	/// Case-insensitive search over name, vendor, category tags (features), description and
-	/// id; several words must all match (e.g. "surge", "compressor", "lsp reverb").
+	/// id and built-in factory patches. Several words must all match.
 	#[serde(default)]
 	pub query: Option<String>,
 	/// builtin | plugin | all (default all).
 	#[serde(default)]
 	pub source: Option<SourceFilter>,
+	/// Omit built-in parameter lists for discovery. Use get_device_info to inspect one device.
+	#[serde(default)]
+	pub compact: bool,
 	/// Maximum entries to return (default 50).
 	#[serde(default)]
 	pub limit: Option<usize>,
@@ -96,6 +99,9 @@ pub struct DeviceOut {
 	/// Full parameter list (built-ins only; plugin params via get_device_info).
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub params: Option<Vec<ParamOut>>,
+	/// Up to eight matching factory patches when the query includes preset terms.
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	pub matching_presets: Vec<&'static str>,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -131,7 +137,39 @@ fn matches_all(terms: &[String], haystack: &str) -> bool {
 	terms.iter().all(|t| haystack.contains(t.as_str()))
 }
 
-fn builtin_out(d: &DeviceInfo) -> DeviceOut {
+// A query such as "rack warm keys" can span the device name and a single
+// factory patch. Defer the full controls until pagination has selected a device.
+fn builtin_match(d: &DeviceInfo, terms: &[String]) -> Option<Vec<&'static str>> {
+	if terms.is_empty() {
+		return Some(Vec::new());
+	}
+	let identity = format!("{} {}", d.id, d.name).to_lowercase();
+	let remaining: Vec<_> = terms
+		.iter()
+		.filter(|t| !identity.contains(t.as_str()))
+		.cloned()
+		.collect();
+	let mut matching_presets = Vec::new();
+	if !remaining.is_empty() {
+		matching_presets = cadenza_dsp::factory_presets(d.id)
+			.iter()
+			.filter(|p| {
+				matches_all(
+					&remaining,
+					&format!("{} {} {}", p.name, p.category, p.description),
+				)
+			})
+			.map(|p| p.name)
+			.take(8)
+			.collect();
+		if matching_presets.is_empty() && !matches_all(&remaining, d.description) {
+			return None;
+		}
+	}
+	Some(matching_presets)
+}
+
+fn builtin_out(d: &DeviceInfo, matching_presets: Vec<&'static str>, compact: bool) -> DeviceOut {
 	DeviceOut {
 		id: d.id.to_owned(),
 		name: d.name.to_owned(),
@@ -143,7 +181,8 @@ fn builtin_out(d: &DeviceInfo) -> DeviceOut {
 		description: Some(d.description.to_owned()),
 		param_count: d.params.len(),
 		latency_samples: None,
-		params: Some(
+		matching_presets,
+		params: (!compact).then(|| {
 			d.params
 				.iter()
 				.map(|p| ParamOut {
@@ -155,8 +194,8 @@ fn builtin_out(d: &DeviceInfo) -> DeviceOut {
 					unit: p.unit.to_owned(),
 					description: p.description.to_owned(),
 				})
-				.collect(),
-		),
+				.collect()
+		}),
 	}
 }
 
@@ -173,6 +212,7 @@ fn plugin_out(d: &PluginDescriptor) -> DeviceOut {
 		param_count: d.params.iter().filter(|p| p.automatable).count(),
 		latency_samples: Some(d.latency_samples),
 		params: None,
+		matching_presets: Vec::new(),
 	}
 }
 
@@ -185,13 +225,13 @@ pub fn list_devices(catalog: Option<&PluginCatalog>, args: ListDevicesArgs) -> L
 		RoleFilter::Instrument => DeviceRole::Instrument,
 		RoleFilter::Effect => DeviceRole::Effect,
 	});
-	let mut builtins: Vec<&DeviceInfo> = Vec::new();
+	let mut builtins = Vec::new();
 	if source != SourceFilter::Plugin {
 		builtins = cadenza_dsp::registry()
 			.iter()
 			.copied()
 			.filter(|d| role.is_none_or(|r| d.role == r))
-			.filter(|d| matches_all(&terms, &format!("{} {} {}", d.id, d.name, d.description)))
+			.filter_map(|d| builtin_match(d, &terms).map(|presets| (d, presets)))
 			.collect();
 	}
 	let mut plugins: Vec<&PluginDescriptor> = Vec::new();
@@ -222,14 +262,16 @@ pub fn list_devices(catalog: Option<&PluginCatalog>, args: ListDevicesArgs) -> L
 	let total = builtins.len() + plugins.len();
 	let offset = args.offset.unwrap_or(0);
 	let limit = args.limit.unwrap_or(DEFAULT_LIST_LIMIT).clamp(1, MAX_LIMIT);
+	let plugin_offset = offset.saturating_sub(builtins.len());
 	let devices: Vec<DeviceOut> = builtins
 		.into_iter()
-		.map(builtin_out)
-		.chain(plugins.into_iter().map(plugin_out))
 		.skip(offset)
+		.map(|(d, presets)| builtin_out(d, presets, args.compact))
+		.chain(plugins.into_iter().skip(plugin_offset).map(plugin_out))
 		.take(limit)
 		.collect();
-	let next_offset = (offset + devices.len() < total).then_some(offset + devices.len());
+	let next = offset.saturating_add(devices.len());
+	let next_offset = (next < total).then_some(next);
 	let note = if source != SourceFilter::Builtin && catalog_size == 0 {
 		Some(
 			"No third-party plugins in the catalog yet; call scan_plugins once to find installed \
@@ -283,6 +325,9 @@ pub struct ParamDetail {
 	pub default: f64,
 	/// Only integer values are meaningful (switches, modes).
 	pub stepped: bool,
+	/// Stable code to assign this Rack control to macroN_target or macroN_target2 (0 = off).
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub macro_target_code: Option<usize>,
 	/// False if the plugin forbids automating it (it can still be set statically).
 	pub automatable: bool,
 	/// The plugin's own bypass switch; prefer set_bypass on the device instead.
@@ -368,7 +413,8 @@ pub fn get_device_info(
 				min: p.min.into(),
 				max: p.max.into(),
 				default: p.default.into(),
-				stepped: false,
+				stepped: stepped(info.id, p.id),
+				macro_target_code: None,
 				automatable: info.can_automate(p.id),
 				bypass: false,
 				unit: p.unit.to_owned(),
@@ -387,6 +433,7 @@ pub fn get_device_info(
 				max: p.max,
 				default: p.default,
 				stepped: p.stepped,
+				macro_target_code: None,
 				automatable: p.automatable,
 				bypass: p.bypass,
 				unit: String::new(),
@@ -409,8 +456,14 @@ pub fn get_device_info(
 		.limit
 		.unwrap_or(DEFAULT_PARAM_LIMIT)
 		.clamp(1, MAX_LIMIT);
-	let params: Vec<ParamDetail> = matching.into_iter().skip(offset).take(limit).collect();
-	let next_offset = (offset + params.len() < matched).then_some(offset + params.len());
+	let mut params: Vec<ParamDetail> = matching.into_iter().skip(offset).take(limit).collect();
+	if matches!(device, DeviceRef::Builtin(info) if info.id == "instrument_rack") {
+		for p in &mut params {
+			p.macro_target_code = macro_target_code(&p.id);
+		}
+	}
+	let next = offset.saturating_add(params.len());
+	let next_offset = (next < matched).then_some(next);
 	Ok(match device {
 		DeviceRef::Builtin(info) => DeviceInfoOutput {
 			id: info.id.to_owned(),
@@ -471,6 +524,34 @@ pub fn get_device_info(
 			wavetables: Vec::new(),
 		},
 	})
+}
+
+/// The DSP reserves gaps between layer banks. An index in the parameter list
+/// is not a valid substitute for the saved automation code.
+pub fn macro_target_code(param: &str) -> Option<usize> {
+	cadenza_dsp::instruments::instrument_rack::macro_targets()
+		.find_map(|(code, p)| (p.id == param).then_some(code))
+}
+
+/// Built-in modes, switches and selectors exposed by the sound design devices.
+pub fn stepped(device: &str, id: &str) -> bool {
+	match device {
+		"instrument_rack" if id.starts_with("macro") => id.contains("_target"),
+		"instrument_rack" => id.split_once('_').is_some_and(|(layer, key)| {
+			matches!(key, "key_low" | "key_high" | "shift" | "solo" | "mute")
+				|| (layer == "synth" && stepped("hybrid_synth", key))
+				|| (layer == "drum" && stepped("drum_designer", key))
+				|| (layer == "sample"
+					&& matches!(key, "legato" | "filter_type" | "polyphony" | "mode"))
+		}),
+		"hybrid_synth" => matches!(
+			id,
+			"osc1_wave" | "osc2_wave" | "osc3_wave" | "phase_reset" | "mono" | "legato"
+		),
+		"drum_designer" => id == "seed",
+		"vintage" => matches!(id, "mode" | "bits"),
+		_ => false,
+	}
 }
 
 fn resolve_any_role<'a>(

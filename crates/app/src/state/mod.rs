@@ -61,7 +61,9 @@ pub mod piano;
 pub mod pitch_correct_editor;
 pub mod playlist;
 pub mod poly_synth_editor;
+mod preset_audition;
 pub mod project_io;
+mod rack;
 pub mod record;
 pub mod report;
 pub mod reverb_editor;
@@ -306,6 +308,7 @@ pub enum Pending {
 /// Background work in flight.
 #[derive(Default)]
 pub struct Jobs {
+	rack: Option<rack::Transfer>,
 	pub scan: Option<Job<Result<(PluginCatalog, ScanReport), String>>>,
 	/// An audio editor operation rendering a processed copy.
 	pub process: Option<Job<Result<audio_edit::Rendered, String>>>,
@@ -480,6 +483,7 @@ pub struct AppState {
 	pub poly_layers: note_editor::PolyLayers,
 	/// Hearing notes while they are dragged in the note editor.
 	pub note_audition: note_audition::NoteAudition,
+	preset_audition: preset_audition::Audition,
 	collisions: collisions::CollisionState,
 	/// MIDI learn and the mapped controllers' values (T36).
 	pub midi: midi_learn::MidiLearnState,
@@ -638,6 +642,7 @@ impl AppState {
 			note_analyses: note_editor::NoteAnalyses::default(),
 			poly_layers: note_editor::PolyLayers::default(),
 			note_audition: note_audition::NoteAudition::default(),
+			preset_audition: preset_audition::Audition::default(),
 			collisions: collisions::CollisionState::default(),
 			midi: midi_learn::MidiLearnState::default(),
 			start: start::StartScreen::default(),
@@ -752,6 +757,7 @@ impl AppState {
 		self.session_key = key;
 		self.path = path;
 		if epoch_changed {
+			self.stop_preset_audition();
 			self.mix_cancel();
 			self.mix.reference = None;
 			self.mix.notes.clear();
@@ -2400,6 +2406,7 @@ impl AppState {
 
 	/// The dialog can start a loop at a specific tick without triggering record mode.
 	fn play_transport(&mut self, from: Option<Tick>) {
+		self.stop_preset_audition();
 		// A pending edit must reach the player before it starts.
 		if self.reload_since.is_some() {
 			self.send_reload();
@@ -2441,6 +2448,7 @@ impl AppState {
 	/// cuts those tails and rewinds to the start (song tick 0, pattern mode its pattern
 	/// start), like most DAWs: a second press of Stop is "silence, go to the top".
 	pub fn stop(&mut self) {
+		self.stop_preset_audition();
 		let return_to = self.take_humanize_cue();
 		let already_stopped = !self.play_intent;
 		self.end_recording(false);
@@ -3453,6 +3461,8 @@ impl AppState {
 		}
 		let kind = item.kind_key(self.project());
 		let size = match item {
+			windows::WindowItem::Device(_) if kind == "device/instrument_rack" => (1120.0, 530.0),
+			windows::WindowItem::Device(_) if kind == "device/hybrid_synth" => (1060.0, 480.0),
 			windows::WindowItem::Device(_) => windows::DEVICE_SIZE,
 			windows::WindowItem::Track(_) => windows::TRACK_SIZE,
 			windows::WindowItem::Clip(_) => windows::CLIP_SIZE,
@@ -3794,6 +3804,7 @@ impl AppState {
 
 	/// Loads preset `entry` into `r` through the MCP `load_preset` tool (one undo step).
 	pub fn load_device_preset(&mut self, r: DeviceRef, entry: &device::PresetEntry) -> bool {
+		self.stop_preset_audition();
 		use cadenza_mcp::tools::presets::{LoadPresetArgs, PresetSource, load_preset};
 		let args = LoadPresetArgs {
 			track_id: r.track,
@@ -4082,6 +4093,7 @@ impl AppState {
 	/// Starts sounding `pitch` on `track`'s instrument (also while stopped). Notes held
 	/// on another track are released first.
 	pub fn preview_note_on(&mut self, track: TrackId, pitch: u8, velocity: f32) {
+		self.stop_preset_audition();
 		if self.previewing.iter().any(|(t, _)| *t != track) {
 			self.release_previews();
 		}
@@ -4547,6 +4559,15 @@ impl AppState {
 			FileAction::MatchReference => self.finish_match_file(path),
 			FileAction::ImportMidi => self.import_midi(&path),
 			FileAction::ExportMpe => self.finish_export_mpe(&path),
+			FileAction::ExportRack(r) => {
+				self.export_rack(r, &path);
+			}
+			FileAction::ImportRack(r) => {
+				self.import_rack(r, &path);
+			}
+			FileAction::RackSample(r, slot) => {
+				self.load_sample(r, &path, slot);
+			}
 			FileAction::PadSample | FileAction::PadLayer | FileAction::KitFolder => {
 				self.finish_sample_dialog(action, &path);
 			}
@@ -4636,6 +4657,7 @@ impl AppState {
 		self.poll_note_renders();
 		self.poll_note_analyses();
 		self.poll_note_audition();
+		self.poll_preset_audition(now);
 		self.poll_collisions();
 		self.poll_file_jobs();
 		self.tick_autosave(now);
@@ -4662,10 +4684,12 @@ impl AppState {
 			|| self.files_jobs.busy()
 			|| self.jobs.process.is_some()
 			|| self.jobs.bounce.is_some()
+			|| self.jobs.rack.is_some()
 			|| self.note_renders.busy()
 			|| self.note_analyses.busy()
 			|| self.poly_layers.busy()
 			|| self.note_audition.busy()
+			|| self.preset_audition.active()
 			|| self.ai.busy()
 			|| self.activity.is_some()
 			|| self.ai.team.active && !self.ai.team.edits.is_empty()
@@ -4819,6 +4843,7 @@ impl AppState {
 	}
 
 	fn poll_jobs(&mut self) {
+		self.poll_rack();
 		self.poll_bounce();
 		if let Some(r) = self.jobs.dialog.as_ref().and_then(|(_, j)| j.poll()) {
 			let (action, _) = self.jobs.dialog.take().expect("dialog job");

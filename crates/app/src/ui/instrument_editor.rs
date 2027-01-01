@@ -19,6 +19,10 @@ use crate::ui::dnd;
 #[derive(Default)]
 pub struct InstrumentEditorUi {
 	device: Option<DeviceRef>,
+	/// A Drum Designer pad held down in the dock or a floating editor.
+	pub designer_hit: Option<(DeviceRef, u8)>,
+	/// Map geometry can extend beyond the visible rack body while scrolling.
+	visible: Option<Rect>,
 	/// Waveform area in the last frame (headless tests).
 	pub wave_rect: Option<Rect>,
 	/// Pad grid area in the last frame (headless tests).
@@ -33,6 +37,9 @@ impl InstrumentEditorUi {
 	/// The drop target under `pos` in the last frame (pads, kit, zones, map, keys).
 	pub fn target_at(&self, pos: Pos2) -> Option<DropTarget> {
 		let device = self.device?;
+		if self.visible.is_some_and(|rect| !rect.contains(pos)) {
+			return None;
+		}
 		if let Some((_, note)) = self.drum.pads.iter().find(|(r, _)| r.contains(pos)) {
 			return Some(DropTarget::Pad {
 				device,
@@ -47,8 +54,17 @@ impl InstrumentEditorUi {
 
 	/// Releases notes still held by the editor (dock hidden, device changed).
 	pub fn release(&mut self, state: &mut AppState) {
+		self.release_designer(state);
 		self.drum.release(state);
 		self.zones.release(state);
+	}
+
+	pub fn release_designer(&mut self, state: &mut AppState) {
+		if let Some((device, note)) = self.designer_hit.take()
+			&& let Some(track) = device.track
+		{
+			state.preview_note_off(track, note);
+		}
 	}
 
 	fn switch_to(&mut self, state: &mut AppState, r: DeviceRef) {
@@ -61,6 +77,7 @@ impl InstrumentEditorUi {
 	/// The drum sampler body of the device editor.
 	pub fn drum_body(&mut self, ui: &mut Ui, state: &mut AppState, cx: &BodyCx) {
 		self.switch_to(state, cx.r);
+		self.visible = None;
 		self.zones.clear();
 		crate::ui::devices::drum_sampler::drum_sampler_body(ui, state, cx, &mut self.drum);
 		self.wave_rect = self.drum.wave;
@@ -71,6 +88,7 @@ impl InstrumentEditorUi {
 	/// The sampler body of the device editor.
 	pub fn sampler_body(&mut self, ui: &mut Ui, state: &mut AppState, cx: &BodyCx) {
 		self.switch_to(state, cx.r);
+		self.visible = Some(cx.rect.intersect(ui.clip_rect()));
 		self.drum.pads.clear();
 		self.drum.kit = None;
 		self.pad_rect = None;

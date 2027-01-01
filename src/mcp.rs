@@ -227,7 +227,7 @@ impl Studio {
 #[tool_router(router=router)]
 impl Studio {
     #[tool(
-        description = "Discover the agent-daw CLI commands for composing, editing, mixing and rendering. Use tools and tools NAME via daw_command for detailed engine schemas."
+        description = "Discover the agent-daw CLI commands for composing, sound design, editing, mixing and rendering. See Sound design for instrument_rack, hybrid_synth, drum_designer, vintage and preset workflows. Use tools and tools NAME via daw_command for detailed engine schemas."
     )]
     async fn daw_help(&self) -> CallToolResult {
         self.call(vec!["help".into()]).await
@@ -314,7 +314,7 @@ impl ServerHandler for Studio {
                 Implementation::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"))
                     .with_title("Agent DAW"),
             )
-            .with_instructions("Agent DAW. Use daw_knowledge_search and daw_knowledge_get for offline music production advice, even without a project. Use musical attributes in searches and creative briefs. Write original parts and avoid artist names, song titles, quotes and signature settings. Before editing, use daw_snapshot and daw_help. Use daw_command with argv [\"tools\", NAME] for production tool schemas and [\"tool\", NAME, JSON_STRING] to run them. Preview map_stress and edit_breaths first and get approval before applying. Projects persist across connections. Check epoch and rev, use request_id for retries and validate before a final render.")
+            .with_instructions("Agent DAW. Use daw_knowledge_search and daw_knowledge_get for offline music production advice, even without a project. Advice leaves the project untouched. Translate musical goals into neutral English searches. Write original parts and avoid artist names, song titles, quotes and signature settings. Before editing, use daw_snapshot and daw_help. Use daw_command with argv [\"tools\", NAME] for production tool schemas and [\"tool\", NAME, JSON_STRING] to run them. For sound design use list_devices with compact=true, get_device_info, set_device_params and load_preset. Compare the same passage before saving the chosen device with save_preset as a standalone file write. Preview map_stress and edit_breaths first and get approval before applying. Projects persist across connections. Check epoch and rev, use request_id for retries and validate before a final render.")
     }
 }
 

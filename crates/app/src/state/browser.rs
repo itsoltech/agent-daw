@@ -26,13 +26,20 @@ pub struct BrowserItem {
 impl BrowserItem {
 	pub fn matches(&self, query: &str) -> bool {
 		let q = query.trim().to_lowercase();
+		let aliases = match self.id.as_str() {
+			"drum_designer" => "snare kick ghost kit cymbal percussion",
+			"hybrid_synth" => "synthesizer fm additive physical string resonator mono sub",
+			"instrument_rack" => "layer split multisample macro",
+			"vintage" => "tape vinyl wow flutter lo-fi lofi early sampler",
+			"pitch_correct" => "vocal tune auto tune autotune auto-tune pitch correction",
+			_ => "",
+		};
 		q.is_empty()
 			|| q.split_whitespace().all(|word| {
 				self.name.to_lowercase().contains(word)
 					|| self.detail.to_lowercase().contains(word)
 					|| self.id.to_lowercase().contains(word)
-					|| self.id == "pitch_correct"
-						&& "vocal tune auto tune autotune auto-tune pitch correction".contains(word)
+					|| aliases.contains(word)
 			})
 	}
 }
