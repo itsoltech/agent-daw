@@ -144,6 +144,7 @@ python3 examples/humanize.py --out .local/kalka
 | WAV, FLAC, dithering, normalizacja i osobne ścieżki | [Eksport](docs/export.md) |
 | Krótkie ID, stronicowanie, inspekcja i różnice | [Odczyt projektu](docs/references.md) |
 | Linux, Windows, macOS, sterowniki, instalacja i migracja | [Platformy](docs/platforms.md) |
+| `knowledge search`, `knowledge get` | [`knowledge.md`](docs/knowledge.md) |
 | Klient AI, sesje, historia, błędy i bezpieczeństwo zmian | [CLI i MCP](docs/session.md) |
 | Cztery utwory przez MCP, testy 28 konfiguracji CLAP i VST3 | [Utwory i testy wtyczek](docs/lab.md) |
 | Testy odbiorcze, pomiary i ograniczenia | [Weryfikacja](docs/verification.md) |

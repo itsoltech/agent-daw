@@ -4,6 +4,7 @@ mod args;
 mod edit;
 mod export;
 mod humanize;
+mod knowledge;
 mod live;
 mod mcp;
 mod mixer;
@@ -307,6 +308,12 @@ fn runtime() -> Result<tokio::runtime::Runtime> {
 }
 
 fn run(mut r: Request, _launcher: bool) -> Result<ExitCode> {
+    if let Some(mut reply) = knowledge::command(&r.args) {
+        if !r.json && reply["ok"] == true {
+            reply["data"]["text"] = knowledge::text(&reply["data"]).into();
+        }
+        return Ok(show(reply, r.json));
+    }
     // Updates never open a session and are unavailable to MCP and atomic edits.
     if r.args.first().is_some_and(|s| s == "update") {
         let data = update::run(&r.args[1..])?;

@@ -74,7 +74,12 @@ def mcp_session(cmd, work):
             check("tools" in info["capabilities"], info)
             rpc("notifications/initialized", {}, notify=True)
             tools = {t["name"] for t in rpc("tools/list", {})["tools"]}
-            check({"daw_command", "daw_apply", "daw_snapshot", "daw_humanize"} <= tools, tools)
+            check({"daw_command", "daw_apply", "daw_snapshot", "daw_humanize",
+                   "daw_knowledge_search", "daw_knowledge_get"} <= tools, tools)
+            hits = call("daw_knowledge_search", kind="technique", limit=1)["data"]["results"]
+            check(len(hits) == 1, hits)
+            entry = call("daw_knowledge_get", id=hits[0]["id"])["data"]
+            check(entry["title"] == hits[0]["title"] and entry["body"], entry["id"])
             project = call("daw_command", argv=["project", "new", SONG, "--tempo", "120"])
             edit = call("daw_apply", epoch=project["epoch"], rev=project["rev"], operations=[
                 "track add Klawisze --instrument builtin:electric_piano",

@@ -9,8 +9,10 @@ publish.workspace = true
 [dependencies]
 cadenza-core.workspace = true
 cadenza-theory.workspace = true
+schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+strsim = "0.11"
 thiserror.workspace = true
 
 [dev-dependencies]

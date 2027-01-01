@@ -55,7 +55,7 @@ pub(super) fn show(ui: &mut Ui, card: &Card, call: Call<'_>) {
 						.line_height(Some(17.)),
 				);
 			}
-			disclosure(ui, call);
+			disclosures(ui, call, card.knowledge_body.as_deref());
 		});
 }
 
@@ -182,13 +182,21 @@ fn stats(ui: &mut Ui, rows: &[(String, String)]) {
 	ui.add_space(2.);
 }
 
-fn disclosure(ui: &mut Ui, call: Call<'_>) {
-	let caption = egui::text::LayoutJob::simple_singleline(
-		tr("Technical details").to_owned(),
-		theme::small(),
-		theme::TEXT_DIM,
-	);
-	super::super::disclosure_row(ui, "tool-technical", caption, None, |ui, _| {
+fn disclosures(ui: &mut Ui, call: Call<'_>, body: Option<&str>) {
+	let caption = |label: &str| {
+		egui::text::LayoutJob::simple_singleline(label.to_owned(), theme::small(), theme::TEXT_DIM)
+	};
+	if let Some(body) = body {
+		let title = caption(tr("Full entry"));
+		super::super::disclosure_row(ui, "knowledge-entry", title, None, |ui, _| {
+			egui::ScrollArea::vertical()
+				.id_salt("entry")
+				.max_height(240.)
+				.show(ui, |ui| super::super::markdown_ui(ui, body, false));
+		});
+	}
+	let title = caption(tr("Technical details"));
+	super::super::disclosure_row(ui, "tool-technical", title, None, |ui, _| {
 		ui.set_width(ui.available_width());
 		ui.label(
 			RichText::new(call.name)

@@ -55,6 +55,7 @@ jobs:
         with:
           shared-key: linux
           save-if: ${{ github.event_name == 'push' }}
+      - run: python3 tools/music_knowledge/verify.py
       - run: cargo fmt --all --check
       - run: sh tests/install.sh
       - run: pwsh -NoProfile -File tests/install.ps1

@@ -1,9 +1,7 @@
-//! The MCP server: a thin `rmcp` adapter over the plain tool functions in `tools/*.rs`.
+//! The MCP server is a thin `rmcp` adapter over the plain tool functions.
 //!
-//! Every tool method here does the same few things: lock the session, call the matching
-//! function in `tools/`, and convert its `Result<T, McpError>` into
-//! `Result<Json<T>, rmcp::ErrorData>` (or `Result<(), rmcp::ErrorData>`). All actual logic
-//! — validation, command construction, music theory, rendering — lives in `tools/`.
+//! Project tools lock the session and call the matching function in `tools/`. Stateless
+//! lookups like `knowledge_search` call the library without locking the project.
 //!
 //! Mutating tools go through [`CadenzaServer::run_mut`], which additionally pushes the
 //! post-mutation project into the realtime player if it is currently playing, so playback
@@ -12,6 +10,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use cadenza_library::knowledge;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
@@ -97,7 +96,7 @@ Positions and durations are always in beats (quarter notes); pitches are note na
 (\"C4\") or MIDI numbers (60 = C4); velocity is 0..1; volume is dB; pan is -1..1.";
 
 pub struct CadenzaServer {
-	/// Possibly shared with other owners (the app): every tool locks it per call.
+	/// Possibly shared with other owners (the app). Project tools lock it per call.
 	session: SharedSession,
 	player: Mutex<Option<PlayerHandle>>,
 	tool_router: ToolRouter<Self>,
@@ -130,7 +129,7 @@ impl CadenzaServer {
 	}
 
 	/// A server working on a session someone else also edits (the desktop app hands its
-	/// session to the embedded AI agent this way). Each tool call locks the session only
+	/// session to the embedded AI agent this way). Each project tool locks the session only
 	/// for its own duration; renders and analysis work on a copy.
 	pub fn with_shared_session(session: SharedSession) -> Self {
 		Self {
@@ -1178,6 +1177,38 @@ impl CadenzaServer {
 		Parameters(args): Parameters<compose::SnapToScaleArgs>,
 	) -> Result<(), ErrorData> {
 		self.run_mut(|s| compose::snap_to_scale(s, args))
+	}
+
+	// -- production knowledge ----------------------------------------------------------
+
+	#[tool(
+		description = "Searches local music production references by query (e.g. \"kick bass \
+			sidechain\") or kind (technique, guide, prompt, plugin). Returns short matches \
+			(default 5, max 10). Pass a result id to knowledge_get.",
+		annotations(read_only_hint = true, open_world_hint = false)
+	)]
+	fn knowledge_search(
+		&self,
+		Parameters(args): Parameters<knowledge::SearchArgs>,
+	) -> Result<Json<serde_json::Value>, ErrorData> {
+		Ok(Json(
+			knowledge::search(args).map_err(crate::McpError::Invalid)?,
+		))
+	}
+
+	#[tool(
+		description = "Reads one full music production reference by id from knowledge_search \
+			(e.g. \"T001\"), with listening advice. Use original music and generic descriptions. Check devices \
+			with list_devices.",
+		annotations(read_only_hint = true, open_world_hint = false)
+	)]
+	fn knowledge_get(
+		&self,
+		Parameters(args): Parameters<knowledge::GetArgs>,
+	) -> Result<Json<serde_json::Value>, ErrorData> {
+		Ok(Json(
+			knowledge::get(args).map_err(crate::McpError::Invalid)?,
+		))
 	}
 
 	// -- style library -----------------------------------------------------------------

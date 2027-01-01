@@ -23,6 +23,8 @@ fn tool_definitions_cover_the_router_sorted_with_object_schemas() {
 		"render",
 		"analyze_mix",
 		"write_chord_progression",
+		"knowledge_search",
+		"knowledge_get",
 	] {
 		assert!(names.contains(&name), "missing {name}");
 	}
@@ -34,6 +36,60 @@ fn tool_definitions_cover_the_router_sorted_with_object_schemas() {
 		);
 		assert_eq!(def.input_schema["type"], "object", "{}", def.name);
 	}
+}
+
+#[tokio::test]
+async fn knowledge_search_and_get_return_references_without_editing_the_project() {
+	let (server, _dir) = server();
+	let shared = server.shared_session();
+	let start = shared.lock().unwrap().change_key();
+	let found = server
+		.call_tool_json(
+			"knowledge_search",
+			json!({"query": "kick bass sidechain", "kind": "technique"}),
+		)
+		.await
+		.unwrap();
+	let results = found["results"].as_array().unwrap();
+	assert!(found["total"].as_u64().unwrap() >= results.len() as u64);
+	let hit = results.iter().find(|r| r["id"] == "T001").unwrap();
+	assert_eq!(hit["kind"], "technique");
+	assert!(hit.get("body").is_none());
+
+	let entry = server
+		.call_tool_json("knowledge_get", json!({"id": hit["id"]}))
+		.await
+		.unwrap();
+	for key in ["id", "kind", "title", "area", "review"] {
+		assert!(hit.get(key).is_some(), "missing {key}");
+		assert_eq!(entry[key], hit[key], "{key}");
+	}
+	assert!(entry.get("bibliography").is_none());
+	assert!(!entry.to_string().contains("://"));
+	for key in ["body", "source"] {
+		assert!(entry[key].as_str().is_some_and(|s| !s.is_empty()), "{key}");
+	}
+	assert_eq!(shared.lock().unwrap().change_key(), start);
+}
+
+#[tokio::test]
+async fn knowledge_tools_report_argument_and_lookup_errors() {
+	let (server, _dir) = server();
+	let missing = server
+		.call_tool_json("knowledge_get", json!({}))
+		.await
+		.unwrap_err();
+	assert!(missing.contains("id"), "{missing}");
+	let unknown = server
+		.call_tool_json("knowledge_get", json!({"id": "T999"}))
+		.await
+		.unwrap_err();
+	assert!(unknown.contains("search"), "{unknown}");
+	let empty = server
+		.call_tool_json("knowledge_search", json!({}))
+		.await
+		.unwrap_err();
+	assert!(empty.contains("query") && empty.contains("kind"), "{empty}");
 }
 
 #[tokio::test]

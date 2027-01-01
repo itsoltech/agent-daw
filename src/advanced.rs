@@ -71,6 +71,8 @@ fn available(name: &str) -> bool {
             | "snap_to_scale"
             | "library_search"
             | "library_get"
+            | "knowledge_search"
+            | "knowledge_get"
             | "apply_pattern"
             | "apply_form"
             | "set_tempo"

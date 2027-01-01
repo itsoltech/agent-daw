@@ -1,0 +1,99 @@
+//! Offline relevance checks for the embedded English music research.
+
+use cadenza_library::knowledge::{GetArgs, Kind, SearchArgs, get, search};
+
+fn top_three(query: &str, kind: Option<Kind>) -> Vec<String> {
+	let response = search(SearchArgs {
+		query: query.into(),
+		kind,
+		limit: Some(3),
+	})
+	.unwrap_or_else(|err| panic!("{query:?}: {err}"));
+	let hits = response["results"].as_array().unwrap();
+	assert!(hits.len() <= 3, "{query:?} exceeded the requested limit");
+	hits.iter()
+		.map(|hit| hit["id"].as_str().unwrap().to_owned())
+		.collect()
+}
+
+#[test]
+fn production_questions_surface_a_relevant_technique_or_decision_guide() {
+	// A symptom may lead to a decision guide or a suitable first trial.
+	let cases: &[(&str, &[&str])] = &[
+		("kick bass sidechain pumping", &["T001"]),
+		("sidechian", &["T001", "T002", "T010"]),
+		("sibilant vocal", &["T019"]),
+		("My vocals sound harsh and sibilant", &["T019"]),
+		("bass is inaudible on phone speakers", &["T083"]),
+		(
+			"kick buried under a long sub-bass note",
+			&["G001", "T004", "T001", "T002"],
+		),
+		("bass tail lasts too long after Note Off", &["T004"]),
+		("dynamic EQ for kick and bass masking", &["T002"]),
+		(
+			"give rigid hi hats velocity accents without changing timing",
+			&["G002", "T026"],
+		),
+		("16th note hi-hat swing", &["T024"]),
+		("echo on the last word of the verse", &["T017"]),
+		("harsh consonants after vocal compression", &["T019"]),
+		("vocal reverb ducking between phrases", &["T081"]),
+		(
+			"make a repeated chorus motif less predictable",
+			&["G004", "T033", "T034"],
+		),
+		("borrow a chord from the parallel minor", &["T036"]),
+		(
+			"how do I get smoother chord changes with voice leading?",
+			&["T037"],
+		),
+		(
+			"EDM drop loses energy after the build",
+			&["G005", "T067", "T012", "T094"],
+		),
+		("bass disappears in mono", &["G019", "T073", "T074", "T075"]),
+		("mix bus compressor pumping from sub bass", &["T065"]),
+		("wide saw stack unison detune", &["T044"]),
+		("open and closed hi-hat choke group", &["T057"]),
+		("keep vibrato while correcting vocal pitch drift", &["T110"]),
+	];
+	let mut misses = Vec::new();
+	for &(query, expected) in cases {
+		let ids = top_three(query, None);
+		if !ids.iter().any(|id| expected.contains(&id.as_str())) {
+			misses.push(format!(
+				"{query:?}: expected one of {expected:?}, got {ids:?}"
+			));
+		}
+	}
+	assert!(misses.is_empty(), "{}", misses.join("\n"));
+}
+
+#[test]
+fn filtered_search_leads_to_usable_examples_and_guidance() {
+	for (kind, query, expected) in [
+		(Kind::Prompt, "producer chat song sketch", "P108"),
+		(Kind::Prompt, "bossa nova nylon guitar", "P010"),
+		(Kind::Prompt, "dry female lead vocal", "P015"),
+		(Kind::Guide, "stem separation and reconstruction", "G032"),
+		(Kind::Plugin, "FM synth bells", "V002"),
+	] {
+		let ids = top_three(query, Some(kind));
+		assert!(
+			ids.iter().any(|id| id == expected),
+			"{query:?}: expected {expected}, got {ids:?}"
+		);
+		let card = get(GetArgs {
+			id: expected.into(),
+		})
+		.unwrap();
+		assert_eq!(card["kind"], serde_json::json!(kind));
+		assert!(
+			card["body"]
+				.as_str()
+				.is_some_and(|body| !body.trim().is_empty()),
+			"{expected}"
+		);
+	}
+}

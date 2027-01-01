@@ -154,6 +154,8 @@ Uruchom `agent-daw mcp` jako lokalny proces klienta MCP. Przykładowy wpis konfi
 | `daw_command` | `{"argv":["project","new","Blue","--tempo","100"]}` |
 | `daw_apply` | `{"epoch":1,"rev":0,"request_id":"blue-01","operations":["track add Keys --type midi","gain @t1 -4dB"]}` |
 | `daw_humanize` | `{"action":"compare","clip":"@c1","profile":"keys","b_profile":"tight","b_seed":7}` |
+| `daw_knowledge_search` | `{"query":"bass disappears in mono","kind":"guide","limit":3}` |
+| `daw_knowledge_get` | `{"id":"G019"}` |
 
 [`daw_humanize`](humanize.md) przygotowuje wykonania istniejącego klipu MIDI. Aby zatwierdzić wariant B, przekaż obiekt `structuredContent.data.b.apply` jako argumenty kolejnego wywołania tego samego narzędzia. Zawiera ustawienia, zakres, epokę i rewizję z porównania.
 

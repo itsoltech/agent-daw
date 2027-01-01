@@ -145,6 +145,7 @@ dependencies = [
  "cadenza-core",
  "cadenza-dsp",
  "cadenza-engine",
+ "cadenza-library",
  "cadenza-mcp",
  "cadenza-midi-io",
  "cadenza-model",
@@ -954,8 +955,10 @@ version = "0.3.3"
 dependencies = [
  "cadenza-core",
  "cadenza-theory",
+ "schemars",
  "serde",
  "serde_json",
+ "strsim",
  "tempfile",
  "thiserror 2.0.21",
 ]

@@ -239,9 +239,7 @@ fn vocal_tune_inserts_first_and_updates_the_same_effect_in_one_step() {
     s.expect(&["inspect", "@f2"], 11);
 }
 
-#[test]
-fn stdio_mcp_shares_state_with_cli() {
-    let s = Studio::new();
+fn with_mcp(s: &Studio, test: impl FnOnce(&mut dyn FnMut(u32, &str, Value) -> Value)) {
     let mut child = s
         .cli()
         .arg("mcp")
@@ -281,6 +279,158 @@ fn stdio_mcp_shares_state_with_cli() {
         assert_eq!(info["serverInfo"]["name"], "agent-daw");
         assert_eq!(info["serverInfo"]["version"], env!("CARGO_PKG_VERSION"));
         rpc(0, "notifications/initialized", json!({}));
+        test(&mut rpc);
+    }
+    drop(writer);
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn knowledge_cli_and_stdio_work_without_opening_a_session() {
+    let s = Studio::new();
+    let search = s.ok(&[
+        "knowledge",
+        "search",
+        "kick bass sidechain",
+        "--kind",
+        "technique",
+        "--limit",
+        "1",
+    ]);
+    assert_eq!(search["changed"], false);
+    let results = search["data"]["results"].as_array().unwrap();
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0]["id"], "T001");
+    assert!(results[0].get("body").is_none());
+    let entry = s.ok(&["knowledge", "get", "T001"]);
+    assert_eq!(entry["changed"], false);
+    assert_eq!(entry["data"]["title"], results[0]["title"]);
+    assert!(entry["data"]["body"].is_string());
+    assert!(entry["data"]["source"].is_string());
+    with_mcp(&s, |rpc| {
+        let list = rpc(2, "tools/list", json!({}));
+        let tools = list["tools"].as_array().unwrap();
+        for name in ["daw_knowledge_search", "daw_knowledge_get"] {
+            let tool = tools.iter().find(|t| t["name"] == name).unwrap();
+            assert_eq!(tool["annotations"]["readOnlyHint"], true);
+            assert_eq!(tool["annotations"]["openWorldHint"], false);
+        }
+        let found = rpc(
+            3,
+            "tools/call",
+            json!({
+                "name":"daw_knowledge_search",
+                "arguments":{"query":"kick bass sidechain","kind":"technique","limit":1}
+            }),
+        );
+        assert_eq!(found["structuredContent"], search);
+        let fetched = rpc(
+            4,
+            "tools/call",
+            json!({
+                "name":"daw_knowledge_get","arguments":{"id":"T001"}
+            }),
+        );
+        assert_eq!(fetched["structuredContent"], entry);
+        let generic = rpc(
+            5,
+            "tools/call",
+            json!({
+                "name":"daw_command","arguments":{"argv":["knowledge","get","T001"]}
+            }),
+        );
+        assert_eq!(generic["structuredContent"], entry);
+        let unknown = rpc(
+            6,
+            "tools/call",
+            json!({
+                "name":"daw_knowledge_get","arguments":{"id":"T99999"}
+            }),
+        );
+        assert_eq!(unknown["isError"], true);
+        assert_eq!(
+            unknown["structuredContent"],
+            s.expect(&["knowledge", "get", "T99999"], 2)
+        );
+    });
+    assert!(!s.0.path().join("studio.sqlite3").exists());
+}
+
+#[test]
+fn knowledge_terminal_reads_the_full_entry_only_on_get() {
+    let s = Studio::new();
+    let home = s.0.path().join("unused");
+    let read = |action| {
+        let output = Command::new(env!("CARGO_BIN_EXE_agent-daw"))
+            .env("AGENT_DAW_HOME", &home)
+            .args(["knowledge", action, "T001"])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let summary = read("search");
+    let entry = read("get");
+    assert!(!home.exists());
+    let data = &s.ok(&["knowledge", "get", "T001"])["data"];
+    for field in ["id", "title", "review"] {
+        let value = data[field].as_str().unwrap();
+        assert!(summary.contains(value) && entry.contains(value), "{field}");
+    }
+    for field in ["body", "source"] {
+        let value = data[field].as_str().unwrap();
+        assert!(!summary.contains(value) && entry.contains(value), "{field}");
+    }
+    assert!(data.get("bibliography").is_none());
+    assert!(!entry.contains("://"));
+}
+
+#[test]
+fn knowledge_engine_tools_are_discoverable_before_the_first_project() {
+    let s = Studio::new();
+    let names = s.ok(&["tools"]);
+    for (name, field) in [("knowledge_search", "query"), ("knowledge_get", "id")] {
+        assert!(names["data"].as_array().unwrap().iter().any(|n| n == name));
+        let schema = s.ok(&["tools", name]);
+        assert!(schema["data"]["inputSchema"]["properties"][field].is_object());
+    }
+    let found = s.ok(&["tool", "knowledge_search", r#"{"query":"T001"}"#]);
+    let entry = s.ok(&["tool", "knowledge_get", r#"{"id":"T001"}"#]);
+    assert_eq!(found["changed"], false);
+    assert_eq!(entry["changed"], false);
+    assert_eq!(
+        found["data"],
+        s.ok(&["knowledge", "search", "T001"])["data"]
+    );
+    assert_eq!(entry["data"], s.ok(&["knowledge", "get", "T001"])["data"]);
+}
+
+#[test]
+fn knowledge_kind_filter_and_input_errors_leave_the_project_untouched() {
+    let s = Studio::new();
+    s.start();
+    let before = s.ok(&["snapshot"]);
+    let found = s.ok(&["knowledge", "search", "--kind=technique"]);
+    let results = found["data"]["results"].as_array().unwrap();
+    assert_eq!(results.len(), 5);
+    assert!(results.iter().all(|hit| hit["kind"] == "technique"));
+    for args in [
+        &["knowledge", "search"][..],
+        &["knowledge", "search", "--kind", "unknown"],
+        &["knowledge", "search", "kick", "--limit", "many"],
+        &["knowledge", "search", "kick", "--limit", "11"],
+        &["knowledge", "get"],
+        &["knowledge", "get", "T001", "--kind", "technique"],
+    ] {
+        assert_eq!(s.expect(args, 2)["changed"], false);
+    }
+    assert_eq!(s.ok(&["snapshot"]), before);
+}
+
+#[test]
+fn stdio_mcp_shares_state_with_cli() {
+    let s = Studio::new();
+    with_mcp(&s, |rpc| {
         let list = rpc(2, "tools/list", json!({}));
         assert!(
             list["tools"]
@@ -333,9 +483,7 @@ fn stdio_mcp_shares_state_with_cli() {
             s.ok(&["inspect", "@f1"])["data"]["key"],
             "builtin:pitch_correct"
         );
-    }
-    drop(writer);
-    assert!(child.wait().unwrap().success());
+    });
 }
 
 #[test]
@@ -396,6 +544,9 @@ fn snapshot_during_uncommitted_edit_and_recovery() {
         conn.execute_batch("BEGIN IMMEDIATE; DELETE FROM sessions; DELETE FROM revisions;")
             .unwrap();
         assert_eq!(s.ok(&["snapshot"]), original);
+        let entry = s.ok(&["tool", "knowledge_get", r#"{"id":"T001"}"#]);
+        assert_eq!(entry["rev"], original["rev"]);
+        assert_eq!(entry["changed"], false);
         // Closing the connection before COMMIT must leave all tables intact.
     }
     assert_eq!(s.ok(&["snapshot"]), original);

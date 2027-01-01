@@ -13,6 +13,7 @@
 
 pub mod format;
 pub mod import;
+pub mod knowledge;
 pub mod lanes;
 pub mod library;
 pub mod realize;

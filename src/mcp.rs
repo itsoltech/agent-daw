@@ -1,5 +1,6 @@
-//! Stdio exposes the exact same transaction entry point as the CLI. No shell is run.
-use crate::{args::Request, failure, request};
+//! Stdio shares the CLI's session transactions and offline lookups. No shell is run.
+use crate::{args::Request, failure, knowledge, request};
+use cadenza_library::knowledge::{GetArgs, SearchArgs, get, search};
 use cadenza_model::humanize::Profile;
 use rmcp::{
     ServerHandler, ServiceExt,
@@ -9,6 +10,7 @@ use rmcp::{
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
+use serde_json::Value;
 use std::path::PathBuf;
 
 struct Studio {
@@ -191,6 +193,14 @@ impl Humanize {
     }
 }
 
+fn structured(result: Value) -> CallToolResult {
+    if result["ok"] == true {
+        CallToolResult::structured(result)
+    } else {
+        CallToolResult::structured_error(result)
+    }
+}
+
 impl Studio {
     async fn call(&self, argv: Vec<String>) -> CallToolResult {
         let home = self.home.clone();
@@ -202,16 +212,15 @@ impl Studio {
                 }
                 Err(e) => return failure(e, (0, 0)),
             };
+            if let Some(reply) = knowledge::command(&r.args) {
+                return reply;
+            }
             tokio::runtime::Handle::current().block_on(request(&home, r))
         });
         let result = task
             .await
             .unwrap_or_else(|e| failure(crate::error(41, e.to_string()), (0, 0)));
-        if result["ok"] == true {
-            CallToolResult::structured(result)
-        } else {
-            CallToolResult::structured_error(result)
-        }
+        structured(result)
     }
 }
 
@@ -222,6 +231,25 @@ impl Studio {
     )]
     async fn daw_help(&self) -> CallToolResult {
         self.call(vec!["help".into()]).await
+    }
+
+    #[tool(
+        description = "Search offline music production techniques, guides, prompts and plugin listening tests. Supply a query or a kind. Use daw_knowledge_get with a result ID to read the entry. No project required.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn daw_knowledge_search(
+        &self,
+        Parameters(args): Parameters<SearchArgs>,
+    ) -> CallToolResult {
+        structured(knowledge::reply(search(args)))
+    }
+
+    #[tool(
+        description = "Read a complete music production entry by ID from daw_knowledge_search, including listening advice and limits. No project required.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn daw_knowledge_get(&self, Parameters(args): Parameters<GetArgs>) -> CallToolResult {
+        structured(knowledge::reply(get(args)))
     }
 
     #[tool(
@@ -286,7 +314,7 @@ impl ServerHandler for Studio {
                 Implementation::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"))
                     .with_title("Agent DAW"),
             )
-            .with_instructions("Agent DAW. Use daw_snapshot and daw_help first. Projects persist across connections. Check epoch and rev, use request_id for retries and validate before a final render.")
+            .with_instructions("Agent DAW. Use daw_knowledge_search and daw_knowledge_get for offline music production advice, even without a project. Use musical attributes in searches and creative briefs. Write original parts and avoid artist names, song titles, quotes and signature settings. Before editing, use daw_snapshot and daw_help. Projects persist across connections. Check epoch and rev, use request_id for retries and validate before a final render.")
     }
 }
 

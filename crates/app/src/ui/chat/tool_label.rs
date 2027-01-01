@@ -125,6 +125,8 @@ fn action(name: &str) -> &'static str {
 		"snap_to_scale" => tr("Snap notes to scale"),
 		"library_search" => tr("Search library"),
 		"library_get" => tr("Read library entries"),
+		"knowledge_search" => tr("Search knowledge base"),
+		"knowledge_get" => tr("Read knowledge base entry"),
 		"apply_pattern" => tr("Apply pattern"),
 		"apply_form" => tr("Apply song form"),
 		"set_tempo" => tr("Set tempo"),
@@ -201,6 +203,10 @@ fn detail(name: &str, args: &str) -> Option<String> {
 		"get_device_info" | "insert_device" => device(&v),
 		"list_devices" | "list_presets" | "list_factory_samples" => text("query"),
 		"library_search" => text("query").or_else(|| text("genre")),
+		"knowledge_search" => {
+			text("query").or_else(|| super::details::knowledge_kind(&v["kind"]).map(str::to_owned))
+		}
+		"knowledge_get" => super::details::knowledge_reference(&v["id"]).map(str::to_owned),
 		"write_chord_progression" => text("progression"),
 		"scale_info" | "snap_to_scale" => text("scale"),
 		"apply_pattern" | "audio_to_midi" | "analyze_vocal" | "get_audio_notes" => text("key"),
@@ -369,10 +375,33 @@ mod tests {
 	}
 
 	#[test]
+	fn knowledge_lookups_show_the_search_or_public_reference() {
+		assert_eq!(
+			headline(
+				"knowledge_search",
+				r#"{"query":"kick bass","kind":"technique"}"#
+			),
+			"Search knowledge base kick bass"
+		);
+		assert_eq!(
+			headline("knowledge_get", r#"{"id":"T001"}"#),
+			"Read knowledge base entry T001"
+		);
+		assert_eq!(
+			headline("knowledge_get", r#"{"id":"/private/path"}"#),
+			"Read knowledge base entry"
+		);
+	}
+
+	#[test]
 	fn details_follow_the_ui_language() {
 		set_thread(Some(Language::German));
 		assert!(headline("set_tempo", r#"{"bpm":96.5}"#).ends_with(" 96,5 BPM"));
 		assert!(headline("add_notes", r#"{"notes":[{},{}]}"#).ends_with(" 2 Noten"));
+		assert_eq!(
+			headline("knowledge_search", r#"{"query":"","kind":"guide"}"#),
+			"Wissensdatenbank durchsuchen Anleitung"
+		);
 		set_thread(None);
 	}
 

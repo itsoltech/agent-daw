@@ -39,6 +39,8 @@ const PLUGIN_TOOLS: &[&str] = &["scan_plugins", "capture_plugin_state", "relink_
 /// Tools that never change the project (they don't invalidate an earlier save/render).
 const READ_ONLY_TOOLS: &[&str] = &[
 	"get_project",
+	"knowledge_search",
+	"knowledge_get",
 	"get_clip_notes",
 	"history",
 	"list_devices",
@@ -1044,6 +1046,21 @@ mod tests {
 				.iter()
 				.any(|s| s.name == "import_audio" && s.description.contains("session folder"))
 		);
+	}
+
+	#[tokio::test]
+	async fn reading_research_keeps_a_previous_save_and_render_current() {
+		let (policy, _dir) = policy();
+		let bridge = ToolBridge::new(CadenzaServer::new(), policy, false, 16_000);
+		for (name, args) in [
+			("knowledge_search", json!({"query":"melody motif"})),
+			("knowledge_get", json!({"id":"T033"})),
+		] {
+			let outcome = bridge.dispatch(name, args).await;
+			assert!(!outcome.is_error, "{}", outcome.content);
+			assert_eq!(outcome.effect, Effect::None);
+			assert!(serde_json::from_str::<Value>(&outcome.content).is_ok());
+		}
 	}
 
 	#[test]

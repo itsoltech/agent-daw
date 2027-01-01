@@ -79,7 +79,8 @@ def start_thread(params):
     tools = params["dynamicTools"]
     assert all(t["type"] == "function" and t["inputSchema"]["type"] == "object" for t in tools)
     names = {t["name"] for t in tools}
-    assert "get_project" in names
+    assert {"get_project", "knowledge_search", "knowledge_get"} <= names
+    assert "knowledge_search" in params["baseInstructions"]
     assert names.isdisjoint({"new_project", "open_project", "save_project", "shell"})
 
     default_model = "text-only" if (root / "text-default").exists() else "audio-model"
@@ -241,6 +242,13 @@ def turn(message, thread_id, names):
         chunks = [track["name"] for track in tracks] or ["No tracks."]
     elif "Explain the mix" in text:
         assert "create_track" not in names
+        hits = json.loads(tool("knowledge_search", dict(query="kick bass sidechain", kind="technique", limit=1)))
+        hit, = hits["results"]
+        assert hit["id"] == "T001" and hit["review"] and "body" not in hit
+        card = json.loads(tool("knowledge_get", {"id": hit["id"]}))
+        assert card["review"] == hit["review"] and card["body"] and card["source"]
+        assert "bibliography" not in card and "://" not in json.dumps(card)
+        tool("knowledge_get", {"id": "T070"}, success=False)
         assert json.loads(tool("get_project", {}))["tracks"] == []
         tool("create_track", bass, success=False)
         chunks = ["No tracks."]

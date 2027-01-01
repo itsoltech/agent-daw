@@ -14,6 +14,11 @@ Start
   snapshot --compact                                inspect @t1
   history | undo | redo                             diff --since REV
 
+Music production knowledge (offline, no project required)
+  knowledge search "kick bass" [--kind technique|guide|prompt|plugin] [--limit N]
+  knowledge search --kind guide                     knowledge get T001
+  Supply a query or a kind. Search returns 5 entries by default, up to 10.
+
 Compose
   audio import PATH --at 0                          track add Piano --type midi
   track add Synth --instrument builtin:poly_synth    track add Room --type bus

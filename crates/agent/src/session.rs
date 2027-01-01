@@ -52,6 +52,8 @@ pub const TUNING_UNDO_LABEL: &str = "AI tuning pass";
 /// The only tools a read-only request ([`SessionAgent::run_explain`]) may call.
 pub const EXPLAIN_TOOLS: &[&str] = &[
 	"get_project",
+	"knowledge_search",
+	"knowledge_get",
 	"get_device_info",
 	"list_devices",
 	"list_presets",

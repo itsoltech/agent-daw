@@ -1,5 +1,5 @@
 //! Integration test: runs `CadenzaServer` over an in-memory duplex transport and drives
-//! it with a real (minimal) MCP client, exercising `tools/list` and one `tools/call`.
+//! it with a real (minimal) MCP client, exercising `tools/list` and `tools/call`.
 
 use cadenza_mcp::CadenzaServer;
 use rmcp::ServiceExt;
@@ -58,6 +58,12 @@ async fn lists_and_calls_a_tool_over_a_real_mcp_connection() {
 			names.contains(&expected),
 			"missing tool '{expected}' in tools/list: {names:?}"
 		);
+	}
+	for name in ["knowledge_search", "knowledge_get"] {
+		let tool = tools.tools.iter().find(|t| t.name == name).unwrap();
+		let annotations = tool.annotations.as_ref().unwrap();
+		assert_eq!(annotations.read_only_hint, Some(true), "{name}");
+		assert_eq!(annotations.open_world_hint, Some(false), "{name}");
 	}
 	let create_track = tools
 		.tools
@@ -155,6 +161,23 @@ async fn lists_and_calls_a_tool_over_a_real_mcp_connection() {
 		.expect("chords should be an array")
 		.len();
 	assert_eq!(chords, 2);
+
+	let search = client
+		.call_tool(
+			CallToolRequestParams::new("knowledge_search").with_arguments(
+				serde_json::json!({"kind": "technique", "limit": 1})
+					.as_object()
+					.unwrap()
+					.clone(),
+			),
+		)
+		.await
+		.expect("knowledge_search call failed");
+	let found = search
+		.structured_content
+		.expect("expected structured content");
+	assert_eq!(found["results"].as_array().unwrap().len(), 1);
+	assert_eq!(found["results"][0]["kind"], "technique");
 
 	client.cancel().await.expect("client cancel failed");
 	server_task.await.expect("server task join failed");

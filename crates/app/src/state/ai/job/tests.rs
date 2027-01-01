@@ -184,6 +184,8 @@ fn resume_requires_a_successful_refresh_then_blocks_only_completed_edits() {
 	assert!(resumed.before(&session, &retry).is_err());
 	for (name, ok) in [
 		("history", true),
+		("knowledge_search", true),
+		("knowledge_get", true),
 		("get_project", false),
 		("get_project", true),
 	] {

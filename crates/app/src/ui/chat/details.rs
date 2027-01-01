@@ -3,6 +3,7 @@
 mod audio;
 mod devices;
 mod display;
+mod knowledge;
 mod listen;
 mod midi;
 mod mix;
@@ -13,6 +14,7 @@ use egui::cache::{ComputerMut, FrameCache};
 use serde_json::Value;
 use std::sync::Arc;
 
+pub(super) use knowledge::{kind as knowledge_kind, reference as knowledge_reference};
 pub(super) use listen::range as listen_range;
 
 #[derive(Clone, Copy, Hash)]
@@ -61,6 +63,7 @@ impl ComputerMut<(Call<'_>, i18n::Language, Option<&str>), Arc<Card>> for super:
 						tr("Name"),
 						tr("File"),
 						tr("Search"),
+						tr("Kind"),
 						tr("Scale"),
 						tr("Range"),
 					]
@@ -78,6 +81,7 @@ struct Card {
 	tags: Vec<String>,
 	roll: Vec<Note>,
 	line: Vec<(f32, f32)>,
+	knowledge_body: Option<String>,
 }
 
 #[derive(Debug)]
@@ -129,6 +133,10 @@ pub(super) fn num(n: f64) -> String {
 /// Keep internal identifiers, absolute paths and structured output in the
 /// technical disclosure. User-entered names can also contain them.
 fn readable(raw: &str) -> Option<String> {
+	readable_with_limit(raw, 96)
+}
+
+fn readable_with_limit(raw: &str, limit: usize) -> Option<String> {
 	let s = raw.trim();
 	if s.is_empty()
 		|| s.starts_with('/')
@@ -143,7 +151,7 @@ fn readable(raw: &str) -> Option<String> {
 		return None;
 	}
 	let mut short = s.split_whitespace().collect::<Vec<_>>().join(" ");
-	if let Some((end, _)) = short.char_indices().nth(96) {
+	if let Some((end, _)) = short.char_indices().nth(limit) {
 		short.truncate(end);
 		short.push('…');
 	}
@@ -153,6 +161,7 @@ fn readable(raw: &str) -> Option<String> {
 impl Card {
 	fn fill(&mut self, name: &str, a: &Value, r: &Value) -> bool {
 		listen::fill(self, name, a, r)
+			|| knowledge::fill(self, name, a, r)
 			|| devices::fill(self, name, a, r)
 			|| midi::fill(self, name, a, r)
 			|| audio::fill(self, name, a, r)

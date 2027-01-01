@@ -28,7 +28,8 @@ async def connect(folder):
             check(init.serverInfo.name == "agent-daw", init.serverInfo)
             check(init.capabilities.tools is not None, init.capabilities)
             tools = {t.name for t in (await session.list_tools()).tools}
-            check(tools >= {"daw_command", "daw_help", "daw_apply", "daw_snapshot", "daw_humanize"}, tools)
+            check(tools >= {"daw_command", "daw_help", "daw_apply", "daw_snapshot", "daw_humanize",
+                            "daw_knowledge_search", "daw_knowledge_get"}, tools)
             print(init.protocolVersion, init.serverInfo.name, init.serverInfo.version, sorted(tools))
             yield session
 
@@ -48,10 +49,16 @@ async def command(client, *argv, code=0, **kwargs):
 async def run(folder):
     async with connect(folder) as c:
         check("midi" in (await call(c, "daw_help"))["data"]["text"], "incomplete help")
+        search = await call(c, "daw_knowledge_search", dict(query="velocity accents", kind="technique", limit=1))
+        hit, = search["data"]["results"]
+        card = await call(c, "daw_knowledge_get", dict(id=hit["id"]))
+        check(card["data"]["id"] == "T026" and card["data"]["review"] == hit["review"], hit)
+        await call(c, "daw_knowledge_get", dict(id="T070"), code=2)
         await call(c, "daw_snapshot", code=10)
         await command(c, "project", "new", "Łódź łyżwiarzy", "--tempo", 100)
         engine = (await command(c, "tools"))["data"]
-        check("add_notes" in engine and "render" not in engine, engine)
+        check({"add_notes", "knowledge_search", "knowledge_get"} <= set(engine)
+              and "render" not in engine, engine)
         print("Engine adapter", len(engine), "operations")
         ops = ["track add Keys --instrument builtin:electric_piano",
                "midi clip add @t1 --start 0 --length 4",

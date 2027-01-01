@@ -137,6 +137,7 @@ rusqlite = { version = "0.44", features = ["bundled"] }
 cadenza-core = { workspace = true }
 cadenza-model = { workspace = true }
 cadenza-mcp = { workspace = true }
+cadenza-library.workspace = true
 cadenza-engine = { workspace = true }
 cadenza-plugin-host = { workspace = true }
 cadenza-analysis = { workspace = true }
