@@ -86,5 +86,15 @@ else
     codesign --verify --deep --strict "$app"
     create_dmg
 fi
-hdiutil verify "$dmg"
+# diskimages-helper can briefly hold the newly created image open.
+for delay in 1 2 4 0; do
+    if LC_ALL=C hdiutil verify "$dmg" 2>"$work/verify.log"; then
+        break
+    fi
+    cat "$work/verify.log" >&2
+    if [[ $delay == 0 ]] || ! grep -Fq 'Resource temporarily unavailable' "$work/verify.log"; then
+        exit 1
+    fi
+    sleep "$delay"
+done
 mv -f "$dmg" "$out/"

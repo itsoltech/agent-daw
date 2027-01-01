@@ -99,7 +99,9 @@ echo catalog > "$4/Assets.car" """)
         for group in icon["groups"]:
             for layer in group["layers"]:
                 self.assertTrue((source / "Assets" / layer["image-name"]).is_file())
+        self.env["BUSY_DMG"] = "1"
         self.check_macos_bundle(composer=True)
+        self.assertTrue((self.capture / "verified").exists())
 
     def check_macos_bundle(self, composer):
         for arch in ("aarch64", "x86_64"):
@@ -120,7 +122,13 @@ else test -s "$2"; fi""")
         executable(self.tools / "codesign", 'test -e "$4"')
         executable(self.tools / "hdiutil", """
 if [ "$1" = create ]; then cp -R "$5" "$CAPTURE"; touch "$8"
-else test "$1" = verify && test -e "$2"; fi""")
+elif [ "${BUSY_DMG:-}" = 1 ] && [ ! -e "$CAPTURE/busy" ]; then
+    touch "$CAPTURE/busy"
+    echo "hdiutil: verify failed - Resource temporarily unavailable" >&2
+    exit 1
+else
+    test "$1" = verify && test -e "$2" && touch "$CAPTURE/verified"
+fi""")
         self.package("macos")
         self.assertTrue((self.out / f"agent-daw-{VERSION}-macos-universal.dmg").is_file())
         self.assertEqual(os.readlink(self.capture / "Applications"), "/Applications")
