@@ -4,6 +4,7 @@
 import base64
 import itertools
 import json
+import re
 import struct
 import sys
 import wave
@@ -140,7 +141,7 @@ def check_text(item):
     assert "data:audio" not in item["text"] and "UklGR" not in item["text"]
 
 
-def turn(message, thread_id, names):
+def turn(message, thread_id, names, arrangement_queries):
     print("turn", file=wire)
     params = message["params"]
     assert params["threadId"] == thread_id
@@ -269,6 +270,16 @@ def turn(message, thread_id, names):
     elif "List the tracks" in text:
         tracks = json.loads(tool("get_project", {}))["tracks"]
         chunks = [track["name"] for track in tracks] or ["No tracks."]
+    elif arrangement_queries:
+        # Exercise the actual examples sent to the model and the real tool bridge.
+        # The scripted peer does no translation or musical reasoning of its own.
+        query, = [query for intent, query in arrangement_queries if intent in text]
+        assert query.isascii() and len(query.split()) <= 6
+        args = dict(query=query, kind="guide", limit=3)
+        hits = json.loads(tool("knowledge_search", args))["results"]
+        card = json.loads(tool("knowledge_get", {"id": hits[0]["id"]}))
+        assert card["kind"] == "guide" and card["body"] and "round" not in card
+        chunks = [card["id"]]
     elif "Explain the mix" in text:
         assert "create_track" not in names and "run_subagents" not in names
         tool("run_subagents", {"agents": [{"name": "Mix", "task": "edit"}]}, success=False)
@@ -379,6 +390,10 @@ for line in sys.stdin:
     message = json.loads(line)
     if message["method"] == "thread/start":
         result, names = start_thread(message["params"])
+        arrangement_queries = []
+        if result["model"] == "arrangement":
+            instructions = message["params"]["baseInstructions"]
+            arrangement_queries = re.findall(r'"([^"]+)" → "([^"]+)"', instructions)
         send(id=message["id"], result=result)
     elif message["method"] == "model/list" and names is None:
         catalog(message)
@@ -392,7 +407,7 @@ for line in sys.stdin:
         ]
         send(id=message["id"], result=dict(data=models, nextCursor=None))
     elif message["method"] == "turn/start":
-        turn(message, result["thread"]["id"], names)
+        turn(message, result["thread"]["id"], names, arrangement_queries)
     else:
         raise AssertionError(message)
 if names is None:

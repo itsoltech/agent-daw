@@ -3493,6 +3493,44 @@ fn send_accepts_a_click_immediately_after_a_long_paste() {
 }
 
 #[test]
+fn f10_opens_the_second_hook_guide_without_an_undo_step() {
+	use cadenza_agent::scripted::ScriptedTurn;
+
+	let tmp = tempfile::tempdir().unwrap();
+	let turns = vec![
+		ScriptedTurn::tools(
+			None,
+			&[(
+				"knowledge_search",
+				r#"{"query":"second hook variation","kind":"guide","limit":3}"#,
+			)],
+		),
+		ScriptedTurn::tools(None, &[("knowledge_get", r#"{"id":"G044"}"#)]),
+		ScriptedTurn::text("Keep the entrance and try one answer in the last bar."),
+	];
+	let app = CadenzaApp::with_state(AppState::headless());
+	let mut h = harness(with_chat(app, turns, 0, tmp.path()));
+	h.run_steps(2);
+	let before = h.state().state.project().clone();
+	h.key_press(Key::F10);
+	h.run_steps(3);
+	h.state_mut().state.ai.input = "The second hook needs a change.".into();
+	h.run_steps(2);
+	h.get_by_label("Send").click();
+	wait_ai(&mut h);
+	h.get_by_label_contains("Search knowledge base second hook variation");
+	h.get_by_label_contains("Read knowledge base entry G044")
+		.click();
+	h.run_steps(10);
+	h.get_by_label("Listening guide G044");
+	h.get_by_label("Full entry").click();
+	h.run_steps(10);
+	h.get_by_label_contains("Mark both hooks");
+	assert_eq!(h.state().state.project(), &before);
+	assert!(h.state().state.undo_label().is_none());
+}
+
+#[test]
 fn the_chat_panel_sends_a_request_and_shows_the_reply() {
 	let tmp = tempfile::tempdir().unwrap();
 	let mut h = harness(chat_app(chat_turns(), 0, tmp.path()));

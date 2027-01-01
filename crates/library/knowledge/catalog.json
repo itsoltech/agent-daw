@@ -1771,6 +1771,66 @@
       "keywords": "prompt revision comparison music generation dense crowded mix overload clipping distortion rock metal guitars dynamics masking"
     },
     {
+      "id": "G040",
+      "kind": "guide",
+      "title": "Hip-hop arrangement for a monotonous rap verse",
+      "area": "Hip-hop arrangement",
+      "review": "Mark changes in the delivery first. Revisit the groove every 4–8 bars. Keep it steady across a long sentence or when the voice already supplies the contrast.",
+      "body": "Count from the start of the verse. For each phrase, mark the stressed syllables, rests, active layers and intended energy. Here is one 16-bar plan in 4/4 at a fixed tempo. The energy words describe an intention.\n\n- Bars 1–4, steady. Establish a full-time backbeat on 2 and 4, eighth-note hats and a short chord stab.\n- Bars 5–8, more space. The delivery doubles in speed. Drop the stab so the words carry the rise. Keep the drums through the end of the sentence.\n- Bars 9–12, broader. A held syllable starts a new thought. Try a half-time backbeat on 3 at the same BPM. Keep the kick pattern as an anchor.\n- Bars 13–16, lift. Return to 2 and 4. In a clear rest at the end of bar 14, try four sixteenth-note hats on beat 4 as a fill. Leave bar 16 clear for the pickup (G042).\n\nTest just one boundary against the unchanged loop. Another option is to syncopate a kick from beat 3 to the offbeat after 2 under a stressed syllable. Check the bass attack with it. For a change of touch alone see G002 and P103. If a fill competes with the line or the pulse gets harder to follow, keep the loop (G009).",
+      "source": "Listening guide G040",
+      "keywords": "hip hop arrangement rap verse monotonous repetitive static loop energy map flow four eight bars half time halftime groove backbeat hi hats density kick syncopation fill"
+    },
+    {
+      "id": "G041",
+      "kind": "guide",
+      "title": "Clear a pocket for a rap vocal",
+      "area": "Hip-hop arrangement",
+      "review": "Pull back the part that covers the words first. Keep the performance in sync, including soft consonants, slides and breaths. An uncertain boundary is a reason to stop.",
+      "body": "Take one dense line and the next pickup. Mark where the performer leans on a syllable and where it releases. Compare a busy instrument against those times. If a high chord stab lands on the first consonant, try leaving out just that stab. Keep the voice, drums and processing fixed.\n\nLet the prosody guide the beat. A kick can support the weight of a vowel while the chord waits for a gap (G043). Leave an early or late syllable where it was sung. For competing doubles see G006 and G013.\n\nUse supplied cues or verified timing on an authorized take. A word estimate from locate_words can miss a breath or a glide. If the edges are uncertain, request a cue and leave the take intact. Never cut on a guess. A map_stress preview can suggest velocities for a monophonic MIDI guide only. It cannot retime a recording.\n\nCompare the whole line at low volume. Restore the stab if diction stays the same and the groove loses its answer (G024).",
+      "source": "Listening guide G041",
+      "keywords": "rap vocal pocket beat instrument competes fighting voice masking words crowded space diction prosody syllables phrasing accents backing subtract"
+    },
+    {
+      "id": "G042",
+      "kind": "guide",
+      "title": "A beat dropout before the hook",
+      "area": "Hip-hop arrangement",
+      "review": "Identify exactly what stops and what returns. A sub note may still ring after the kick stops. Protect the existing vocal pickup and its lead-in.",
+      "body": "Mark the last verse beat, the first hook syllable and the next downbeat. In 4/4, suppose the voice already enters on the offbeat after 4. Choose one test.\n\n1. For a full backing pause, rest all accompaniment on beat 4 and return on 1. Leave the voice running. Check held notes and effect tails before calling it silence.\n2. To keep the pulse, leave hats and chords playing. Withhold just kick and sub bass on beat 4. Bring both back on 1.\n3. To let the voice lead for longer, keep the pickup and delay the low end until beat 2 of the hook. Let the snare or hats mark time. Move the backing, never the existing vocal.\n\nPreview the exact range and parts in words. Check linked clips and notes crossing either edge before changing MIDI. Compare the last two verse bars and first two hook bars at one playback gain per version (G005, T067, P106). Restore the original if the listener loses beat 1, the pickup gets clipped or the bass return feels late.",
+      "source": "Listening guide G042",
+      "keywords": "beat dropout drop out before hook break stop pause silence backing low end return pickup entrance transition"
+    },
+    {
+      "id": "G043",
+      "kind": "guide",
+      "title": "Call and response with short ad-libs",
+      "area": "Hip-hop arrangement",
+      "review": "Leave the lead enough time to finish and breathe. If the reply reaches the next consonant, shorten the answer or keep the gap.",
+      "body": "Map the call from its first consonant through its last slide. Mark the breath and the next pickup separately. In a 4/4 bar, imagine a release on beat 3, a breath ending just before the offbeat after 3 and the next pickup on the offbeat after 4.\n\nTry one soft ad-lib from an available take on the offbeat after 3. End it by beat 4, including its tail. It can answer the stress with a falling contour. Keep it out of the lead's way. A double reinforces the same word at the same time (G006, G013). For an echo instead, see G003 and T017.\n\nUse a short MIDI note as a timing sketch if there is no recorded answer. Leave a doubtful gap empty (G041). Compare with the plain lead through the next line. Drop the reply if the breath sounds rushed or the listener follows the wrong voice.",
+      "source": "Listening guide G043",
+      "keywords": "rap call response ad libs adlib adlibs answer vocal gap rests interjections reply backing doubles"
+    },
+    {
+      "id": "G044",
+      "kind": "guide",
+      "title": "Second hook variation at the exit",
+      "area": "Hip-hop arrangement",
+      "review": "Keep the same lead-in, opening rhythm and vocal timing. Compare one change in the last bar through the next pickup. Keep the original on a tie.",
+      "body": "Mark both hooks and check whether the second shares MIDI with the first. Keep the first hook untouched. Use G004 and T033 to decide which opening details make it recognizable.\n\nFor an eight-bar second hook, let A run unchanged. In B, change only bar 8. Try one quiet answer in a verified gap (G043). Alternatives for separate trials are a double on the final stress (G013), one send echo after the release (G003, T017, P105), or a local pitch or formant effect on a clearly voiced backing note. Keep the lead and its slides intact. Skip uncertain notes.\n\nFor an echo, leave the return open. The set_automation tool replaces the entire lane. Preserve outside points, shapes, tensions and boundary values. If the curve is unknown, leave it alone.\n\nPlay A and B from the same entrance through the next line. Match listening loudness across the passage when judging tone. Keep section levels intact for contrast (T067). Undo B if the answer masks the next consonant or the opening is harder to recognize (G009).",
+      "source": "Listening guide G044",
+      "keywords": "second hook variation chorus repeat refrain ending exit last bar outro turnaround recognition ad lib double echo pitch formant"
+    },
+    {
+      "id": "G045",
+      "kind": "guide",
+      "title": "Compare energy contrast with a local reference",
+      "area": "Reference listening",
+      "review": "Align sections by musical function. Report what you measured, what a listener marked and what you only suspect. Keep unknowns visible.",
+      "body": "Use authorized local audio. Keep separate cue sheets for the audio and video edits. A count-in or cut can change the offset halfway through. Confirm pulse, tempo, meter and downbeats for each version or mark them uncertain. Use supplied video cues. Pair the last verse phrase and first hook phrase by bar count on each timeline.\n\nFor each pair, compare the project range in beats with the audio start and duration in seconds using compare_to_reference where available. Record loudness and the level-matched low and mid octave differences, mix minus reference. Compare the verse-to-hook lift within each version (T067). Leave any suggested EQ unapplied.\n\nCount attacks per bar from MIDI or listener marks. Treat simultaneous starts as one event. Log pauses, tails and returns around each transition. Peaks alone cannot count attacks. Without verified cues or audio access, leave those observations open.\n\nA sample cue sheet marks three attacks in the last bar and seven in the preceding bar. That is an observation. A possible explanation for a stronger hook is the thinner lead-in. Test one rest in your own material (G042, G024). A mix comparison cannot establish which instrument stopped. Never claim stems, transcription or listening from a meter.",
+      "source": "Listening guide G045",
+      "keywords": "reference energy contrast arrangement local audio video comparison section timeline transition low mid bands attack density pauses tempo meter observations hypotheses"
+    },
+    {
       "id": "V001",
       "kind": "plugin",
       "title": "Blend two oscillator types",
@@ -2049,6 +2109,66 @@
       "body": "Start in an empty project and sketch 16 bars of pop in A minor at 100 BPM. Mark a two-bar intro, a six-bar verse and an eight-bar chorus. Write drums, bass, chords and a melody. Keep the motif recognizable in the chorus and lift the energy with register and rhythm. Check part lengths and master headroom. Flag one decision for listening.",
       "source": "Prompt exercise P108",
       "keywords": "producer chat prompt editor song arrangement verse chorus composition pop form"
+    },
+    {
+      "id": "P109",
+      "kind": "prompt",
+      "title": "Plan a 16-bar verse around the delivery",
+      "area": "Producer chat",
+      "review": "Use G040 to mark where a steady beat helps. This is a planning exercise.",
+      "body": "My 16-bar rap verse feels like one long loop. The line speeds up in bar 5 and runs through bar 8. A held syllable starts bar 9. Map the energy in four-bar groups and compare keeping the backbeat with moving it to beat 3 at the same tempo. Pick one boundary to test and one to leave alone. Give me the plan without editing.",
+      "source": "Prompt exercise P109",
+      "keywords": "producer chat hip hop arrangement monotonous rap verse energy map backbeat half time groove"
+    },
+    {
+      "id": "P110",
+      "kind": "prompt",
+      "title": "Move one chord out of the way",
+      "area": "Producer chat",
+      "review": "Use G041. Check the actual attacks and links before proposing a change.",
+      "body": "The chord part covers a stressed syllable. In my four-bar MIDI example the lead and keys both enter on beat 2 of bar 3. Check their starts and lengths. Describe the rhythm if we omit just that chord. Leave the lead timing and the rest of the beat intact. If you cannot isolate the hit, say why. No edits.",
+      "source": "Prompt exercise P110",
+      "keywords": "producer chat rap vocal pocket beat fighting voice chord prosody subtract"
+    },
+    {
+      "id": "P111",
+      "kind": "prompt",
+      "title": "Choose a rest under a pickup",
+      "area": "Producer chat",
+      "review": "Use G042. A note ending can leave an audible tail. Reading this exercise grants no permission to edit.",
+      "body": "In 4/4 my hook starts half a beat before bar 9. Compare a full backing rest on beat 4 of bar 8 with dropping only kick and sub. What would change if the low end waited until beat 2 of bar 9? Name one trial, its return beat and a reason to undo it. Keep the existing vocal in place and show the plan only.",
+      "source": "Prompt exercise P111",
+      "keywords": "producer chat beat dropout before hook pause pickup low end return"
+    },
+    {
+      "id": "P112",
+      "kind": "prompt",
+      "title": "Fit one answer between lines",
+      "area": "Producer chat",
+      "review": "Use G043. The timing exercise stands in for a possible vocal reply.",
+      "body": "In my 4/4 example the breath ends at project beat 10.25 and the next line starts at 11.5. Propose a single quiet MIDI reply starting at 10.5 and lasting half a beat. How much room is left for its release? Check the next pickup and say when you would leave the gap empty. Do not edit.",
+      "source": "Prompt exercise P112",
+      "keywords": "producer chat call response ad libs answer gap breath timing"
+    },
+    {
+      "id": "P113",
+      "kind": "prompt",
+      "title": "Try one change at the end of hook two",
+      "area": "Producer chat",
+      "review": "Use G044 and G009. Listen through the following line before making a decision.",
+      "body": "Keep the entrance and first seven bars of my second hook unchanged. In the last bar, compare the plain ending with one soft double on the final stress. Use the same lead-in, include the following line and match playback loudness for tone. Tell me what would make you reject the double. Give me an A/B plan only.",
+      "source": "Prompt exercise P113",
+      "keywords": "producer chat second hook variation last bar exit double"
+    },
+    {
+      "id": "P114",
+      "kind": "prompt",
+      "title": "Compare two transitions on different clocks",
+      "area": "Producer chat",
+      "review": "Use G045. These synthetic cues describe timing only. They provide no audio measurements.",
+      "body": "The project and both local reference versions are in 4/4 at 120 BPM. The hook starts at project beat 32, at 20 seconds in the audio and at 27 seconds in a video cut. Write separate ranges for two bars on each side. List the evidence needed to compare low and mid energy, attacks and rests. Give one hypothesis and a test. Leave unknowns blank and the project untouched.",
+      "source": "Prompt exercise P114",
+      "keywords": "producer chat reference energy contrast section local audio video timeline transition"
     }
   ]
 }
