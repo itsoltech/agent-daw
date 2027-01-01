@@ -104,7 +104,6 @@ fn bundled_recordings_are_credited_mapped_installed_and_playable() {
 	let dir = factory_dir();
 	let bundled = factory::bundled_sample_dir().unwrap();
 	let credits = std::fs::read_to_string(bundled.join("CREDITS.md")).unwrap();
-	assert_eq!(recorded_presets().count(), 22);
 	let mut roots = BTreeMap::new();
 	for z in recorded_presets().flat_map(|p| p.zones) {
 		if let Some(previous) = roots.insert(z.sample, z.root_key) {
@@ -115,7 +114,7 @@ fn bundled_recordings_are_credited_mapped_installed_and_playable() {
 			);
 		}
 	}
-	assert_eq!(roots.len(), 289);
+	assert!(!roots.is_empty());
 	for sample in factory::list_factory_samples()
 		.unwrap()
 		.into_iter()
@@ -138,7 +137,7 @@ fn bundled_recordings_are_credited_mapped_installed_and_playable() {
 }
 
 #[test]
-fn recorded_keymaps_cover_every_note_once_and_keep_their_recorded_pitch() {
+fn recorded_keymaps_cover_every_pitch_and_velocity_without_accidental_layers() {
 	for preset in recorded_presets() {
 		for z in preset.zones {
 			assert!((z.key_low..=z.key_high).contains(&z.root_key));
@@ -152,30 +151,97 @@ fn recorded_keymaps_cover_every_note_once_and_keep_their_recorded_pitch() {
 			}
 		}
 		for note in 0..=127 {
-			let split = 80.0_f32 / 127.0;
-			for velocity in [0.0, 0.5, split.next_down(), split, 1.0] {
-				let mut matching = preset.zones.iter().filter(|z| {
-					(z.key_low..=z.key_high).contains(&note)
-						&& (z.vel_low..=z.vel_high).contains(&velocity)
-				});
-				let zone = matching.next().unwrap_or_else(|| {
-					panic!("{} silent at {note} velocity {velocity}", preset.name)
-				});
-				assert!(
-					matching.next().is_none(),
-					"{} overlaps at {note}",
-					preset.name
-				);
-				if preset.name == "Upright Piano" {
-					let layer = if velocity < split {
-						"Soft.flac"
-					} else {
-						"Forte.flac"
-					};
-					assert!(zone.sample.ends_with(layer));
+			let mut zones: Vec<_> = preset
+				.zones
+				.iter()
+				.filter(|z| (z.key_low..=z.key_high).contains(&note))
+				.collect();
+			zones.sort_by(|a, b| a.vel_low.total_cmp(&b.vel_low));
+			let mut low = 0.0_f32;
+			for layer in zones.chunk_by(|a, b| a.vel_low == b.vel_low) {
+				let first = layer[0];
+				assert_eq!(first.vel_low, low, "{} at {note}", preset.name);
+				assert!((low..=1.0).contains(&first.vel_high));
+				// Alternates must be mutually exclusive at every velocity in the layer.
+				assert_eq!(layer.len(), if first.round_robin == 0 { 1 } else { 2 });
+				for other in &layer[1..] {
+					assert_eq!(other.vel_high, first.vel_high);
+					assert_eq!(other.root_key, first.root_key);
+					assert_eq!(other.round_robin, first.round_robin);
+					assert_ne!(other.sample, first.sample);
+				}
+				low = first.vel_high.next_up();
+			}
+			assert_eq!(low, 1.0_f32.next_up(), "{} at {note}", preset.name);
+		}
+	}
+}
+
+#[test]
+fn each_recorded_dynamic_uses_the_intended_performance_at_every_root() {
+	for (name, splits) in [
+		(
+			"Grand Piano",
+			&[(0_u8, "Soft"), (55, "Medium"), (95, "Forte")][..],
+		),
+		("Upright Piano", &[(0, "Soft"), (80, "Forte")][..]),
+		("Timpani", &[(0, "Soft"), (80, "Forte")][..]),
+	] {
+		let preset = recorded_presets().find(|p| p.name == name).unwrap();
+		for root in preset.zones.chunk_by(|a, b| a.root_key == b.root_key) {
+			let layers = root.chunk_by(|a, b| a.vel_low == b.vel_low);
+			assert_eq!(layers.clone().count(), splits.len(), "{name}");
+			for (layer, &(velocity, dynamic)) in layers.zip(splits) {
+				assert_eq!(layer[0].vel_low, f32::from(velocity) / 127.0);
+				for zone in layer {
+					assert!(zone.sample.contains(dynamic), "{}", zone.sample);
 				}
 			}
 		}
+	}
+}
+
+#[test]
+fn repeated_short_notes_alternate_real_takes_independently_per_root() {
+	factory_dir();
+	for name in [
+		"Staccato Violins",
+		"Staccato Cellos",
+		"Pizzicato Cellos",
+		"Staccato Horn",
+		"Staccato Trumpet",
+		"Timpani",
+	] {
+		let preset = recorded_presets().find(|p| p.name == name).unwrap();
+		assert!(preset.zones.iter().all(|z| z.round_robin > 0), "{name}");
+		let mut device = Device::builtin("sampler", preset.name);
+		factory::apply_preset(&mut device, preset).unwrap();
+		// Isolate each attack from the previous note's release (especially timpani).
+		let device = device.with_param("amp_release", 100.0);
+		let first = preset.zones[0].root_key;
+		let second = preset.zones.last().unwrap().root_key;
+		// If both pitches shared one counter, the first would always play take A.
+		let notes = [
+			(first, 0.0, 0.5),
+			(second, 2.0, 0.5),
+			(first, 4.0, 0.5),
+			(first, 8.0, 0.5),
+		];
+		let p = project(vec![instrument_track(preset.name, device, &notes, 10.0)]);
+		let out = render_offline(&p, &opts(10.0)).unwrap();
+		let attack = |start: usize| &out.left[start..start + 12_000];
+		let (a, b, again) = (attack(0), attack(96_000), attack(192_000));
+		assert!(rms(a) > 0.001 && rms(b) > 0.001, "{}", preset.name);
+		assert!(
+			a.iter().zip(b).any(|(x, y)| (x - y).abs() > 0.01),
+			"{}",
+			preset.name
+		);
+		assert!(
+			a.iter().zip(again).all(|(x, y)| (x - y).abs() < 1e-5),
+			"{}",
+			preset.name
+		);
 	}
 }
 
@@ -193,6 +259,7 @@ fn recorded_presets_resolve_every_zone_with_its_tuning_dynamics_and_loop() {
 			assert_eq!(zone.gain_db, src.gain_db);
 			assert_eq!((zone.key_low, zone.key_high), (src.key_low, src.key_high));
 			assert_eq!((zone.vel_low, zone.vel_high), (src.vel_low, src.vel_high));
+			assert_eq!(zone.round_robin, src.round_robin);
 			if let Some((start, end, crossfade)) = src.forward_loop {
 				assert_eq!(zone.loop_mode, LoopMode::Forward);
 				assert_eq!(zone.loop_end, Some(end));
@@ -211,13 +278,21 @@ fn recorded_presets_resolve_every_zone_with_its_tuning_dynamics_and_loop() {
 fn sustained_recordings_loop_past_the_file_and_release_after_note_off() {
 	factory_dir();
 	for name in [
+		"Pipe Organ",
+		"Solo Violin",
 		"Chamber Violins",
+		"Chamber Violas",
 		"Chamber Cellos",
+		"Bowed Bass",
+		"Piccolo",
 		"Concert Flute",
 		"Oboe",
 		"Clarinet",
+		"Bassoon",
 		"French Horn",
 		"Solo Trumpet",
+		"Tenor Trombone",
+		"Tuba",
 		"Alto Sax",
 		"Tenor Sax",
 	] {

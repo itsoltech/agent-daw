@@ -76,10 +76,19 @@ Other built-ins (`presets/instruments.rs`, `presets/effects.rs`): `drum_machine`
 `guitar_amp` uses 4× oversampling and reports 12 samples of fixed latency, including the dry path.
 `wah` uses a manual pedal, a stereo-linked envelope or an LFO with no added latency.
 `sampler` has 13 presets in `SYNTH_CATEGORIES` (sine multisample, the 808 kit samples mapped
-chromatically from F1, a reversed crash FX) plus 16 Acoustic and six Guitar presets
-(`presets/recordings.rs`). These 22 presets use 289 bundled FLACs. Each key maps to the
-nearest recorded root within the preset.
-The piano switches from Soft to Forte at velocity 80/127. Bowed strings and winds use forward loops.
+chromatically from F1, a reversed crash FX) plus 34 Acoustic and six Guitar presets
+(`presets/recordings.rs`, 625 bundled FLACs). The [recorded MIDI ranges](../mixer.md#instrumenty-akustyczne)
+describe the source pitches. `keymap` assigns keys 0–127 to the nearest recorded root,
+with ties going to the lower root. All layers and takes of a root share its key range.
+
+`articulated` assigns inclusive velocity bounds. Grand Piano switches to Medium at
+55/127 and Forte at 95/127. Upright Piano and Timpani switch to Forte at 80/127.
+Staccato Violins, Staccato Cellos, Staccato Horn, Staccato Trumpet, Pizzicato Cellos
+and Timpani alternate two recorded takes per root. Each root has its own round-robin
+group. Timpani shares the root's counter across its two velocity layers and picks
+one of the two matching takes in the active layer. These six presets play without
+loops. Pipe Organ, sustained bowed strings, woodwinds and sustained brass use
+forward loops with crossfades. A zone can supply its own loop points and crossfade.
 The dsp test checks every preset (known params in range,
 valid category, unique names, >= 6 per device). `engine/tests/builtin_presets.rs` checks
 audibility and a peak of at most -1 dBTP, including the bundled Acoustic and Guitar presets.

@@ -12,7 +12,7 @@ use cadenza_model::DeviceKind;
 use egui::{CollapsingHeader, Id, RichText, Sense, Ui};
 
 use crate::state::AppState;
-use crate::state::browser::{BrowserItem, Source, preset_matches};
+use crate::state::browser::{BrowserItem, Source, instrument_family, preset_matches};
 use crate::state::dnd::Payload;
 use crate::state::files::{self, FileFilter, FileKind};
 use crate::theme;
@@ -189,7 +189,20 @@ impl BrowserUi {
 					.id_salt((title, searching))
 					.default_open(searching || !matches!(source, Source::Sampler(_)))
 					.show(ui, |ui| {
+						let mut previous = "";
 						for item in list {
+							if !searching && source == Source::Sampler("Acoustic") {
+								let family = instrument_family(&item.name);
+								if family != previous {
+									ui.add_space(4.0);
+									ui.label(
+										RichText::new(tr(family))
+											.font(theme::semibold(11.0))
+											.color(theme::TEXT_DIM),
+									);
+									previous = family;
+								}
+							}
 							item_row(ui, state, item);
 						}
 					});

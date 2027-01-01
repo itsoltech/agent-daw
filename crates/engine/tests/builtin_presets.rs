@@ -79,13 +79,29 @@ fn sampler_phrase(p: &FactoryPreset) -> Phrase {
 	match p.category {
 		"808" | "Bass" => LOW,
 		"Guitar" if p.name.ends_with(" Bass") => LOW,
+		"Acoustic" => match p.name {
+			"Bowed Bass" | "Pizzicato Bass" | "Tuba" => LOW,
+			"Bassoon" | "Tenor Trombone" | "Timpani" => &[
+				(42, 0.0, 1.0, 0.50),
+				(46, 1.5, 1.0, 0.65),
+				(49, 3.0, 1.0, 0.85),
+				(54, 4.5, 1.5, 1.0),
+			],
+			"Piccolo" | "Glockenspiel" => &[
+				(79, 0.0, 1.0, 0.80),
+				(84, 1.5, 1.0, 0.90),
+				(91, 3.0, 1.5, 1.0),
+			],
+			"Plucked Psaltery" | "Xylophone" => LEAD,
+			_ => KEYS,
+		},
 		"Lead" => LEAD,
 		"FX" => HIT,
 		_ => KEYS,
 	}
 }
 
-fn instrument_track(device: Device, phrase: Phrase) -> Track {
+fn instrument_track(device: Device, phrase: &[(u8, f64, f64, f32)]) -> Track {
 	let mut track = Track::new("t", TrackKind::Instrument).with_instrument(device);
 	track.clips.push(
 		Clip::midi("c", cadenza_core::Tick::ZERO, beats(8.0)).with_notes(
@@ -150,26 +166,43 @@ fn sampler_presets_sound_without_overs() {
 }
 
 #[test]
-fn upright_piano_switches_recordings_at_velocity_80() {
-	const SOFT: Phrase = &[(60, 0.0, 1.0, 79.0 / 127.0)];
-	const FORTE: Phrase = &[(60, 0.0, 1.0, 80.0 / 127.0)];
+fn recorded_dynamics_switch_samples_at_the_midi_thresholds() {
 	install_samples();
-	let preset = cadenza_dsp::factory_presets("sampler")
-		.iter()
-		.find(|p| p.name == "Upright Piano")
-		.unwrap();
-	let mut piano = Device::builtin("sampler", preset.name);
-	apply_preset(&mut piano, preset).unwrap();
-	// With velocity gain disabled, only a change of recording should change the audio.
-	let piano = piano.with_param("velocity_sensitivity", 0.0);
-	let play = |phrase| {
-		let track = instrument_track(piano.clone(), phrase);
-		cadenza_engine::render_offline(&project(vec![track]), &opts(1.0)).unwrap()
-	};
-	let soft = play(SOFT);
-	let forte = play(FORTE);
-	assert!(rms(&soft.left) > 0.001 && rms(&forte.left) > 0.001);
-	assert!(max_diff(&soft, &forte) > 0.01);
+	for (name, key, threshold) in [
+		("Upright Piano", 60, 80),
+		("Grand Piano", 60, 55),
+		("Grand Piano", 60, 95),
+		("Timpani", 49, 80),
+	] {
+		let preset = cadenza_dsp::factory_presets("sampler")
+			.iter()
+			.find(|p| p.name == name)
+			.unwrap();
+		let mut device = Device::builtin("sampler", name);
+		apply_preset(&mut device, preset).unwrap();
+		// Reset the take counter and disable velocity gain and filtering for each render.
+		let device = device
+			.with_param("velocity_sensitivity", 0.0)
+			.with_param("filter_type", 0.0);
+		let play = |velocity: u8| {
+			let track = instrument_track(
+				device.clone(),
+				&[(key, 0.0, 1.0, f32::from(velocity) / 127.0)],
+			);
+			cadenza_engine::render_offline(&project(vec![track]), &opts(1.0)).unwrap()
+		};
+		let soft = play(threshold - 1);
+		let forte = play(threshold);
+		assert!(
+			rms(&soft.left) > 0.001 && rms(&forte.left) > 0.001,
+			"{name}"
+		);
+		assert!(max_diff(&soft, &forte) > 0.01, "{name} at {threshold}");
+		assert!(
+			max_diff(&forte, &play(threshold + 1)) < 1e-6,
+			"{name} at {threshold}"
+		);
+	}
 }
 
 /// Every effect preset on a keys part peaking around -9 dBTP: sounds and leaves headroom.

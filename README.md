@@ -112,9 +112,11 @@ Poniższy przykład tworzy nowy projekt bez dodatkowych wtyczek. Nuty zapisano j
 
 ## Instrumenty akustyczne i gitary
 
-Wszystkie [22 brzmienia samplera](docs/mixer.md#instrumenty-akustyczne) z kategorii **Acoustic** i **Guitar** oraz efekty gitarowe działają od razu offline. Instalator i paczki programu zawierają 289 nagrań w formacie FLAC (około 25 MB). W repozytorium znajdziesz je w `assets/samples`.
+Wbudowany sampler oferuje [34 brzmienia akustyczne i sześć gitarowych](docs/mixer.md#instrumenty-akustyczne). Aplikacja i repozytorium zawierają 625 nagrań instrumentów w formacie FLAC (około 54 MB) w katalogu `assets/samples`. Brzmienia i efekty działają offline.
 
-Naciśnij **F6** i w zakładce **Devices** wybierz **Acoustic** lub **Guitar**. Znajdziesz tam m.in. pianino, skrzypce, dwa saksofony, gitary i bas. Możesz szukać po polsku. Przeciągnij instrument pod ostatnią ścieżkę, żeby utworzyć nową, albo na ścieżkę MIDI, żeby zmienić jej brzmienie. **F7** otwiera edytor nut.
+Naciśnij **F6** i wybierz **Devices → Acoustic** lub **Guitar**. W sekcji **Acoustic** instrumenty są pogrupowane w rodziny. Możesz szukać po polsku, np. `skrzypce`, `fortepian` lub `kotły`. Przeciągnij instrument pod ostatnią ścieżkę, żeby utworzyć nową, albo na ścieżkę MIDI, żeby zmienić jej brzmienie.
+
+W edytorze nut (**F7**) ustaw dla trzech kolejnych nut **Grand Piano** siłę uderzenia (velocity) na 40, 75 i 105, żeby usłyszeć trzy różne ataki młoteczka. Na **Staccato Violins** powtórz kilka razy ten sam dźwięk. Usłyszysz na przemian dwa pociągnięcia smyczka.
 
 Na początek wybierz **Electric Guitar** i dodaj na tej samej ścieżce **Effects → Guitar Amp**. Porównaj **Clean Combo** z **British Crunch**. Do rytmicznego grania wstaw **Wah** przed wzmacniaczem. [Gitary i przykładowe ustawienia efektów](docs/mixer.md#gitary-i-efekty-gitarowe).
 

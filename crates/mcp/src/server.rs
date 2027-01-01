@@ -64,8 +64,10 @@ tone with `insert_device`/`set_device_params` on a track or the master.\n\
 Samples: the built-in `drum_sampler` (16 GM pads, starts with the factory 'Synth Kit') and \
 `sampler` (multi-zone, starts with 'Sine Pad') play audio files: `list_factory_samples`, \
 `load_sample` (pad or zone), `set_pad`, `set_zone`; their zones show in get_project. \
-Use sampler presets from Acoustic (Upright Piano, Chamber Cellos, Tenor Sax) or Guitar \
-(Nylon Guitar, Electric Guitar, Muted Guitar, Electric Bass). For electric guitar add \
+Use sampler presets from Acoustic (Grand Piano, Solo Violin, Chamber Cellos, Tenor Sax, \
+Timpani). Vary velocity on Grand Piano and Timpani for recorded dynamics. For repeated \
+notes try Staccato Violins or Staccato Trumpet with alternating attacks. Guitar presets \
+include Nylon Guitar, Electric Guitar, Muted Guitar and Electric Bass. For electric guitar add \
 `guitar_amp` after the sampler. Try `wah` before the amp and chorus or delay after it.\n\
 Devices have presets: start an instrument or effect from a factory preset with \
 `preset` in create_track / insert_device (get_device_info lists them by category; the \

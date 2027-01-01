@@ -252,9 +252,10 @@ pub static INFO: DeviceInfo = DeviceInfo {
 		crossfade, round-robin groups), with amp ADSR, a resonant LP/HP/BP filter with its \
 		own envelope, velocity response, glide and legato. Load samples with load_sample \
 		(one file is mapped across the keyboard at its detected root key) and edit zones \
-		with set_zone. Acoustic presets use recordings of upright piano, harp, violin and \
-		cello sections, pizzicato bass, flute, oboe, clarinet, French horn, trumpet, saxophones, \
-		marimba, xylophone and glockenspiel. Guitar presets include acoustic and electric \
+		with set_zone. Acoustic presets include recorded pianos, pipe organ, solo and section \
+		strings, woodwinds, brass, percussion and plucked strings. Grand Piano has three \
+		dynamics. Staccato strings and brass, Pizzicato Cellos and Timpani alternate takes \
+		on repeated notes. Guitar presets include acoustic and electric \
 		guitars, palm mutes and electric bass. Add guitar_amp after a clean electric guitar. \
 		Also includes synthesized keys, pads and 808s.",
 	params: &PARAMS,

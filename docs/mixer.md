@@ -66,48 +66,83 @@ Wbudowane instrumenty to `poly_synth`, `drum_machine`, `electric_piano`,
 
 ## Instrumenty akustyczne
 
-W **Browser → Devices → Acoustic** przeciągnij instrument pod ostatnią ścieżkę, aby
-utworzyć nową. Podwójne kliknięcie zastępuje instrument na zaznaczonej ścieżce
+Naciśnij **F6** i wybierz **Devices → Acoustic**. Znajdziesz tu 34 brzmienia
+pogrupowane według rodzin instrumentów. Kolejnych sześć znajdziesz w sekcji
+[Guitar](#gitary-i-efekty-gitarowe). Możesz szukać po polsku, np. `skrzypce solowe`,
+`saksofon tenorowy` lub `puzon`.
+
+Przeciągnij instrument pod ostatnią ścieżkę, aby utworzyć nową.
+Podwójne kliknięcie zastępuje instrument na zaznaczonej ścieżce
 instrumentalnej. Jeśli to Sampler, możesz też zmienić brzmienie w jego menu
 **Preset → Acoustic**. Zmianę cofniesz przez **Ctrl+Z**.
 
-Sampler oferuje 16 brzmień w kategorii **Acoustic** i sześć w kategorii
-**Guitar**. Wszystkie działają offline, podobnie jak [efekty gitarowe](#gitary-i-efekty-gitarowe).
-Przy pierwszym użyciu samplera program kopiuje dołączone nagrania do katalogu
-próbek fabrycznych, z którego korzystają wszystkie projekty.
+Sampler dobiera najbliższe nagranie i zmienia jego wysokość. Możesz zagrać
+na całej klawiaturze, ale barwa będzie najbardziej naturalna w podanym
+zakresie (C4 = 60). Tabela podaje rzeczywistą wysokość dźwięku.
 
 | Instrument | Nazwa ustawienia w programie i CLI | Zakres nagrań MIDI |
 |---|---|---|
+| Fortepian koncertowy | Grand Piano | 21–105 |
 | Pianino | Upright Piano | 24–103 |
-| Harfa | Concert Harp | 28–101 |
+| Organy piszczałkowe | Pipe Organ | 36–96 |
+| Skrzypce solo | Solo Violin | 55–93 |
 | Sekcja skrzypiec | Chamber Violins | 55–86 |
+| Sekcja altówek | Chamber Violas | 48–86 |
 | Sekcja wiolonczel | Chamber Cellos | 36–77 |
+| Kontrabas grany smyczkiem | Bowed Bass | 28–59 |
+| Skrzypce staccato | Staccato Violins | 55–86 |
+| Wiolonczele staccato | Staccato Cellos | 36–74 |
 | Skrzypce pizzicato | Pizzicato Violins | 55–86 |
+| Wiolonczele pizzicato | Pizzicato Cellos | 36–74 |
 | Kontrabas pizzicato | Pizzicato Bass | 28–59 |
+| Flet piccolo | Piccolo | 79–103 |
 | Flet poprzeczny | Concert Flute | 60–93 |
 | Obój | Oboe | 58–89 |
 | Klarnet | Clarinet | 50–82 |
-| Waltornia | French Horn | 36–77 |
-| Trąbka | Solo Trumpet | 57–84 |
+| Fagot | Bassoon | 34–75 |
 | Saksofon altowy | Alto Sax | 49–80 |
 | Saksofon tenorowy | Tenor Sax | 44–82 |
+| Waltornia | French Horn | 36–77 |
+| Trąbka | Solo Trumpet | 57–84 |
+| Puzon tenorowy | Tenor Trombone | 34–65 |
+| Tuba | Tuba | 29–62 |
+| Waltornia staccato | Staccato Horn | 33–77 |
+| Trąbka staccato | Staccato Trumpet | 53–84 |
+| Kotły | Timpani | 42–54 |
 | Marimba | Marimba | 41–96 |
 | Ksylofon | Xylophone | 67–108 |
 | Dzwonki orkiestrowe | Glockenspiel | 79–108 |
+| Harfa | Concert Harp | 28–101 |
+| Strumstick | Strumstick | 50–81 |
+| Cytra wietnamska (đàn tranh) | Dan Tranh | 47–80 |
+| Psałterium szarpane | Plucked Psaltery | 70–90 |
 
-Sampler dobiera najbliższe nagranie i zmienia jego wysokość. Możesz zagrać
-na całej klawiaturze, ale barwa będzie najbardziej naturalna w podanym
-zakresie (C4 = 60). Na pianinie od velocity 80 usłyszysz nagranie mocniejszego
-uderzenia. Sekcje skrzypiec i wiolonczel oraz instrumenty dęte podtrzymują dźwięk
-do zwolnienia klawisza lub pedału. Przy harfie i pizzicato pozwól nutom
-wybrzmieć, wydłużając je w edytorze MIDI.
+### Jak dobrać artykulację
 
-W otwartym projekcie możesz dodać pianino i flet z terminala.
+- **Długie nuty** zagrasz na organach, skrzypcach solo, sekcjach **Chamber**,
+  kontrabasie **Bowed Bass** i dętych bez oznaczenia **Staccato**. Przytrzymaj
+  klawisz lub pedał. W partiach dętych zostaw między frazami czas na oddech.
+- **Krótkie akcenty** zagraj na osobnej ścieżce. Wybierz **Staccato Violins**
+  lub **Staccato Cellos** do rytmicznych smyczków, a **Staccato Horn** lub
+  **Staccato Trumpet** do akcentów blachy. Przy powtarzaniu nut te cztery
+  brzmienia oraz **Pizzicato Cellos** i **Timpani** odtwarzają na przemian dwa
+  różne wykonania (round robin).
+- **Szarpane struny** wybrzmią dłużej, jeśli wydłużysz nuty w edytorze MIDI.
+  Na harfie i cytrze spróbuj lekko przesunąć w czasie kolejne nuty akordu.
+- **Fortepian** reaguje na siłę uderzenia (velocity) ustawioną w edytorze
+  nut (**F7**). Dla **Grand Piano** wartości 1–54 wybierają delikatne
+  uderzenie, 55–94 średnie, a 95–127 mocne. **Upright Piano** przełącza
+  się na mocniejsze nagranie przy 80.
+- **Kotły** mają dwie warstwy dynamiki, każda z dwoma wykonaniami. Zagraj
+  serię krótkich nut MIDI 46 z velocity poniżej 80, a ostatnią zaakcentuj
+  z velocity 80 lub większą.
+
+W otwartym projekcie możesz rozdzielić długie i krótkie nuty wiolonczel na dwie ścieżki.
 
 ```sh
 agent-daw inspect builtin:sampler --presets
-agent-daw track add Pianino --instrument builtin:sampler --preset "Upright Piano"
-agent-daw track add Flet --instrument builtin:sampler --preset "Concert Flute"
+agent-daw track add Wiolonczele --instrument builtin:sampler --preset "Chamber Cellos"
+agent-daw track add Akcenty --instrument builtin:sampler --preset "Staccato Cellos"
 ```
 
 ## Gitary i efekty gitarowe
@@ -156,17 +191,21 @@ agent-daw track add Saksofon --instrument builtin:sampler --preset "Tenor Sax"
 
 ### Nagrania i przenoszenie projektu
 
-Na 22 brzmienia samplera składa się [155 nagrań VSCO 2 CE](../assets/samples/CREDITS.md#acoustic-instruments)
-oraz [134 nagrania saksofonów i gitar](../assets/samples/CREDITS.md#saxophones-and-guitars).
-Łączny rozmiar 289 plików FLAC to 25 249 464 bajty. Źródła i licencje znajdziesz
-w pliku `CREDITS.md` w katalogu z próbkami.
+Na 40 brzmień samplera składa się 625 nagrań FLAC (około 54 MB).
+Zestawy perkusyjne korzystają z kolejnych 256 plików. Wszystkie nagrania
+są w repozytorium i paczkach programu. Przy pierwszym użyciu samplera
+program kopiuje je do wspólnego katalogu próbek fabrycznych na dysku.
+Działają offline we wszystkich projektach.
 
 Jeśli chcesz dołączyć do projektu kopie użytych próbek fabrycznych, zapisz projekt,
 wykonaj `agent-daw project collect --factory` i ponownie zapisz projekt.
 Następnie [przenieś cały katalog projektu](platforms.md#przenoszenie-utworu).
-Gdy udostępniasz próbki **Muted Guitar**, także w katalogu projektu, zachowaj
-informację o autorze i licencji CC BY 4.0. Geoffrey Waggott zwolnił gotowe
-utwory z tego wymogu.
+Gdy udostępniasz próbki, dołącz [informacje o autorach, licencjach i zmianach
+w nagraniach](../assets/samples/CREDITS.md). Dotyczy to zwłaszcza próbek
+[Grand Piano](../assets/samples/CREDITS.md#grand-piano) Alexandra Holma
+(CC BY 3.0) oraz [Muted Guitar](../assets/samples/CREDITS.md#saxophones-and-guitars)
+Geoffreya Waggotta (CC BY 4.0). Geoffrey Waggott zwolnił gotowe utwory
+z obowiązku podawania jego autorstwa.
 
 ## Ścieżki i grupy
 

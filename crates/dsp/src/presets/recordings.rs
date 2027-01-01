@@ -9,7 +9,8 @@
 use super::{FactoryPreset, FactoryZone, sampled};
 
 /// Spread recordings in ascending pitch order to the nearest key. All velocity
-/// layers at a given root cover the same keys, including the keyboard extremes.
+/// layers and takes at a given root cover the same keys, including the keyboard
+/// extremes. Pass None to keep the loop measured for each individual recording.
 const fn keymap<const N: usize>(
 	mut zones: [FactoryZone; N],
 	forward_loop: Option<(f64, f64, f64)>,
@@ -31,7 +32,9 @@ const fn keymap<const N: usize>(
 		while i < next {
 			zones[i].key_low = low;
 			zones[i].key_high = high;
-			zones[i].forward_loop = forward_loop;
+			if forward_loop.is_some() {
+				zones[i].forward_loop = forward_loop;
+			}
 			i += 1;
 		}
 		low = high + 1;
@@ -44,9 +47,50 @@ const fn recording(file: &'static str, root: u8, gain: f32, tune: f32) -> Factor
 	FactoryZone::pad(file, root).gain(gain).tune(tune)
 }
 
-// Both bounds are inclusive. Cover fractional velocities from automation/humanization
-// as well as MIDI velocities without ever triggering both recordings.
-const FORTE: f32 = 80.0 / 127.0;
+const fn sustained(mut zone: FactoryZone, points: (f64, f64, f64)) -> FactoryZone {
+	zone.forward_loop = Some(points);
+	zone
+}
+
+/// For each recorded key, order the takes from soft to loud, A then B within
+/// each layer. Assign a separate counter per key so a chord or an alternating
+/// bass line still cycles both performances. Velocity endpoints are inclusive.
+const fn articulated<const N: usize>(
+	mut zones: [FactoryZone; N],
+	splits: &[u8],
+	takes: usize,
+) -> [FactoryZone; N] {
+	assert!(takes == 1 || takes == 2);
+	let width = (splits.len() + 1) * takes;
+	assert!(N.is_multiple_of(width));
+	let mut i = 0;
+	while i < N {
+		let layer = (i % width) / takes;
+		let low = if layer == 0 {
+			0.0
+		} else {
+			splits[layer - 1] as f32 / 127.0
+		};
+		let high = if layer == splits.len() {
+			1.0
+		} else {
+			(splits[layer] as f32 / 127.0).next_down()
+		};
+		assert!(low <= high && high <= 1.0);
+		if i > 0 {
+			let new_root = zones[i - 1].root_key != zones[i].root_key;
+			assert!(new_root == i.is_multiple_of(width));
+		}
+		zones[i] = zones[i].vel(low, high);
+		if takes > 1 {
+			let group = i / width + 1;
+			assert!(group <= 16);
+			zones[i] = zones[i].rr(group as u8);
+		}
+		i += 1;
+	}
+	keymap(zones, None)
+}
 
 pub(super) const UPRIGHT_PIANO: FactoryPreset = sampled(
 	"Upright Piano",
@@ -59,38 +103,39 @@ pub(super) const UPRIGHT_PIANO: FactoryPreset = sampled(
 		("velocity_sensitivity", 92.0),
 		("polyphony", 32.0),
 	],
-	&keymap(
+	&articulated(
 		[
-			recording("Upright Piano 24 Soft.flac", 24, -1.33, 0.0).vel(0.0, FORTE.next_down()),
-			recording("Upright Piano 24 Forte.flac", 24, -0.33, 0.0).vel(FORTE, 1.0),
-			recording("Upright Piano 31 Soft.flac", 31, -2.24, 0.0).vel(0.0, FORTE.next_down()),
-			recording("Upright Piano 31 Forte.flac", 31, -0.31, 0.0).vel(FORTE, 1.0),
-			recording("Upright Piano 36 Soft.flac", 36, -1.24, 0.0).vel(0.0, FORTE.next_down()),
-			recording("Upright Piano 36 Forte.flac", 36, -0.37, 0.0).vel(FORTE, 1.0),
-			recording("Upright Piano 43 Soft.flac", 43, -1.6, 0.0).vel(0.0, FORTE.next_down()),
-			recording("Upright Piano 43 Forte.flac", 43, -0.64, 0.0).vel(FORTE, 1.0),
-			recording("Upright Piano 48 Soft.flac", 48, -2.75, 0.0).vel(0.0, FORTE.next_down()),
-			recording("Upright Piano 48 Forte.flac", 48, -2.15, 0.0).vel(FORTE, 1.0),
-			recording("Upright Piano 55 Soft.flac", 55, -2.25, 0.0).vel(0.0, FORTE.next_down()),
-			recording("Upright Piano 55 Forte.flac", 55, -0.9, 0.0).vel(FORTE, 1.0),
-			recording("Upright Piano 60 Soft.flac", 60, -2.65, 0.0).vel(0.0, FORTE.next_down()),
-			recording("Upright Piano 60 Forte.flac", 60, -1.7, 0.0).vel(FORTE, 1.0),
-			recording("Upright Piano 67 Soft.flac", 67, -2.79, 0.0).vel(0.0, FORTE.next_down()),
-			recording("Upright Piano 67 Forte.flac", 67, -0.81, 0.0).vel(FORTE, 1.0),
-			recording("Upright Piano 72 Soft.flac", 72, -4.33, 0.0).vel(0.0, FORTE.next_down()),
-			recording("Upright Piano 72 Forte.flac", 72, -2.4, 0.0).vel(FORTE, 1.0),
-			recording("Upright Piano 79 Soft.flac", 79, -0.68, 0.0).vel(0.0, FORTE.next_down()),
-			recording("Upright Piano 79 Forte.flac", 79, 0.0, 0.0).vel(FORTE, 1.0),
-			recording("Upright Piano 84 Soft.flac", 84, -1.05, 0.0).vel(0.0, FORTE.next_down()),
-			recording("Upright Piano 84 Forte.flac", 84, -0.28, 0.0).vel(FORTE, 1.0),
-			recording("Upright Piano 91 Soft.flac", 91, -2.1, 0.0).vel(0.0, FORTE.next_down()),
-			recording("Upright Piano 91 Forte.flac", 91, -1.77, 0.0).vel(FORTE, 1.0),
-			recording("Upright Piano 96 Soft.flac", 96, 0.0, 0.0).vel(0.0, FORTE.next_down()),
-			recording("Upright Piano 96 Forte.flac", 96, 0.0, 0.0).vel(FORTE, 1.0),
-			recording("Upright Piano 103 Soft.flac", 103, 0.0, 0.0).vel(0.0, FORTE.next_down()),
-			recording("Upright Piano 103 Forte.flac", 103, 0.0, 0.0).vel(FORTE, 1.0),
+			recording("Upright Piano 24 Soft.flac", 24, -1.33, 0.0),
+			recording("Upright Piano 24 Forte.flac", 24, -0.33, 0.0),
+			recording("Upright Piano 31 Soft.flac", 31, -2.24, 0.0),
+			recording("Upright Piano 31 Forte.flac", 31, -0.31, 0.0),
+			recording("Upright Piano 36 Soft.flac", 36, -1.24, 0.0),
+			recording("Upright Piano 36 Forte.flac", 36, -0.37, 0.0),
+			recording("Upright Piano 43 Soft.flac", 43, -1.6, 0.0),
+			recording("Upright Piano 43 Forte.flac", 43, -0.64, 0.0),
+			recording("Upright Piano 48 Soft.flac", 48, -2.75, 0.0),
+			recording("Upright Piano 48 Forte.flac", 48, -2.15, 0.0),
+			recording("Upright Piano 55 Soft.flac", 55, -2.25, 0.0),
+			recording("Upright Piano 55 Forte.flac", 55, -0.9, 0.0),
+			recording("Upright Piano 60 Soft.flac", 60, -2.65, 0.0),
+			recording("Upright Piano 60 Forte.flac", 60, -1.7, 0.0),
+			recording("Upright Piano 67 Soft.flac", 67, -2.79, 0.0),
+			recording("Upright Piano 67 Forte.flac", 67, -0.81, 0.0),
+			recording("Upright Piano 72 Soft.flac", 72, -4.33, 0.0),
+			recording("Upright Piano 72 Forte.flac", 72, -2.4, 0.0),
+			recording("Upright Piano 79 Soft.flac", 79, -0.68, 0.0),
+			recording("Upright Piano 79 Forte.flac", 79, 0.0, 0.0),
+			recording("Upright Piano 84 Soft.flac", 84, -1.05, 0.0),
+			recording("Upright Piano 84 Forte.flac", 84, -0.28, 0.0),
+			recording("Upright Piano 91 Soft.flac", 91, -2.1, 0.0),
+			recording("Upright Piano 91 Forte.flac", 91, -1.77, 0.0),
+			recording("Upright Piano 96 Soft.flac", 96, 0.0, 0.0),
+			recording("Upright Piano 96 Forte.flac", 96, 0.0, 0.0),
+			recording("Upright Piano 103 Soft.flac", 103, 0.0, 0.0),
+			recording("Upright Piano 103 Forte.flac", 103, 0.0, 0.0),
 		],
-		None,
+		&[80],
+		1,
 	),
 )
 .category("Acoustic");
@@ -812,3 +857,1011 @@ pub(super) const PICKED_BASS: FactoryPreset = sampled(
 	),
 )
 .category("Guitar");
+
+pub(super) const GRAND_PIANO: FactoryPreset = sampled(
+	"Grand Piano",
+	"Concert grand with soft, medium and forceful hammer strikes. Vary velocity for \
+	 different attacks and use the sustain pedal for overlapping chords.",
+	&[
+		("gain", -11.0),
+		("amp_attack", 0.4),
+		("amp_release", 420.0),
+		("velocity_sensitivity", 91.0),
+		("polyphony", 40.0),
+	],
+	&articulated(
+		[
+			recording("Grand Piano 21 Soft.flac", 21, -3.89, 0.0),
+			recording("Grand Piano 21 Medium.flac", 21, -1.93, 0.0),
+			recording("Grand Piano 21 Forte.flac", 21, -0.86, 0.0),
+			recording("Grand Piano 27 Soft.flac", 27, -4.15, 0.0),
+			recording("Grand Piano 27 Medium.flac", 27, -2.62, 0.0),
+			recording("Grand Piano 27 Forte.flac", 27, -1.71, 0.0),
+			recording("Grand Piano 33 Soft.flac", 33, -4.74, 0.0),
+			recording("Grand Piano 33 Medium.flac", 33, -3.44, 0.0),
+			recording("Grand Piano 33 Forte.flac", 33, -2.06, 0.0),
+			recording("Grand Piano 39 Soft.flac", 39, -3.42, 0.0),
+			recording("Grand Piano 39 Medium.flac", 39, -2.58, 0.0),
+			recording("Grand Piano 39 Forte.flac", 39, -1.31, 0.0),
+			recording("Grand Piano 42 Soft.flac", 42, -3.47, 0.0),
+			recording("Grand Piano 42 Medium.flac", 42, -2.41, 0.0),
+			recording("Grand Piano 42 Forte.flac", 42, -1.11, 0.0),
+			recording("Grand Piano 45 Soft.flac", 45, -2.49, 0.0),
+			recording("Grand Piano 45 Medium.flac", 45, -0.93, 0.0),
+			recording("Grand Piano 45 Forte.flac", 45, -0.27, 0.0),
+			recording("Grand Piano 48 Soft.flac", 48, -2.53, 0.0),
+			recording("Grand Piano 48 Medium.flac", 48, -1.61, 0.0),
+			recording("Grand Piano 48 Forte.flac", 48, -0.3, 0.0),
+			recording("Grand Piano 51 Soft.flac", 51, -4.69, 0.0),
+			recording("Grand Piano 51 Medium.flac", 51, -3.48, 0.0),
+			recording("Grand Piano 51 Forte.flac", 51, -2.2, 0.0),
+			recording("Grand Piano 54 Soft.flac", 54, -2.39, 0.0),
+			recording("Grand Piano 54 Medium.flac", 54, -1.31, 0.0),
+			recording("Grand Piano 54 Forte.flac", 54, -0.03, 0.0),
+			recording("Grand Piano 57 Soft.flac", 57, -4.34, 0.0),
+			recording("Grand Piano 57 Medium.flac", 57, -1.99, 0.0),
+			recording("Grand Piano 57 Forte.flac", 57, -0.21, 0.0),
+			recording("Grand Piano 60 Soft.flac", 60, -4.67, 0.0),
+			recording("Grand Piano 60 Medium.flac", 60, -3.7, 0.0),
+			recording("Grand Piano 60 Forte.flac", 60, -2.96, 0.0),
+			recording("Grand Piano 63 Soft.flac", 63, -2.11, 0.0),
+			recording("Grand Piano 63 Medium.flac", 63, -1.63, 0.0),
+			recording("Grand Piano 63 Forte.flac", 63, -0.85, 0.0),
+			recording("Grand Piano 66 Soft.flac", 66, -4.97, 0.0),
+			recording("Grand Piano 66 Medium.flac", 66, -3.96, 0.0),
+			recording("Grand Piano 66 Forte.flac", 66, -2.8, 0.0),
+			recording("Grand Piano 69 Soft.flac", 69, -4.89, 0.0),
+			recording("Grand Piano 69 Medium.flac", 69, -3.77, 0.0),
+			recording("Grand Piano 69 Forte.flac", 69, -2.88, 0.0),
+			recording("Grand Piano 72 Soft.flac", 72, -5.71, 0.0),
+			recording("Grand Piano 72 Medium.flac", 72, -4.0, 0.0),
+			recording("Grand Piano 72 Forte.flac", 72, -2.76, 0.0),
+			recording("Grand Piano 75 Soft.flac", 75, -6.32, 0.0),
+			recording("Grand Piano 75 Medium.flac", 75, -4.74, 0.0),
+			recording("Grand Piano 75 Forte.flac", 75, -2.83, 0.0),
+			recording("Grand Piano 78 Soft.flac", 78, -4.91, 0.0),
+			recording("Grand Piano 78 Medium.flac", 78, -4.0, 0.0),
+			recording("Grand Piano 78 Forte.flac", 78, -3.09, 0.0),
+			recording("Grand Piano 81 Soft.flac", 81, -3.48, 0.0),
+			recording("Grand Piano 81 Medium.flac", 81, -1.42, 0.0),
+			recording("Grand Piano 81 Forte.flac", 81, -0.14, 0.0),
+			recording("Grand Piano 87 Soft.flac", 87, -3.24, 0.0),
+			recording("Grand Piano 87 Medium.flac", 87, -2.64, 0.0),
+			recording("Grand Piano 87 Forte.flac", 87, -2.34, 0.0),
+			recording("Grand Piano 93 Soft.flac", 93, -2.53, 0.0),
+			recording("Grand Piano 93 Medium.flac", 93, -2.11, 0.0),
+			recording("Grand Piano 93 Forte.flac", 93, -1.79, 0.0),
+			recording("Grand Piano 99 Soft.flac", 99, -1.59, 0.0),
+			recording("Grand Piano 99 Medium.flac", 99, -1.17, 0.0),
+			recording("Grand Piano 99 Forte.flac", 99, -0.7, 0.0),
+			recording("Grand Piano 105 Soft.flac", 105, -1.65, 0.0),
+			recording("Grand Piano 105 Medium.flac", 105, -1.63, 0.0),
+			recording("Grand Piano 105 Forte.flac", 105, -0.14, 0.0),
+		],
+		&[55, 95],
+		1,
+	),
+)
+.category("Acoustic");
+
+pub(super) const PIPE_ORGAN: FactoryPreset = sampled(
+	"Pipe Organ",
+	"Sustained pipe organ. Hold a low pedal note under changing chords and release the \
+	 keys between phrases.",
+	&[
+		("gain", -14.0),
+		("amp_attack", 6.0),
+		("amp_release", 365.0),
+		("velocity_sensitivity", 25.0),
+		("polyphony", 24.0),
+	],
+	&keymap(
+		[
+			sustained(
+				recording("Pipe Organ 36.flac", 36, -0.75, -0.023),
+				(0.712, 2.60053125, 0.06),
+			),
+			sustained(
+				recording("Pipe Organ 39.flac", 39, -0.46, -0.053),
+				(0.715, 3.2071875, 0.08),
+			),
+			sustained(
+				recording("Pipe Organ 42.flac", 42, -1.18, -0.019),
+				(1.912, 5.1825625, 0.09),
+			),
+			sustained(
+				recording("Pipe Organ 45.flac", 45, -2.23, 0.014),
+				(0.785, 3.1188125, 0.12),
+			),
+			sustained(
+				recording("Pipe Organ 48.flac", 48, -0.02, -0.02),
+				(1.275, 4.09809375, 0.12),
+			),
+			sustained(
+				recording("Pipe Organ 51.flac", 51, -1.39, -0.016),
+				(2.072, 4.81553125, 0.06),
+			),
+			sustained(
+				recording("Pipe Organ 54.flac", 54, -2.08, -0.03),
+				(1.1, 4.3503125, 0.08),
+			),
+			sustained(
+				recording("Pipe Organ 57.flac", 57, -0.62, 0.009),
+				(1.368, 4.257125, 0.06),
+			),
+			sustained(
+				recording("Pipe Organ 60.flac", 60, -3.37, 0.018),
+				(0.925, 3.278625, 0.08),
+			),
+			sustained(
+				recording("Pipe Organ 63.flac", 63, -3.36, 0.018),
+				(0.785, 3.3850625, 0.08),
+			),
+			sustained(
+				recording("Pipe Organ 66.flac", 66, -3.1, 0.001),
+				(0.855, 3.45109375, 0.08),
+			),
+			sustained(
+				recording("Pipe Organ 69.flac", 69, -2.5, 0.007),
+				(1.38, 3.50371875, 0.08),
+			),
+			sustained(
+				recording("Pipe Organ 72.flac", 72, -2.91, 0.015),
+				(1.03, 4.35096875, 0.08),
+			),
+			sustained(
+				recording("Pipe Organ 75.flac", 75, -2.42, 0.029),
+				(0.92, 4.843625, 0.06),
+			),
+			sustained(
+				recording("Pipe Organ 78.flac", 78, -3.57, 0.004),
+				(1.275, 3.6075, 0.12),
+			),
+			sustained(
+				recording("Pipe Organ 81.flac", 81, -3.75, -0.006),
+				(1.24, 4.1166875, 0.08),
+			),
+			sustained(
+				recording("Pipe Organ 84.flac", 84, -3.08, -0.002),
+				(1.31, 3.887375, 0.12),
+			),
+			sustained(
+				recording("Pipe Organ 87.flac", 87, -4.71, 0.014),
+				(1.485, 4.07028125, 0.08),
+			),
+			sustained(
+				recording("Pipe Organ 90.flac", 90, -5.31, 0.006),
+				(0.89, 3.9565625, 0.08),
+			),
+			sustained(
+				recording("Pipe Organ 93.flac", 93, -4.95, 0.019),
+				(1.275, 4.0351875, 0.08),
+			),
+			sustained(
+				recording("Pipe Organ 96.flac", 96, -7.02, 0.043),
+				(1.065, 3.48078125, 0.08),
+			),
+		],
+		None,
+	),
+)
+.category("Acoustic");
+
+pub(super) const SOLO_VIOLIN: FactoryPreset = sampled(
+	"Solo Violin",
+	"Solo bowed violin with a singing upper register. Leave space between bow changes \
+	 in the melody.",
+	&[
+		("gain", -12.0),
+		("amp_attack", 7.0),
+		("amp_release", 315.0),
+		("velocity_sensitivity", 82.0),
+		("polyphony", 8.0),
+		("filter_type", 1.0),
+		("filter_cutoff", 4500.0),
+		("filter_velocity", 46.0),
+	],
+	&keymap(
+		[
+			sustained(
+				recording("Solo Violin 55.flac", 55, -3.77, 0.009),
+				(1.064, 2.83046875, 0.036),
+			),
+			sustained(
+				recording("Solo Violin 57.flac", 57, -3.12, 0.027),
+				(1.052, 2.994625, 0.036),
+			),
+			sustained(
+				recording("Solo Violin 60.flac", 60, -1.63, -0.023),
+				(1.064, 2.8145625, 0.036),
+			),
+			sustained(
+				recording("Solo Violin 64.flac", 64, -1.14, -0.01),
+				(0.848, 2.72803125, 0.072),
+			),
+			sustained(
+				recording("Solo Violin 67.flac", 67, -2.55, -0.011),
+				(1.064, 2.9120625, 0.036),
+			),
+			sustained(
+				recording("Solo Violin 69.flac", 69, -0.04, -0.121),
+				(0.572, 2.8510625, 0.036),
+			),
+			sustained(
+				recording("Solo Violin 72.flac", 72, -3.41, -0.036),
+				(0.944, 2.82975, 0.036),
+			),
+			sustained(
+				recording("Solo Violin 76.flac", 76, -3.19, -0.104),
+				(0.698, 2.5655, 0.036),
+			),
+			sustained(
+				recording("Solo Violin 79.flac", 79, -1.28, -0.042),
+				(1.016, 2.9595, 0.036),
+			),
+			sustained(
+				recording("Solo Violin 81.flac", 81, -2.28, -0.001),
+				(1.052, 2.91946875, 0.036),
+			),
+			sustained(
+				recording("Solo Violin 84.flac", 84, -2.46, 0.092),
+				(0.824, 2.90309375, 0.036),
+			),
+			sustained(
+				recording("Solo Violin 88.flac", 88, -2.21, -0.107),
+				(1.088, 2.957125, 0.036),
+			),
+			sustained(
+				recording("Solo Violin 93.flac", 93, -1.72, -0.071),
+				(0.932, 2.9615625, 0.036),
+			),
+		],
+		None,
+	),
+)
+.category("Acoustic");
+
+pub(super) const CHAMBER_VIOLAS: FactoryPreset = sampled(
+	"Chamber Violas",
+	"Viola section with a warm middle register. Hold inner parts between the violins \
+	 and cellos.",
+	&[
+		("gain", -12.0),
+		("amp_attack", 11.0),
+		("amp_release", 460.0),
+		("velocity_sensitivity", 80.0),
+		("polyphony", 12.0),
+		("filter_type", 1.0),
+		("filter_cutoff", 3300.0),
+		("filter_velocity", 46.0),
+	],
+	&keymap(
+		[
+			sustained(
+				recording("Chamber Violas 48.flac", 48, -2.57, -0.002),
+				(0.74, 2.48146875, 0.036),
+			),
+			sustained(
+				recording("Chamber Violas 50.flac", 50, -1.87, 0.033),
+				(0.536, 3.05178125, 0.048),
+			),
+			sustained(
+				recording("Chamber Violas 52.flac", 52, -0.22, -0.018),
+				(0.788, 2.4260625, 0.036),
+			),
+			sustained(
+				recording("Chamber Violas 55.flac", 55, -0.04, 0.037),
+				(0.536, 2.680125, 0.036),
+			),
+			sustained(
+				recording("Chamber Violas 59.flac", 59, -1.11, 0.002),
+				(0.932, 2.68996875, 0.036),
+			),
+			sustained(
+				recording("Chamber Violas 62.flac", 62, -2.48, 0.013),
+				(0.644, 2.64228125, 0.036),
+			),
+			sustained(
+				recording("Chamber Violas 65.flac", 65, -2.31, 0.006),
+				(0.668, 2.99428125, 0.036),
+			),
+			sustained(
+				recording("Chamber Violas 69.flac", 69, -2.6, -0.007),
+				(0.584, 2.92790625, 0.036),
+			),
+			sustained(
+				recording("Chamber Violas 72.flac", 72, -1.48, 0.007),
+				(0.944, 3.03609375, 0.036),
+			),
+			sustained(
+				recording("Chamber Violas 76.flac", 76, -1.9, 0.004),
+				(0.872, 2.94075, 0.036),
+			),
+			sustained(
+				recording("Chamber Violas 79.flac", 79, -2.6, -0.043),
+				(0.578, 2.98940625, 0.036),
+			),
+			sustained(
+				recording("Chamber Violas 83.flac", 83, -2.73, 0.005),
+				(0.512, 2.827, 0.048),
+			),
+			sustained(
+				recording("Chamber Violas 86.flac", 86, -3.7, 0.026),
+				(0.86, 2.77209375, 0.036),
+			),
+		],
+		None,
+	),
+)
+.category("Acoustic");
+
+pub(super) const BOWED_BASS: FactoryPreset = sampled(
+	"Bowed Bass",
+	"Double bass played with a bow. Sustain low fundamentals under strings or brass.",
+	&[
+		("gain", -10.0),
+		("amp_attack", 13.0),
+		("amp_release", 390.0),
+		("velocity_sensitivity", 80.0),
+		("polyphony", 8.0),
+		("filter_type", 1.0),
+		("filter_cutoff", 2200.0),
+		("filter_velocity", 46.0),
+	],
+	&keymap(
+		[
+			sustained(
+				recording("Bowed Bass 28.flac", 28, -0.04, 0.002),
+				(0.728, 2.839375, 0.06),
+			),
+			sustained(
+				recording("Bowed Bass 31.flac", 31, -0.21, 0.012),
+				(0.848, 2.6036875, 0.09),
+			),
+			sustained(
+				recording("Bowed Bass 34.flac", 34, -2.95, 0.0),
+				(0.812, 2.802625, 0.06),
+			),
+			sustained(
+				recording("Bowed Bass 36.flac", 36, -1.58, 0.023),
+				(0.584, 2.4380625, 0.06),
+			),
+			sustained(
+				recording("Bowed Bass 38.flac", 38, -1.03, 0.003),
+				(0.536, 2.40203125, 0.12),
+			),
+			sustained(
+				recording("Bowed Bass 40.flac", 40, -1.33, 0.003),
+				(0.728, 2.52384375, 0.12),
+			),
+			sustained(
+				recording("Bowed Bass 42.flac", 42, -1.8, 0.0),
+				(0.728, 2.663125, 0.12),
+			),
+			sustained(
+				recording("Bowed Bass 45.flac", 45, -2.51, 0.006),
+				(0.908, 2.49921875, 0.06),
+			),
+			sustained(
+				recording("Bowed Bass 49.flac", 49, -1.18, 0.012),
+				(0.632, 2.4869375, 0.06),
+			),
+			sustained(
+				recording("Bowed Bass 52.flac", 52, -3.48, 0.004),
+				(0.512, 2.4055625, 0.12),
+			),
+			sustained(
+				recording("Bowed Bass 56.flac", 56, -1.73, 0.017),
+				(0.86, 3.06834375, 0.06),
+			),
+			sustained(
+				recording("Bowed Bass 59.flac", 59, -4.15, 0.006),
+				(0.872, 2.7314375, 0.06),
+			),
+		],
+		None,
+	),
+)
+.category("Acoustic");
+
+pub(super) const STACCATO_VIOLINS: FactoryPreset = sampled(
+	"Staccato Violins",
+	"Short violin section strokes. Repeated notes alternate two bow attacks for \
+	 pulsing string patterns.",
+	&[
+		("gain", -8.0),
+		("amp_attack", 0.5),
+		("amp_release", 190.0),
+		("velocity_sensitivity", 88.0),
+		("filter_type", 1.0),
+		("filter_cutoff", 5900.0),
+		("filter_velocity", 46.0),
+	],
+	&articulated(
+		[
+			recording("Staccato Violins 55 A.flac", 55, -1.13, 0.01),
+			recording("Staccato Violins 55 B.flac", 55, -1.85, -0.011),
+			recording("Staccato Violins 57 A.flac", 57, -0.04, 0.045),
+			recording("Staccato Violins 57 B.flac", 57, -0.75, 0.062),
+			recording("Staccato Violins 59 A.flac", 59, -0.98, 0.097),
+			recording("Staccato Violins 59 B.flac", 59, -0.16, 0.099),
+			recording("Staccato Violins 62 A.flac", 62, -1.85, 0.042),
+			recording("Staccato Violins 62 B.flac", 62, -0.55, -0.004),
+			recording("Staccato Violins 66 A.flac", 66, -1.29, 0.028),
+			recording("Staccato Violins 66 B.flac", 66, -2.65, 0.04),
+			recording("Staccato Violins 69 A.flac", 69, -1.87, 0.026),
+			recording("Staccato Violins 69 B.flac", 69, -2.67, -0.045),
+			recording("Staccato Violins 72 A.flac", 72, -2.43, -0.002),
+			recording("Staccato Violins 72 B.flac", 72, -2.92, -0.043),
+			recording("Staccato Violins 76 A.flac", 76, -1.4, 0.053),
+			recording("Staccato Violins 76 B.flac", 76, -2.03, 0.071),
+			recording("Staccato Violins 79 A.flac", 79, -3.91, 0.009),
+			recording("Staccato Violins 79 B.flac", 79, -2.96, 0.033),
+			recording("Staccato Violins 83 A.flac", 83, -2.25, 0.008),
+			recording("Staccato Violins 83 B.flac", 83, -2.27, 0.036),
+			recording("Staccato Violins 86 A.flac", 86, -3.36, -0.004),
+			recording("Staccato Violins 86 B.flac", 86, -4.0, -0.001),
+		],
+		&[],
+		2,
+	),
+)
+.category("Acoustic");
+
+pub(super) const STACCATO_CELLOS: FactoryPreset = sampled(
+	"Staccato Cellos",
+	"Short cello section strokes with alternating bow attacks. Play low ostinatos and \
+	 syncopated accents.",
+	&[
+		("gain", -8.0),
+		("amp_attack", 0.7),
+		("amp_release", 230.0),
+		("velocity_sensitivity", 87.0),
+		("filter_type", 1.0),
+		("filter_cutoff", 4600.0),
+		("filter_velocity", 46.0),
+	],
+	&articulated(
+		[
+			recording("Staccato Cellos 36 A.flac", 36, -2.83, -0.022),
+			recording("Staccato Cellos 36 B.flac", 36, -2.33, -0.056),
+			recording("Staccato Cellos 40 A.flac", 40, -0.6, -0.017),
+			recording("Staccato Cellos 40 B.flac", 40, -0.95, -0.071),
+			recording("Staccato Cellos 43 A.flac", 43, -2.68, -0.004),
+			recording("Staccato Cellos 43 B.flac", 43, -1.38, -0.001),
+			recording("Staccato Cellos 47 A.flac", 47, -0.8, -0.008),
+			recording("Staccato Cellos 47 B.flac", 47, -1.35, -0.02),
+			recording("Staccato Cellos 50 A.flac", 50, -1.74, 0.048),
+			recording("Staccato Cellos 50 B.flac", 50, -1.42, 0.015),
+			recording("Staccato Cellos 53 A.flac", 53, -0.43, 0.014),
+			recording("Staccato Cellos 53 B.flac", 53, -1.38, 0.016),
+			recording("Staccato Cellos 57 A.flac", 57, -1.91, -0.047),
+			recording("Staccato Cellos 57 B.flac", 57, -2.66, -0.059),
+			recording("Staccato Cellos 60 A.flac", 60, -0.78, -0.118),
+			recording("Staccato Cellos 60 B.flac", 60, -1.38, -0.078),
+			recording("Staccato Cellos 64 A.flac", 64, -1.86, 0.033),
+			recording("Staccato Cellos 64 B.flac", 64, -3.26, -0.071),
+			recording("Staccato Cellos 67 A.flac", 67, -2.38, 0.08),
+			recording("Staccato Cellos 67 B.flac", 67, -0.87, 0.052),
+			recording("Staccato Cellos 71 A.flac", 71, -2.94, 0.013),
+			recording("Staccato Cellos 71 B.flac", 71, -2.85, -0.058),
+			recording("Staccato Cellos 74 A.flac", 74, -1.84, -0.064),
+			recording("Staccato Cellos 74 B.flac", 74, -2.12, 0.051),
+		],
+		&[],
+		2,
+	),
+)
+.category("Acoustic");
+
+pub(super) const PIZZICATO_CELLOS: FactoryPreset = sampled(
+	"Pizzicato Cellos",
+	"Plucked cello section. Alternate short bass notes with offbeat answers above \
+	 them.",
+	&[
+		("gain", -8.0),
+		("amp_attack", 0.5),
+		("amp_release", 320.0),
+		("velocity_sensitivity", 91.0),
+		("filter_type", 1.0),
+		("filter_cutoff", 5200.0),
+		("filter_velocity", 46.0),
+	],
+	&articulated(
+		[
+			recording("Pizzicato Cellos 36 A.flac", 36, -3.5, 0.05),
+			recording("Pizzicato Cellos 36 B.flac", 36, -0.71, -0.03),
+			recording("Pizzicato Cellos 40 A.flac", 40, -0.29, 0.05),
+			recording("Pizzicato Cellos 40 B.flac", 40, -1.04, 0.04),
+			recording("Pizzicato Cellos 43 A.flac", 43, -2.75, -0.007),
+			recording("Pizzicato Cellos 43 B.flac", 43, -1.03, 0.003),
+			recording("Pizzicato Cellos 47 A.flac", 47, -2.66, 0.12),
+			recording("Pizzicato Cellos 47 B.flac", 47, -3.17, 0.13),
+			recording("Pizzicato Cellos 50 A.flac", 50, -1.45, -0.01),
+			recording("Pizzicato Cellos 50 B.flac", 50, -0.05, 0.0),
+			recording("Pizzicato Cellos 53 A.flac", 53, -2.89, -0.032),
+			recording("Pizzicato Cellos 53 B.flac", 53, -2.2, -0.149),
+			recording("Pizzicato Cellos 57 A.flac", 57, -2.05, -0.048),
+			recording("Pizzicato Cellos 57 B.flac", 57, -3.47, -0.019),
+			recording("Pizzicato Cellos 60 A.flac", 60, -1.71, 0.051),
+			recording("Pizzicato Cellos 60 B.flac", 60, -0.35, 0.02),
+			recording("Pizzicato Cellos 64 A.flac", 64, -2.03, -0.019),
+			recording("Pizzicato Cellos 64 B.flac", 64, -2.05, -0.055),
+			recording("Pizzicato Cellos 67 A.flac", 67, -2.56, 0.013),
+			recording("Pizzicato Cellos 67 B.flac", 67, -2.83, -0.017),
+			recording("Pizzicato Cellos 71 A.flac", 71, -0.25, -0.008),
+			recording("Pizzicato Cellos 71 B.flac", 71, -1.94, -0.062),
+			recording("Pizzicato Cellos 74 A.flac", 74, -0.41, -0.012),
+			recording("Pizzicato Cellos 74 B.flac", 74, -1.67, -0.06),
+		],
+		&[],
+		2,
+	),
+)
+.category("Acoustic");
+
+pub(super) const PICCOLO: FactoryPreset = sampled(
+	"Piccolo",
+	"Bright piccolo in sounding pitch. Double the top of a woodwind line or add a \
+	 brief high flourish.",
+	&[
+		("gain", -15.0),
+		("amp_attack", 5.0),
+		("amp_release", 160.0),
+		("velocity_sensitivity", 84.0),
+		("polyphony", 8.0),
+		("filter_type", 1.0),
+		("filter_cutoff", 6500.0),
+		("filter_velocity", 46.0),
+	],
+	&keymap(
+		[
+			sustained(
+				recording("Piccolo 79.flac", 79, -3.5, 0.016),
+				(1.06, 3.02046875, 0.041),
+			),
+			sustained(
+				recording("Piccolo 84.flac", 84, -5.38, 0.01),
+				(0.7, 2.4, 0.034),
+			),
+			sustained(
+				recording("Piccolo 91.flac", 91, -8.82, 0.01),
+				(0.94, 2.88009375, 0.034),
+			),
+			sustained(
+				recording("Piccolo 96.flac", 96, -10.35, 0.003),
+				(0.7, 2.62025, 0.034),
+			),
+			sustained(
+				recording("Piccolo 103.flac", 103, -10.08, 0.0),
+				(0.68, 2.35971875, 0.034),
+			),
+		],
+		None,
+	),
+)
+.category("Acoustic");
+
+pub(super) const BASSOON: FactoryPreset = sampled(
+	"Bassoon",
+	"Low double reed with a woody attack. Try a bass melody or double the cellos in \
+	 the middle register.",
+	&[
+		("gain", -11.0),
+		("amp_attack", 6.0),
+		("amp_release", 250.0),
+		("velocity_sensitivity", 83.0),
+		("polyphony", 8.0),
+		("filter_type", 1.0),
+		("filter_cutoff", 3650.0),
+		("filter_velocity", 46.0),
+	],
+	&keymap(
+		[
+			sustained(
+				recording("Bassoon 34.flac", 34, 0.0, 0.001),
+				(0.9, 2.71925, 0.064),
+			),
+			sustained(
+				recording("Bassoon 37.flac", 37, -1.6, 0.001),
+				(0.76, 2.52065625, 0.064),
+			),
+			sustained(
+				recording("Bassoon 41.flac", 41, -2.29, -0.001),
+				(0.52, 2.34109375, 0.064),
+			),
+			sustained(
+				recording("Bassoon 45.flac", 45, -1.92, 0.0),
+				(0.86, 2.66, 0.064),
+			),
+			sustained(
+				recording("Bassoon 46.flac", 46, -2.26, -0.005),
+				(0.6, 2.341375, 0.064),
+			),
+			sustained(
+				recording("Bassoon 48.flac", 48, -2.9, 0.0),
+				(1.06, 2.879375, 0.064),
+			),
+			sustained(
+				recording("Bassoon 55.flac", 55, -2.72, -0.006),
+				(0.8, 2.44234375, 0.048),
+			),
+			sustained(
+				recording("Bassoon 60.flac", 60, -4.27, -0.001),
+				(1.14, 2.85990625, 0.048),
+			),
+			sustained(
+				recording("Bassoon 63.flac", 63, -4.44, -0.009),
+				(1.02, 2.34034375, 0.048),
+			),
+			sustained(
+				recording("Bassoon 68.flac", 68, -5.27, 0.0),
+				(0.82, 2.71975, 0.048),
+			),
+			sustained(
+				recording("Bassoon 69.flac", 69, -3.86, 0.004),
+				(1.14, 2.840375, 0.048),
+			),
+			sustained(
+				recording("Bassoon 72.flac", 72, -4.49, -0.003),
+				(1.08, 2.40040625, 0.048),
+			),
+			sustained(
+				recording("Bassoon 75.flac", 75, -4.69, -0.002),
+				(0.84, 2.89996875, 0.048),
+			),
+		],
+		None,
+	),
+)
+.category("Acoustic");
+
+pub(super) const TENOR_TROMBONE: FactoryPreset = sampled(
+	"Tenor Trombone",
+	"Open tenor trombone. Shape broad brass chords with held notes and give each \
+	 phrase a clear breath.",
+	&[
+		("gain", -12.0),
+		("amp_attack", 6.0),
+		("amp_release", 255.0),
+		("velocity_sensitivity", 86.0),
+		("polyphony", 8.0),
+		("filter_type", 1.0),
+		("filter_cutoff", 2900.0),
+		("filter_velocity", 46.0),
+	],
+	&keymap(
+		[
+			sustained(
+				recording("Tenor Trombone 34.flac", 34, -0.09, 0.004),
+				(1.16, 2.46453125, 0.064),
+			),
+			sustained(
+				recording("Tenor Trombone 37.flac", 37, -0.12, 0.0),
+				(0.9, 2.35753125, 0.064),
+			),
+			sustained(
+				recording("Tenor Trombone 39.flac", 39, 0.0, 0.003),
+				(1.02, 2.88446875, 0.064),
+			),
+			sustained(
+				recording("Tenor Trombone 41.flac", 41, -0.03, 0.003),
+				(1.12, 2.89565625, 0.064),
+			),
+			sustained(
+				recording("Tenor Trombone 46.flac", 46, -2.02, 0.0),
+				(0.88, 2.579, 0.064),
+			),
+			sustained(
+				recording("Tenor Trombone 50.flac", 50, -1.89, 0.0),
+				(1.02, 2.87925, 0.048),
+			),
+			sustained(
+				recording("Tenor Trombone 53.flac", 53, -2.01, 0.001),
+				(0.88, 2.8615625, 0.048),
+			),
+			sustained(
+				recording("Tenor Trombone 60.flac", 60, -3.99, 0.0),
+				(0.62, 2.72228125, 0.048),
+			),
+			sustained(
+				recording("Tenor Trombone 61.flac", 61, -2.23, 0.0),
+				(1.12, 2.739875, 0.048),
+			),
+			sustained(
+				recording("Tenor Trombone 63.flac", 63, -5.03, 0.0),
+				(0.98, 2.61915625, 0.048),
+			),
+			sustained(
+				recording("Tenor Trombone 65.flac", 65, -3.4, 0.0),
+				(1.14, 2.84090625, 0.048),
+			),
+		],
+		None,
+	),
+)
+.category("Acoustic");
+
+pub(super) const TUBA: FactoryPreset = sampled(
+	"Tuba",
+	"Deep brass bass with a rounded attack. Play sparse low notes under the trombones.",
+	&[
+		("gain", -10.0),
+		("amp_attack", 9.0),
+		("amp_release", 290.0),
+		("velocity_sensitivity", 82.0),
+		("polyphony", 8.0),
+		("filter_type", 1.0),
+		("filter_cutoff", 2350.0),
+		("filter_velocity", 46.0),
+	],
+	&keymap(
+		[
+			sustained(
+				recording("Tuba 29.flac", 29, 0.0, -0.014),
+				(1.28, 2.9275, 0.046),
+			),
+			sustained(
+				recording("Tuba 34.flac", 34, -2.01, 0.0),
+				(0.74, 2.33628125, 0.064),
+			),
+			sustained(
+				recording("Tuba 39.flac", 39, -3.03, -0.002),
+				(0.7, 2.64128125, 0.064),
+			),
+			sustained(
+				recording("Tuba 41.flac", 41, -2.61, -0.004),
+				(1.14, 2.68590625, 0.064),
+			),
+			sustained(
+				recording("Tuba 46.flac", 46, -4.52, -0.001),
+				(0.88, 2.8623125, 0.064),
+			),
+			sustained(
+				recording("Tuba 50.flac", 50, -1.56, 0.0),
+				(0.6, 2.7384375, 0.048),
+			),
+			sustained(
+				recording("Tuba 53.flac", 53, -3.8, -0.006),
+				(1.0, 2.9006875, 0.048),
+			),
+			sustained(
+				recording("Tuba 58.flac", 58, -4.57, 0.0),
+				(0.52, 2.5795625, 0.048),
+			),
+			sustained(
+				recording("Tuba 62.flac", 62, -5.07, 0.0),
+				(0.6, 2.340125, 0.048),
+			),
+		],
+		None,
+	),
+)
+.category("Acoustic");
+
+pub(super) const STACCATO_TRUMPET: FactoryPreset = sampled(
+	"Staccato Trumpet",
+	"Short trumpet attacks with alternating takes. Play syncopated brass stabs or a \
+	 repeated fanfare.",
+	&[
+		("gain", -10.0),
+		("amp_attack", 0.6),
+		("amp_release", 195.0),
+		("velocity_sensitivity", 90.0),
+		("polyphony", 12.0),
+		("filter_type", 1.0),
+		("filter_cutoff", 4900.0),
+		("filter_velocity", 46.0),
+	],
+	&articulated(
+		[
+			recording("Staccato Trumpet 53 A.flac", 53, -1.17, 0.0),
+			recording("Staccato Trumpet 53 B.flac", 53, -0.49, -0.015),
+			recording("Staccato Trumpet 57 A.flac", 57, -2.61, -0.013),
+			recording("Staccato Trumpet 57 B.flac", 57, -1.61, 0.053),
+			recording("Staccato Trumpet 60 A.flac", 60, -0.44, -0.069),
+			recording("Staccato Trumpet 60 B.flac", 60, -0.88, -0.057),
+			recording("Staccato Trumpet 63 A.flac", 63, -2.48, 0.015),
+			recording("Staccato Trumpet 63 B.flac", 63, -2.71, 0.057),
+			recording("Staccato Trumpet 65 A.flac", 65, -4.56, 0.018),
+			recording("Staccato Trumpet 65 B.flac", 65, -4.33, -0.005),
+			recording("Staccato Trumpet 67 A.flac", 67, -2.79, -0.002),
+			recording("Staccato Trumpet 67 B.flac", 67, -2.0, 0.046),
+			recording("Staccato Trumpet 70 A.flac", 70, -2.53, 0.019),
+			recording("Staccato Trumpet 70 B.flac", 70, -1.7, -0.02),
+			recording("Staccato Trumpet 74 A.flac", 74, -3.78, 0.017),
+			recording("Staccato Trumpet 74 B.flac", 74, -1.99, -0.004),
+			recording("Staccato Trumpet 77 A.flac", 77, -3.43, -0.047),
+			recording("Staccato Trumpet 77 B.flac", 77, -4.93, 0.0),
+			recording("Staccato Trumpet 81 A.flac", 81, -6.78, -0.017),
+			recording("Staccato Trumpet 81 B.flac", 81, -5.53, -0.065),
+			recording("Staccato Trumpet 84 A.flac", 84, -2.76, 0.084),
+			recording("Staccato Trumpet 84 B.flac", 84, -2.9, 0.018),
+		],
+		&[],
+		2,
+	),
+)
+.category("Acoustic");
+
+pub(super) const STACCATO_HORN: FactoryPreset = sampled(
+	"Staccato Horn",
+	"Short French horn notes with alternating attacks. Play pairs of accents in the \
+	 middle register.",
+	&[
+		("gain", -9.0),
+		("amp_attack", 1.0),
+		("amp_release", 245.0),
+		("velocity_sensitivity", 88.0),
+		("polyphony", 12.0),
+		("filter_type", 1.0),
+		("filter_cutoff", 3400.0),
+		("filter_velocity", 46.0),
+	],
+	&articulated(
+		[
+			recording("Staccato Horn 33 A.flac", 33, -1.02, 0.015),
+			recording("Staccato Horn 33 B.flac", 33, -0.76, 0.058),
+			recording("Staccato Horn 36 A.flac", 36, -0.21, 0.236),
+			recording("Staccato Horn 36 B.flac", 36, -0.27, 0.099),
+			recording("Staccato Horn 39 A.flac", 39, -0.7, -0.028),
+			recording("Staccato Horn 39 B.flac", 39, -2.11, -0.01),
+			recording("Staccato Horn 43 A.flac", 43, -0.27, 0.038),
+			recording("Staccato Horn 43 B.flac", 43, -0.32, 0.019),
+			recording("Staccato Horn 46 A.flac", 46, -1.73, -0.026),
+			recording("Staccato Horn 46 B.flac", 46, -1.59, -0.022),
+			recording("Staccato Horn 50 A.flac", 50, -2.13, 0.022),
+			recording("Staccato Horn 50 B.flac", 50, -2.3, 0.028),
+			recording("Staccato Horn 53 A.flac", 53, -2.47, 0.005),
+			recording("Staccato Horn 53 B.flac", 53, -2.06, -0.002),
+			recording("Staccato Horn 57 A.flac", 57, -2.19, 0.016),
+			recording("Staccato Horn 57 B.flac", 57, -2.12, 0.017),
+			recording("Staccato Horn 60 A.flac", 60, -3.48, -0.014),
+			recording("Staccato Horn 60 B.flac", 60, -2.83, -0.003),
+			recording("Staccato Horn 74 A.flac", 74, -3.42, -0.003),
+			recording("Staccato Horn 74 B.flac", 74, -3.66, 0.002),
+			recording("Staccato Horn 77 A.flac", 77, -3.72, 0.0),
+			recording("Staccato Horn 77 B.flac", 77, -3.67, -0.022),
+		],
+		&[],
+		2,
+	),
+)
+.category("Acoustic");
+
+pub(super) const TIMPANI: FactoryPreset = sampled(
+	"Timpani",
+	"Pitched orchestral kettledrums. Use light strokes for a roll and stronger mallet \
+	 hits for accents.",
+	&[
+		("gain", -8.0),
+		("amp_attack", 0.3),
+		("amp_release", 1350.0),
+		("velocity_sensitivity", 90.0),
+		("polyphony", 12.0),
+	],
+	&articulated(
+		[
+			recording("Timpani 42 Soft A.flac", 42, -6.88, 0.252),
+			recording("Timpani 42 Soft B.flac", 42, -6.96, 0.262),
+			recording("Timpani 42 Forte A.flac", 42, -4.53, 0.191),
+			recording("Timpani 42 Forte B.flac", 42, -4.27, 0.044),
+			recording("Timpani 46 Soft A.flac", 46, -5.52, -0.436),
+			recording("Timpani 46 Soft B.flac", 46, -4.1, -0.602),
+			recording("Timpani 46 Forte A.flac", 46, -0.43, -0.565),
+			recording("Timpani 46 Forte B.flac", 46, -0.36, -0.623),
+			recording("Timpani 49 Soft A.flac", 49, -5.42, -0.331),
+			recording("Timpani 49 Soft B.flac", 49, -5.65, -0.336),
+			recording("Timpani 49 Forte A.flac", 49, -2.66, -0.387),
+			recording("Timpani 49 Forte B.flac", 49, -2.75, -0.36),
+			recording("Timpani 52 Soft A.flac", 52, -4.7, -0.253),
+			recording("Timpani 52 Soft B.flac", 52, -4.55, -0.178),
+			recording("Timpani 52 Forte A.flac", 52, -2.63, -0.396),
+			recording("Timpani 52 Forte B.flac", 52, -1.57, -0.474),
+			recording("Timpani 54 Soft A.flac", 54, -4.26, -0.426),
+			recording("Timpani 54 Soft B.flac", 54, -3.6, -0.435),
+			recording("Timpani 54 Forte A.flac", 54, -0.71, -0.495),
+			recording("Timpani 54 Forte B.flac", 54, 0.0, -0.606),
+		],
+		&[80],
+		2,
+	),
+)
+.category("Acoustic");
+
+pub(super) const DAN_TRANH: FactoryPreset = sampled(
+	"Dan Tranh",
+	"Vietnamese plucked zither with a bright attack and ringing strings. Try rapid \
+	 turns around a sustained note.",
+	&[
+		("gain", -9.0),
+		("amp_attack", 0.4),
+		("amp_release", 620.0),
+		("velocity_sensitivity", 87.0),
+		("polyphony", 18.0),
+	],
+	&keymap(
+		[
+			recording("Dan Tranh 47.flac", 47, -1.57, -0.018),
+			recording("Dan Tranh 51.flac", 51, -0.46, -0.04),
+			recording("Dan Tranh 54.flac", 54, -0.6, 0.023),
+			recording("Dan Tranh 56.flac", 56, -0.35, -0.072),
+			recording("Dan Tranh 59.flac", 59, -3.68, 0.035),
+			recording("Dan Tranh 61.flac", 61, -0.57, -0.385),
+			recording("Dan Tranh 63.flac", 63, -0.81, -0.052),
+			recording("Dan Tranh 66.flac", 66, -3.17, 0.114),
+			recording("Dan Tranh 68.flac", 68, -0.43, 0.027),
+			recording("Dan Tranh 71.flac", 71, -0.43, -0.002),
+			recording("Dan Tranh 73.flac", 73, -2.75, 0.074),
+			recording("Dan Tranh 75.flac", 75, -0.75, -0.054),
+			recording("Dan Tranh 78.flac", 78, -0.27, -0.033),
+			recording("Dan Tranh 80.flac", 80, -1.32, -0.045),
+		],
+		None,
+	),
+)
+.category("Acoustic");
+
+pub(super) const STRUMSTICK: FactoryPreset = sampled(
+	"Strumstick",
+	"Finger-plucked fretted strings. Play broken chords against an open drone.",
+	&[
+		("gain", -9.0),
+		("amp_attack", 0.4),
+		("amp_release", 445.0),
+		("velocity_sensitivity", 87.0),
+	],
+	&keymap(
+		[
+			recording("Strumstick 50.flac", 50, -3.64, -0.029),
+			recording("Strumstick 52.flac", 52, -1.23, -0.025),
+			recording("Strumstick 55.flac", 55, -4.14, 0.01),
+			recording("Strumstick 57.flac", 57, -1.59, -0.011),
+			recording("Strumstick 59.flac", 59, -0.93, -0.007),
+			recording("Strumstick 62.flac", 62, -2.23, -0.017),
+			recording("Strumstick 64.flac", 64, -1.03, 0.022),
+			recording("Strumstick 67.flac", 67, -2.98, -0.014),
+			recording("Strumstick 69.flac", 69, -2.28, 0.0),
+			recording("Strumstick 71.flac", 71, -2.1, 0.0),
+			recording("Strumstick 74.flac", 74, -1.99, -0.001),
+			recording("Strumstick 76.flac", 76, -4.51, -0.002),
+			recording("Strumstick 78.flac", 78, -3.88, -0.01),
+			recording("Strumstick 81.flac", 81, 0.45, 0.037),
+		],
+		None,
+	),
+)
+.category("Acoustic");
+
+pub(super) const PLUCKED_PSALTERY: FactoryPreset = sampled(
+	"Plucked Psaltery",
+	"Plucked psaltery with a clear metallic ring. Let individual notes overlap in slow \
+	 arpeggios.",
+	&[
+		("gain", -10.0),
+		("amp_attack", 0.5),
+		("amp_release", 720.0),
+		("velocity_sensitivity", 89.0),
+		("polyphony", 20.0),
+		("filter_type", 1.0),
+		("filter_cutoff", 5300.0),
+		("filter_velocity", 46.0),
+	],
+	&keymap(
+		[
+			recording("Plucked Psaltery 70.flac", 70, -1.47, -0.006),
+			recording("Plucked Psaltery 72.flac", 72, -3.26, 0.011),
+			recording("Plucked Psaltery 74.flac", 74, -4.0, -0.007),
+			recording("Plucked Psaltery 76.flac", 76, -0.39, 0.023),
+			recording("Plucked Psaltery 78.flac", 78, -2.53, 0.001),
+			recording("Plucked Psaltery 80.flac", 80, -3.48, 0.004),
+			recording("Plucked Psaltery 82.flac", 82, -1.18, 0.001),
+			recording("Plucked Psaltery 84.flac", 84, -2.85, -0.003),
+			recording("Plucked Psaltery 86.flac", 86, -2.4, 0.0),
+			recording("Plucked Psaltery 88.flac", 88, -2.46, 0.0),
+			recording("Plucked Psaltery 90.flac", 90, -2.78, 0.011),
+		],
+		None,
+	),
+)
+.category("Acoustic");

@@ -124,15 +124,19 @@ file leaves the zone silent with one warning naming track, device, file and key.
 `engine::factory::ensure_factory_samples` prepares one local factory folder on first use
 (`$CADENZA_FACTORY_SAMPLES` or `cadenza/samples/factory` under the OS data directory).
 It renders versioned mono 48 kHz WAVs (drum_machine hits and a looped additive sine pad
-from C2 to C5) and copies the bundled FLACs. The repository and release packages include
-256 kit samples and 289 Acoustic and Guitar recordings (25,249,464 bytes for the latter).
+from C2 to C5) and copies the bundled FLACs. The Git checkout and release packages
+include 625 instrument recordings for the 34 Acoustic and six Guitar presets,
+plus 256 drum kit samples. Factory setup uses local files without a download.
 `bundled_sample_dir` honors `$CADENZA_BUNDLED_SAMPLES`, otherwise looks for `CREDITS.md`
 in `samples/`, `../share/cadenza/samples` and `../Resources/samples` relative to the executable,
 then in the repository's `assets/samples`. The engine checks bundled file sizes once per
 process per factory folder and copies missing or differently sized files via `.part` and rename.
 
-`list_factory_samples` lists Acoustic and Guitar recordings as tonal at the recorded MIDI key.
-Reused kit files retain their drum mapping. `preset_zones` checks for missing zone files before
+`list_factory_samples` lists each installed Acoustic and Guitar recording as tonal
+at its recorded MIDI key. Velocity layers and alternate takes have distinct filenames
+and share the same root. Reused kit files retain their drum mapping. `preset_zones`
+preserves velocity bounds, round-robin groups, gain, tuning and per-zone loop points.
+It checks the full map for missing files, including every layer and alternate, before
 replacing the current settings. `default_content(id)` starts a sampler with "Sine Pad" and a
 drum_sampler with "Synth Kit". `auto_zone(path)` and `detect_root` use the file name, then
 pitch detection, then C4 as a fallback.

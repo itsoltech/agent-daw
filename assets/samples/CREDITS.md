@@ -340,6 +340,7 @@ The built-in sampler uses recordings from [VS Chamber Orchestra 2, Community
 Edition](https://vis.versilstudios.com/vsco-community.html) by Versilian Studios.
 Sam Gossner (Versilian Studios) and Simon Dalzell (Ivy Audio) recorded the library.
 Elan Hickler (Soundemote) edited the original samples.
+Simon Dalzell (Ivy Audio) recorded the **Pipe Organ** samples.
 
 - [Source recordings](https://github.com/sgossner/VSCO-2-CE/tree/52ceb8232052f43e60090dbdccc6eff7d0252ac2)
 - [CC0 1.0 Universal](https://github.com/sgossner/VSCO-2-CE/blob/52ceb8232052f43e60090dbdccc6eff7d0252ac2/LICENSE)
@@ -347,6 +348,8 @@ Elan Hickler (Soundemote) edited the original samples.
 Edits for Agent DAW include trimming, fades, mono conversion, filtering, tuning,
 level matching and loop preparation. The distributed files are 16-bit, 32 kHz
 FLAC. MIDI numbers use C4 = 60. The right column identifies the original take.
+The A and B suffixes identify separate performances that alternate on repeated
+notes. **Timpani** has two such takes at each of two dynamics per key.
 
 | Factory file | Source path |
 | --- | --- |
@@ -505,6 +508,376 @@ FLAC. MIDI numbers use C4 = 60. The right column identifies the original take.
 | `Glockenspiel 96.flac` | `Percussion/Glock/glock_medium_C6.wav` |
 | `Glockenspiel 103.flac` | `Percussion/Glock/glock_medium_G6.wav` |
 | `Glockenspiel 108.flac` | `Percussion/Glock/glock_medium_C7.wav` |
+| `Bowed Bass 28.flac` | `Strings/Solo Contrabass/SusNV/BKCtbss_SusNV_E0_v1_rr1.wav` |
+| `Bowed Bass 31.flac` | `Strings/Solo Contrabass/SusNV/BKCtbss_SusNV_G0_v3_rr1.wav` |
+| `Bowed Bass 34.flac` | `Strings/Solo Contrabass/SusNV/BKCtbss_SusNV_A#0_v1_rr1.wav` |
+| `Bowed Bass 36.flac` | `Strings/Solo Contrabass/SusNV/BKCtbss_SusNV_C1_v3_rr1.wav` |
+| `Bowed Bass 38.flac` | `Strings/Solo Contrabass/SusNV/BKCtbss_SusNV_D1_v3_rr1.wav` |
+| `Bowed Bass 40.flac` | `Strings/Solo Contrabass/SusNV/BKCtbss_SusNV_E1_v3_rr1.wav` |
+| `Bowed Bass 42.flac` | `Strings/Solo Contrabass/SusNV/BKCtbss_SusNV_F#1_v1_rr1.wav` |
+| `Bowed Bass 45.flac` | `Strings/Solo Contrabass/SusNV/BKCtbss_SusNV_A1_v3_rr1.wav` |
+| `Bowed Bass 49.flac` | `Strings/Solo Contrabass/SusNV/BKCtbss_SusNV_C#2_v3_rr1.wav` |
+| `Bowed Bass 52.flac` | `Strings/Solo Contrabass/SusNV/BKCtbss_SusNV_E2_v1_rr1.wav` |
+| `Bowed Bass 56.flac` | `Strings/Solo Contrabass/SusNV/BKCtbss_SusNV_G#2_v1_rr1.wav` |
+| `Bowed Bass 59.flac` | `Strings/Solo Contrabass/SusNV/BKCtbss_SusNV_B2_v1_rr1.wav` |
+| `Chamber Violas 48.flac` | `Strings/Viola Section/susvib/ViolaEns_susvib_C2_v2_1.wav` |
+| `Chamber Violas 50.flac` | `Strings/Viola Section/susvib/ViolaEns_susvib_D2_v2_1.wav` |
+| `Chamber Violas 52.flac` | `Strings/Viola Section/susvib/ViolaEns_susvib_E2_v2_1.wav` |
+| `Chamber Violas 55.flac` | `Strings/Viola Section/susvib/ViolaEns_susvib_G2_v2_1.wav` |
+| `Chamber Violas 59.flac` | `Strings/Viola Section/susvib/ViolaEns_susvib_B2_v2_1.wav` |
+| `Chamber Violas 62.flac` | `Strings/Viola Section/susvib/ViolaEns_susvib_D3_v2_1.wav` |
+| `Chamber Violas 65.flac` | `Strings/Viola Section/susvib/ViolaEns_susvib_F3_v2_1.wav` |
+| `Chamber Violas 69.flac` | `Strings/Viola Section/susvib/ViolaEns_susvib_A3_v1_1.wav` |
+| `Chamber Violas 72.flac` | `Strings/Viola Section/susvib/ViolaEns_susvib_C4_v2_1.wav` |
+| `Chamber Violas 76.flac` | `Strings/Viola Section/susvib/ViolaEns_susvib_E4_v2_1.wav` |
+| `Chamber Violas 79.flac` | `Strings/Viola Section/susvib/ViolaEns_susvib_G4_v2_1.wav` |
+| `Chamber Violas 83.flac` | `Strings/Viola Section/susvib/ViolaEns_susvib_B4_v2_1.wav` |
+| `Chamber Violas 86.flac` | `Strings/Viola Section/susvib/ViolaEns_susvib_D5_v2_1.wav` |
+| `Solo Violin 55.flac` | `Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_G3_f.wav` |
+| `Solo Violin 57.flac` | `Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_A3_f.wav` |
+| `Solo Violin 60.flac` | `Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_C4_f.wav` |
+| `Solo Violin 64.flac` | `Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_E4_f.wav` |
+| `Solo Violin 67.flac` | `Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_G4_f.wav` |
+| `Solo Violin 69.flac` | `Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_A4_f.wav` |
+| `Solo Violin 72.flac` | `Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_C5_f.wav` |
+| `Solo Violin 76.flac` | `Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_E5_f.wav` |
+| `Solo Violin 79.flac` | `Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_G5_f.wav` |
+| `Solo Violin 81.flac` | `Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_A5_f.wav` |
+| `Solo Violin 84.flac` | `Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_C6_f.wav` |
+| `Solo Violin 88.flac` | `Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_E6_f.wav` |
+| `Solo Violin 93.flac` | `Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_A6_f.wav` |
+| `Pizzicato Cellos 36 A.flac` | `Strings/Cello Section/pizzT/pizzT_C1_v2_RR1.wav` |
+| `Pizzicato Cellos 36 B.flac` | `Strings/Cello Section/pizzT/pizzT_C1_v2_RR2.wav` |
+| `Pizzicato Cellos 40 A.flac` | `Strings/Cello Section/pizzT/pizzT_E1_v2_RR1.wav` |
+| `Pizzicato Cellos 40 B.flac` | `Strings/Cello Section/pizzT/pizzT_E1_v2_RR2.wav` |
+| `Pizzicato Cellos 43 A.flac` | `Strings/Cello Section/pizzT/pizzT_G1_v2_RR1.wav` |
+| `Pizzicato Cellos 43 B.flac` | `Strings/Cello Section/pizzT/pizzT_G1_v2_RR2.wav` |
+| `Pizzicato Cellos 47 A.flac` | `Strings/Cello Section/pizzT/pizzT_B1_v2_RR1.wav` |
+| `Pizzicato Cellos 47 B.flac` | `Strings/Cello Section/pizzT/pizzT_B1_v2_RR2.wav` |
+| `Pizzicato Cellos 50 A.flac` | `Strings/Cello Section/pizzT/pizzT_D2_v2_RR1.wav` |
+| `Pizzicato Cellos 50 B.flac` | `Strings/Cello Section/pizzT/pizzT_D2_v2_RR2.wav` |
+| `Pizzicato Cellos 53 A.flac` | `Strings/Cello Section/pizzT/pizzT_F2_v2_RR1.wav` |
+| `Pizzicato Cellos 53 B.flac` | `Strings/Cello Section/pizzT/pizzT_F2_v2_RR2.wav` |
+| `Pizzicato Cellos 57 A.flac` | `Strings/Cello Section/pizzT/pizzT_A2_v2_RR1.wav` |
+| `Pizzicato Cellos 57 B.flac` | `Strings/Cello Section/pizzT/pizzT_A2_v2_RR2.wav` |
+| `Pizzicato Cellos 60 A.flac` | `Strings/Cello Section/pizzT/pizzT_C3_v2_RR1.wav` |
+| `Pizzicato Cellos 60 B.flac` | `Strings/Cello Section/pizzT/pizzT_C3_v2_RR2.wav` |
+| `Pizzicato Cellos 64 A.flac` | `Strings/Cello Section/pizzT/pizzT_E3_v2_RR1.wav` |
+| `Pizzicato Cellos 64 B.flac` | `Strings/Cello Section/pizzT/pizzT_E3_v2_RR2.wav` |
+| `Pizzicato Cellos 67 A.flac` | `Strings/Cello Section/pizzT/pizzT_G3_v2_RR1.wav` |
+| `Pizzicato Cellos 67 B.flac` | `Strings/Cello Section/pizzT/pizzT_G3_v2_RR2.wav` |
+| `Pizzicato Cellos 71 A.flac` | `Strings/Cello Section/pizzT/pizzT_B3_v2_RR1.wav` |
+| `Pizzicato Cellos 71 B.flac` | `Strings/Cello Section/pizzT/pizzT_B3_v2_RR2.wav` |
+| `Pizzicato Cellos 74 A.flac` | `Strings/Cello Section/pizzT/pizzT_D4_v2_RR1.wav` |
+| `Pizzicato Cellos 74 B.flac` | `Strings/Cello Section/pizzT/pizzT_D4_v2_RR2.wav` |
+| `Staccato Cellos 36 A.flac` | `Strings/Cello Section/spic/spic_C1_v2_RR1.wav` |
+| `Staccato Cellos 36 B.flac` | `Strings/Cello Section/spic/spic_C1_v2_RR2.wav` |
+| `Staccato Cellos 40 A.flac` | `Strings/Cello Section/spic/spic_E1_v2_RR1.wav` |
+| `Staccato Cellos 40 B.flac` | `Strings/Cello Section/spic/spic_E1_v2_RR2.wav` |
+| `Staccato Cellos 43 A.flac` | `Strings/Cello Section/spic/spic_G1_v2_RR1.wav` |
+| `Staccato Cellos 43 B.flac` | `Strings/Cello Section/spic/spic_G1_v2_RR2.wav` |
+| `Staccato Cellos 47 A.flac` | `Strings/Cello Section/spic/spic_B1_v2_RR1.wav` |
+| `Staccato Cellos 47 B.flac` | `Strings/Cello Section/spic/spic_B1_v2_RR2.wav` |
+| `Staccato Cellos 50 A.flac` | `Strings/Cello Section/spic/spic_D2_v2_RR1.wav` |
+| `Staccato Cellos 50 B.flac` | `Strings/Cello Section/spic/spic_D2_v2_RR2.wav` |
+| `Staccato Cellos 53 A.flac` | `Strings/Cello Section/spic/spic_F2_v2_RR1.wav` |
+| `Staccato Cellos 53 B.flac` | `Strings/Cello Section/spic/spic_F2_v2_RR2.wav` |
+| `Staccato Cellos 57 A.flac` | `Strings/Cello Section/spic/spic_A2_v2_RR1.wav` |
+| `Staccato Cellos 57 B.flac` | `Strings/Cello Section/spic/spic_A2_v2_RR2.wav` |
+| `Staccato Cellos 60 A.flac` | `Strings/Cello Section/spic/spic_C3_v2_RR1.wav` |
+| `Staccato Cellos 60 B.flac` | `Strings/Cello Section/spic/spic_C3_v2_RR2.wav` |
+| `Staccato Cellos 64 A.flac` | `Strings/Cello Section/spic/spic_E3_v2_RR1.wav` |
+| `Staccato Cellos 64 B.flac` | `Strings/Cello Section/spic/spic_E3_v2_RR2.wav` |
+| `Staccato Cellos 67 A.flac` | `Strings/Cello Section/spic/spic_G3_v2_RR1.wav` |
+| `Staccato Cellos 67 B.flac` | `Strings/Cello Section/spic/spic_G3_v2_RR2.wav` |
+| `Staccato Cellos 71 A.flac` | `Strings/Cello Section/spic/spic_B3_v2_RR1.wav` |
+| `Staccato Cellos 71 B.flac` | `Strings/Cello Section/spic/spic_B3_v2_RR2.wav` |
+| `Staccato Cellos 74 A.flac` | `Strings/Cello Section/spic/spic_D4_v2_RR1.wav` |
+| `Staccato Cellos 74 B.flac` | `Strings/Cello Section/spic/spic_D4_v2_RR2.wav` |
+| `Staccato Violins 55 A.flac` | `Strings/Violin Section/Spic/VlnEns_Spic_G2_v2_rr1.wav` |
+| `Staccato Violins 55 B.flac` | `Strings/Violin Section/Spic/VlnEns_Spic_G2_v2_rr2.wav` |
+| `Staccato Violins 57 A.flac` | `Strings/Violin Section/Spic/VlnEns_Spic_A2_v2_rr1.wav` |
+| `Staccato Violins 57 B.flac` | `Strings/Violin Section/Spic/VlnEns_Spic_A2_v2_rr2.wav` |
+| `Staccato Violins 59 A.flac` | `Strings/Violin Section/Spic/VlnEns_Spic_B2_v2_rr1.wav` |
+| `Staccato Violins 59 B.flac` | `Strings/Violin Section/Spic/VlnEns_Spic_B2_v2_rr2.wav` |
+| `Staccato Violins 62 A.flac` | `Strings/Violin Section/Spic/VlnEns_Spic_D3_v2_rr1.wav` |
+| `Staccato Violins 62 B.flac` | `Strings/Violin Section/Spic/VlnEns_Spic_D3_v2_rr2.wav` |
+| `Staccato Violins 66 A.flac` | `Strings/Violin Section/Spic/VlnEns_Spic_F#3_v2_rr1.wav` |
+| `Staccato Violins 66 B.flac` | `Strings/Violin Section/Spic/VlnEns_Spic_F#3_v2_rr2.wav` |
+| `Staccato Violins 69 A.flac` | `Strings/Violin Section/Spic/VlnEns_Spic_A3_v2_rr1.wav` |
+| `Staccato Violins 69 B.flac` | `Strings/Violin Section/Spic/VlnEns_Spic_A3_v2_rr2.wav` |
+| `Staccato Violins 72 A.flac` | `Strings/Violin Section/Spic/VlnEns_Spic_C4_v2_rr1.wav` |
+| `Staccato Violins 72 B.flac` | `Strings/Violin Section/Spic/VlnEns_Spic_C4_v2_rr2.wav` |
+| `Staccato Violins 76 A.flac` | `Strings/Violin Section/Spic/VlnEns_Spic_E4_v2_rr1.wav` |
+| `Staccato Violins 76 B.flac` | `Strings/Violin Section/Spic/VlnEns_Spic_E4_v2_rr2.wav` |
+| `Staccato Violins 79 A.flac` | `Strings/Violin Section/Spic/VlnEns_Spic_G4_v2_rr1.wav` |
+| `Staccato Violins 79 B.flac` | `Strings/Violin Section/Spic/VlnEns_Spic_G4_v2_rr2.wav` |
+| `Staccato Violins 83 A.flac` | `Strings/Violin Section/Spic/VlnEns_Spic_B4_v2_rr1.wav` |
+| `Staccato Violins 83 B.flac` | `Strings/Violin Section/Spic/VlnEns_Spic_B4_v2_rr2.wav` |
+| `Staccato Violins 86 A.flac` | `Strings/Violin Section/Spic/VlnEns_Spic_D5_v2_rr1.wav` |
+| `Staccato Violins 86 B.flac` | `Strings/Violin Section/Spic/VlnEns_Spic_D5_v2_rr2.wav` |
+| `Staccato Horn 33 A.flac` | `Brass/F Horn/stac/MOHorn_stac_A0_v1_rr1.wav` |
+| `Staccato Horn 33 B.flac` | `Brass/F Horn/stac/MOHorn_stac_A0_v1_rr2.wav` |
+| `Staccato Horn 36 A.flac` | `Brass/F Horn/stac/MOHorn_stac_C1_v2_rr1.wav` |
+| `Staccato Horn 36 B.flac` | `Brass/F Horn/stac/MOHorn_stac_C1_v2_rr2.wav` |
+| `Staccato Horn 39 A.flac` | `Brass/F Horn/stac/MOHorn_stac_D#1_v2_rr1.wav` |
+| `Staccato Horn 39 B.flac` | `Brass/F Horn/stac/MOHorn_stac_D#1_v2_rr2.wav` |
+| `Staccato Horn 43 A.flac` | `Brass/F Horn/stac/MOHorn_stac_G1_v2_rr1.wav` |
+| `Staccato Horn 43 B.flac` | `Brass/F Horn/stac/MOHorn_stac_G1_v2_rr2.wav` |
+| `Staccato Horn 46 A.flac` | `Brass/F Horn/stac/MOHorn_stac_A#1_v3_rr1.wav` |
+| `Staccato Horn 46 B.flac` | `Brass/F Horn/stac/MOHorn_stac_A#1_v3_rr2.wav` |
+| `Staccato Horn 50 A.flac` | `Brass/F Horn/stac/MOHorn_stac_D2_v3_rr1.wav` |
+| `Staccato Horn 50 B.flac` | `Brass/F Horn/stac/MOHorn_stac_D2_v3_rr2.wav` |
+| `Staccato Horn 53 A.flac` | `Brass/F Horn/stac/MOHorn_stac_F2_v3_rr1.wav` |
+| `Staccato Horn 53 B.flac` | `Brass/F Horn/stac/MOHorn_stac_F2_v3_rr2.wav` |
+| `Staccato Horn 57 A.flac` | `Brass/F Horn/stac/MOHorn_stac_A2_v3_rr1.wav` |
+| `Staccato Horn 57 B.flac` | `Brass/F Horn/stac/MOHorn_stac_A2_v3_rr2.wav` |
+| `Staccato Horn 60 A.flac` | `Brass/F Horn/stac/MOHorn_stac_C3_v3_rr1.wav` |
+| `Staccato Horn 60 B.flac` | `Brass/F Horn/stac/MOHorn_stac_C3_v3_rr2.wav` |
+| `Staccato Horn 74 A.flac` | `Brass/F Horn/stac/MOHorn_stac_D4_v2_rr1.wav` |
+| `Staccato Horn 74 B.flac` | `Brass/F Horn/stac/MOHorn_stac_D4_v2_rr2.wav` |
+| `Staccato Horn 77 A.flac` | `Brass/F Horn/stac/MOHorn_stac_F4_v1_rr1.wav` |
+| `Staccato Horn 77 B.flac` | `Brass/F Horn/stac/MOHorn_stac_F4_v1_rr2.wav` |
+| `Staccato Trumpet 53 A.flac` | `Brass/Trumpet/stac/Sum_SHTrumpet_stac_F2_v3_rr1.wav` |
+| `Staccato Trumpet 53 B.flac` | `Brass/Trumpet/stac/Sum_SHTrumpet_stac_F2_v3_rr2.wav` |
+| `Staccato Trumpet 57 A.flac` | `Brass/Trumpet/stac/Sum_SHTrumpet_stac_A2_v2_rr1.wav` |
+| `Staccato Trumpet 57 B.flac` | `Brass/Trumpet/stac/Sum_SHTrumpet_stac_A2_v2_rr2.wav` |
+| `Staccato Trumpet 60 A.flac` | `Brass/Trumpet/stac/Sum_SHTrumpet_stac_C3_v2_rr1.wav` |
+| `Staccato Trumpet 60 B.flac` | `Brass/Trumpet/stac/Sum_SHTrumpet_stac_C3_v2_rr2.wav` |
+| `Staccato Trumpet 63 A.flac` | `Brass/Trumpet/stac/Sum_SHTrumpet_stac_D#3_v2_rr1.wav` |
+| `Staccato Trumpet 63 B.flac` | `Brass/Trumpet/stac/Sum_SHTrumpet_stac_D#3_v2_rr2.wav` |
+| `Staccato Trumpet 65 A.flac` | `Brass/Trumpet/stac/Sum_SHTrumpet_stac_F3_v3_rr1.wav` |
+| `Staccato Trumpet 65 B.flac` | `Brass/Trumpet/stac/Sum_SHTrumpet_stac_F3_v3_rr2.wav` |
+| `Staccato Trumpet 67 A.flac` | `Brass/Trumpet/stac/Sum_SHTrumpet_stac_G3_v2_rr1.wav` |
+| `Staccato Trumpet 67 B.flac` | `Brass/Trumpet/stac/Sum_SHTrumpet_stac_G3_v2_rr2.wav` |
+| `Staccato Trumpet 70 A.flac` | `Brass/Trumpet/stac/Sum_SHTrumpet_stac_A#3_v2_rr1.wav` |
+| `Staccato Trumpet 70 B.flac` | `Brass/Trumpet/stac/Sum_SHTrumpet_stac_A#3_v2_rr2.wav` |
+| `Staccato Trumpet 74 A.flac` | `Brass/Trumpet/stac/Sum_SHTrumpet_stac_D4_v2_rr1.wav` |
+| `Staccato Trumpet 74 B.flac` | `Brass/Trumpet/stac/Sum_SHTrumpet_stac_D4_v2_rr2.wav` |
+| `Staccato Trumpet 77 A.flac` | `Brass/Trumpet/stac/Sum_SHTrumpet_stac_F4_v2_rr1.wav` |
+| `Staccato Trumpet 77 B.flac` | `Brass/Trumpet/stac/Sum_SHTrumpet_stac_F4_v2_rr2.wav` |
+| `Staccato Trumpet 81 A.flac` | `Brass/Trumpet/stac/Sum_SHTrumpet_stac_A4_v2_rr1.wav` |
+| `Staccato Trumpet 81 B.flac` | `Brass/Trumpet/stac/Sum_SHTrumpet_stac_A4_v2_rr2.wav` |
+| `Staccato Trumpet 84 A.flac` | `Brass/Trumpet/stac/Sum_SHTrumpet_stac_C5_v2_rr1.wav` |
+| `Staccato Trumpet 84 B.flac` | `Brass/Trumpet/stac/Sum_SHTrumpet_stac_C5_v2_rr2.wav` |
+| `Bassoon 34.flac` | `Woodwinds/Bassoon/sus/PSBassoon_A#0_v2_1.wav` |
+| `Bassoon 37.flac` | `Woodwinds/Bassoon/sus/PSBassoon_C#1_v2_1.wav` |
+| `Bassoon 41.flac` | `Woodwinds/Bassoon/sus/PSBassoon_F1_v2_1.wav` |
+| `Bassoon 45.flac` | `Woodwinds/Bassoon/sus/PSBassoon_A1_v2_1.wav` |
+| `Bassoon 46.flac` | `Woodwinds/Bassoon/sus/PSBassoon_A#1_v2_1.wav` |
+| `Bassoon 48.flac` | `Woodwinds/Bassoon/sus/PSBassoon_C2_v2_1.wav` |
+| `Bassoon 55.flac` | `Woodwinds/Bassoon/sus/PSBassoon_G2_v2_1.wav` |
+| `Bassoon 60.flac` | `Woodwinds/Bassoon/sus/PSBassoon_C3_v2_1.wav` |
+| `Bassoon 63.flac` | `Woodwinds/Bassoon/sus/PSBassoon_D#3_v2_1.wav` |
+| `Bassoon 68.flac` | `Woodwinds/Bassoon/sus/PSBassoon_G#3_v2_1.wav` |
+| `Bassoon 69.flac` | `Woodwinds/Bassoon/sus/PSBassoon_A3_v2_1.wav` |
+| `Bassoon 72.flac` | `Woodwinds/Bassoon/sus/PSBassoon_C4_v2_1.wav` |
+| `Bassoon 75.flac` | `Woodwinds/Bassoon/sus/PSBassoon_D#4_v2_1.wav` |
+| `Tuba 29.flac` | `Brass/Tuba/sus/Tuba3_sus_F0_v1_rr1_Mid.wav` |
+| `Tuba 34.flac` | `Brass/Tuba/sus/Tuba3_sus_A#0_v2_rr1_Mid.wav` |
+| `Tuba 39.flac` | `Brass/Tuba/sus/Tuba3_sus_D#1_v2_rr1_Mid.wav` |
+| `Tuba 41.flac` | `Brass/Tuba/sus/Tuba3_sus_F1_v2_rr1_Mid.wav` |
+| `Tuba 46.flac` | `Brass/Tuba/sus/Tuba3_sus_A#1_v2_rr1_Mid.wav` |
+| `Tuba 50.flac` | `Brass/Tuba/sus/Tuba3_sus_D2_v2_rr1_Mid.wav` |
+| `Tuba 53.flac` | `Brass/Tuba/sus/Tuba3_sus_F2_v2_rr1_Mid.wav` |
+| `Tuba 58.flac` | `Brass/Tuba/sus/Tuba3_sus_A#2_v3_rr1_Mid.wav` |
+| `Tuba 62.flac` | `Brass/Tuba/sus/Tuba3_sus_D3_v1_rr1_Mid.wav` |
+| `Piccolo 79.flac` | `Woodwinds/Piccolo/Sus/piccolo_G4_sustain1.wav` |
+| `Piccolo 84.flac` | `Woodwinds/Piccolo/Sus/piccolo_C5_sustain1.wav` |
+| `Piccolo 91.flac` | `Woodwinds/Piccolo/Sus/piccolo_G5_sustain1.wav` |
+| `Piccolo 96.flac` | `Woodwinds/Piccolo/Sus/piccolo_C6_sustain1.wav` |
+| `Piccolo 103.flac` | `Woodwinds/Piccolo/Sus/piccolo_G6_sustain1.wav` |
+| `Tenor Trombone 34.flac` | `Brass/Tenor Trombone/sus/tenortbn_sus_A#0_v1_1.wav` |
+| `Tenor Trombone 37.flac` | `Brass/Tenor Trombone/sus/tenortbn_sus_C#1_v2_1.wav` |
+| `Tenor Trombone 39.flac` | `Brass/Tenor Trombone/sus/tenortbn_sus_D#1_v2_1.wav` |
+| `Tenor Trombone 41.flac` | `Brass/Tenor Trombone/sus/tenortbn_sus_F1_v2_1.wav` |
+| `Tenor Trombone 46.flac` | `Brass/Tenor Trombone/sus/tenortbn_sus_A#1_v2_1.wav` |
+| `Tenor Trombone 50.flac` | `Brass/Tenor Trombone/sus/tenortbn_sus_D2_v3_1.wav` |
+| `Tenor Trombone 53.flac` | `Brass/Tenor Trombone/sus/tenortbn_sus_F2_v3_1.wav` |
+| `Tenor Trombone 60.flac` | `Brass/Tenor Trombone/sus/tenortbn_sus_C3_v3_1.wav` |
+| `Tenor Trombone 61.flac` | `Brass/Tenor Trombone/sus/tenortbn_sus_C#3_v3_1.wav` |
+| `Tenor Trombone 63.flac` | `Brass/Tenor Trombone/sus/tenortbn_sus_D#3_v3_1.wav` |
+| `Tenor Trombone 65.flac` | `Brass/Tenor Trombone/sus/tenortbn_sus_F3_v3_1.wav` |
+| `Pipe Organ 36.flac` | `Keys/Organ/Loud/Rode_Man3Open_01.wav` |
+| `Pipe Organ 39.flac` | `Keys/Organ/Loud/Rode_Man3Open_04.wav` |
+| `Pipe Organ 42.flac` | `Keys/Organ/Loud/Rode_Man3Open_07.wav` |
+| `Pipe Organ 45.flac` | `Keys/Organ/Loud/Rode_Man3Open_10.wav` |
+| `Pipe Organ 48.flac` | `Keys/Organ/Loud/Rode_Man3Open_13.wav` |
+| `Pipe Organ 51.flac` | `Keys/Organ/Loud/Rode_Man3Open_16.wav` |
+| `Pipe Organ 54.flac` | `Keys/Organ/Loud/Rode_Man3Open_19.wav` |
+| `Pipe Organ 57.flac` | `Keys/Organ/Loud/Rode_Man3Open_22.wav` |
+| `Pipe Organ 60.flac` | `Keys/Organ/Loud/Rode_Man3Open_25.wav` |
+| `Pipe Organ 63.flac` | `Keys/Organ/Loud/Rode_Man3Open_28.wav` |
+| `Pipe Organ 66.flac` | `Keys/Organ/Loud/Rode_Man3Open_31.wav` |
+| `Pipe Organ 69.flac` | `Keys/Organ/Loud/Rode_Man3Open_34.wav` |
+| `Pipe Organ 72.flac` | `Keys/Organ/Loud/Rode_Man3Open_37.wav` |
+| `Pipe Organ 75.flac` | `Keys/Organ/Loud/Rode_Man3Open_40.wav` |
+| `Pipe Organ 78.flac` | `Keys/Organ/Loud/Rode_Man3Open_43.wav` |
+| `Pipe Organ 81.flac` | `Keys/Organ/Loud/Rode_Man3Open_46.wav` |
+| `Pipe Organ 84.flac` | `Keys/Organ/Loud/Rode_Man3Open_49.wav` |
+| `Pipe Organ 87.flac` | `Keys/Organ/Loud/Rode_Man3Open_52.wav` |
+| `Pipe Organ 90.flac` | `Keys/Organ/Loud/Rode_Man3Open_55.wav` |
+| `Pipe Organ 93.flac` | `Keys/Organ/Loud/Rode_Man3Open_58.wav` |
+| `Pipe Organ 96.flac` | `Keys/Organ/Loud/Rode_Man3Open_61.wav` |
+| `Timpani 42 Soft A.flac` | `Percussion/Timpani/Timpani1_Hit_v1_rr1_Sum.wav` |
+| `Timpani 42 Soft B.flac` | `Percussion/Timpani/Timpani1_Hit_v1_rr2_Sum.wav` |
+| `Timpani 42 Forte A.flac` | `Percussion/Timpani/Timpani1_Hit_v3_rr1_Sum.wav` |
+| `Timpani 42 Forte B.flac` | `Percussion/Timpani/Timpani1_Hit_v3_rr2_Sum.wav` |
+| `Timpani 46 Soft A.flac` | `Percussion/Timpani/Timpani2_Hit_v1_rr1_Sum.wav` |
+| `Timpani 46 Soft B.flac` | `Percussion/Timpani/Timpani2_Hit_v1_rr2_Sum.wav` |
+| `Timpani 46 Forte A.flac` | `Percussion/Timpani/Timpani2_Hit_v4_rr1_Sum.wav` |
+| `Timpani 46 Forte B.flac` | `Percussion/Timpani/Timpani2_Hit_v4_rr2_Sum.wav` |
+| `Timpani 49 Soft A.flac` | `Percussion/Timpani/Timpani3_Hit_v1_rr1_Sum.wav` |
+| `Timpani 49 Soft B.flac` | `Percussion/Timpani/Timpani3_Hit_v1_rr2_Sum.wav` |
+| `Timpani 49 Forte A.flac` | `Percussion/Timpani/Timpani3_Hit_v4_rr1_Sum.wav` |
+| `Timpani 49 Forte B.flac` | `Percussion/Timpani/Timpani3_Hit_v4_rr2_Sum.wav` |
+| `Timpani 52 Soft A.flac` | `Percussion/Timpani/Timpani4_Hit_v1_rr1_Sum.wav` |
+| `Timpani 52 Soft B.flac` | `Percussion/Timpani/Timpani4_Hit_v1_rr2_Sum.wav` |
+| `Timpani 52 Forte A.flac` | `Percussion/Timpani/Timpani4_Hit_v4_rr1_Sum.wav` |
+| `Timpani 52 Forte B.flac` | `Percussion/Timpani/Timpani4_Hit_v4_rr2_Sum.wav` |
+| `Timpani 54 Soft A.flac` | `Percussion/Timpani/Timpani5_Hit_v1_rr1_Sum.wav` |
+| `Timpani 54 Soft B.flac` | `Percussion/Timpani/Timpani5_Hit_v1_rr2_Sum.wav` |
+| `Timpani 54 Forte A.flac` | `Percussion/Timpani/Timpani5_Hit_v4_rr1_Sum.wav` |
+| `Timpani 54 Forte B.flac` | `Percussion/Timpani/Timpani5_Hit_v4_rr2_Sum.wav` |
+
+## Grand Piano
+
+**Grand Piano** uses [Salamander Grand Piano](https://freepats.zenvoid.org/Piano/acoustic-grand-piano.html#SalamanderGrandPiano)
+by Alexander Holm, who recorded a Yamaha C5 grand with two AKG C414 microphones.
+Roberto (roberto@zenvoid.org) assembled the
+[FreePats SFZ+FLAC edition V3+20200602](https://freepats.zenvoid.org/Piano/SalamanderGrandPiano/SalamanderGrandPiano-SFZ+FLAC-V3+20200602.tar.gz).
+The recordings and these adaptations are available under
+[Creative Commons Attribution 3.0 Unported (CC BY 3.0)](https://creativecommons.org/licenses/by/3.0/).
+
+Agent DAW uses three recorded dynamics at each of 22 keys. Edits include
+balancing the microphones for each key, mixing to mono, filtering low frequencies,
+trimming the onset, fading the attack and tail, correcting pitch and normalizing
+peaks. The original 48 kHz, 24-bit recordings were converted to 32 kHz, 16-bit
+FLAC with dither. The notes decay without loops. Source paths are relative to the
+FreePats archive's top-level folder.
+
+| Factory file | Source path |
+| --- | --- |
+| `Grand Piano 21 Soft.flac` | `samples/A0v3.flac` |
+| `Grand Piano 21 Medium.flac` | `samples/A0v8.flac` |
+| `Grand Piano 21 Forte.flac` | `samples/A0v15.flac` |
+| `Grand Piano 27 Soft.flac` | `samples/D#1v3.flac` |
+| `Grand Piano 27 Medium.flac` | `samples/D#1v8.flac` |
+| `Grand Piano 27 Forte.flac` | `samples/D#1v15.flac` |
+| `Grand Piano 33 Soft.flac` | `samples/A1v3.flac` |
+| `Grand Piano 33 Medium.flac` | `samples/A1v8.flac` |
+| `Grand Piano 33 Forte.flac` | `samples/A1v15.flac` |
+| `Grand Piano 39 Soft.flac` | `samples/D#2v3.flac` |
+| `Grand Piano 39 Medium.flac` | `samples/D#2v8.flac` |
+| `Grand Piano 39 Forte.flac` | `samples/D#2v15.flac` |
+| `Grand Piano 42 Soft.flac` | `samples/F#2v3.flac` |
+| `Grand Piano 42 Medium.flac` | `samples/F#2v8.flac` |
+| `Grand Piano 42 Forte.flac` | `samples/F#2v15.flac` |
+| `Grand Piano 45 Soft.flac` | `samples/A2v2.flac` |
+| `Grand Piano 45 Medium.flac` | `samples/A2v8.flac` |
+| `Grand Piano 45 Forte.flac` | `samples/A2v15.flac` |
+| `Grand Piano 48 Soft.flac` | `samples/C3v4.flac` |
+| `Grand Piano 48 Medium.flac` | `samples/C3v9.flac` |
+| `Grand Piano 48 Forte.flac` | `samples/C3v16.flac` |
+| `Grand Piano 51 Soft.flac` | `samples/D#3v2.flac` |
+| `Grand Piano 51 Medium.flac` | `samples/D#3v8.flac` |
+| `Grand Piano 51 Forte.flac` | `samples/D#3v15.flac` |
+| `Grand Piano 54 Soft.flac` | `samples/F#3v2.flac` |
+| `Grand Piano 54 Medium.flac` | `samples/F#3v8.flac` |
+| `Grand Piano 54 Forte.flac` | `samples/F#3v15.flac` |
+| `Grand Piano 57 Soft.flac` | `samples/A3v2.flac` |
+| `Grand Piano 57 Medium.flac` | `samples/A3v7.flac` |
+| `Grand Piano 57 Forte.flac` | `samples/A3v14.flac` |
+| `Grand Piano 60 Soft.flac` | `samples/C4v2.flac` |
+| `Grand Piano 60 Medium.flac` | `samples/C4v8.flac` |
+| `Grand Piano 60 Forte.flac` | `samples/C4v15.flac` |
+| `Grand Piano 63 Soft.flac` | `samples/D#4v2.flac` |
+| `Grand Piano 63 Medium.flac` | `samples/D#4v7.flac` |
+| `Grand Piano 63 Forte.flac` | `samples/D#4v16.flac` |
+| `Grand Piano 66 Soft.flac` | `samples/F#4v2.flac` |
+| `Grand Piano 66 Medium.flac` | `samples/F#4v8.flac` |
+| `Grand Piano 66 Forte.flac` | `samples/F#4v15.flac` |
+| `Grand Piano 69 Soft.flac` | `samples/A4v2.flac` |
+| `Grand Piano 69 Medium.flac` | `samples/A4v8.flac` |
+| `Grand Piano 69 Forte.flac` | `samples/A4v15.flac` |
+| `Grand Piano 72 Soft.flac` | `samples/C5v2.flac` |
+| `Grand Piano 72 Medium.flac` | `samples/C5v8.flac` |
+| `Grand Piano 72 Forte.flac` | `samples/C5v15.flac` |
+| `Grand Piano 75 Soft.flac` | `samples/D#5v2.flac` |
+| `Grand Piano 75 Medium.flac` | `samples/D#5v8.flac` |
+| `Grand Piano 75 Forte.flac` | `samples/D#5v15.flac` |
+| `Grand Piano 78 Soft.flac` | `samples/F#5v3.flac` |
+| `Grand Piano 78 Medium.flac` | `samples/F#5v9.flac` |
+| `Grand Piano 78 Forte.flac` | `samples/F#5v15.flac` |
+| `Grand Piano 81 Soft.flac` | `samples/A5v4.flac` |
+| `Grand Piano 81 Medium.flac` | `samples/A5v9.flac` |
+| `Grand Piano 81 Forte.flac` | `samples/A5v15.flac` |
+| `Grand Piano 87 Soft.flac` | `samples/D#6v3.flac` |
+| `Grand Piano 87 Medium.flac` | `samples/D#6v9.flac` |
+| `Grand Piano 87 Forte.flac` | `samples/D#6v15.flac` |
+| `Grand Piano 93 Soft.flac` | `samples/A6v3.flac` |
+| `Grand Piano 93 Medium.flac` | `samples/A6v8.flac` |
+| `Grand Piano 93 Forte.flac` | `samples/A6v15.flac` |
+| `Grand Piano 99 Soft.flac` | `samples/D#7v4.flac` |
+| `Grand Piano 99 Medium.flac` | `samples/D#7v9.flac` |
+| `Grand Piano 99 Forte.flac` | `samples/D#7v15.flac` |
+| `Grand Piano 105 Soft.flac` | `samples/A7v5.flac` |
+| `Grand Piano 105 Medium.flac` | `samples/A7v9.flac` |
+| `Grand Piano 105 Forte.flac` | `samples/A7v15.flac` |
+
+## Folk plucked strings
+
+**Strumstick**, **Dan Tranh** (đàn tranh) and **Plucked Psaltery** use recordings
+from the [Versilian Community Sample Library](https://github.com/sgossner/VCSL/tree/7f9e4b50cf48d03092cbcb8091c77bc67cd81409)
+by Versilian Studios LLC, released under
+[CC0 1.0 Universal](https://github.com/sgossner/VCSL/blob/7f9e4b50cf48d03092cbcb8091c77bc67cd81409/LICENSE).
+
+Each file preserves one pluck and its natural decay. Edits include mono
+conversion where needed, rumble filtering, trimming, fades, peak normalization
+and conversion to 16-bit FLAC at 32 kHz. MIDI numbers follow the sounding
+pitch. Playback applies individual tuning and gain adjustments.
+
+| Factory file | Source path |
+| --- | --- |
+| `Strumstick 50.flac` | `Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str1_Main_D2_vl2_rr1.wav` |
+| `Strumstick 52.flac` | `Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str1_Main_E2_vl2_rr1.wav` |
+| `Strumstick 55.flac` | `Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str1_Main_G2_vl2_rr1.wav` |
+| `Strumstick 57.flac` | `Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str2_Main_A2_vl2_rr1.wav` |
+| `Strumstick 59.flac` | `Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str2_Main_B2_vl2_rr1.wav` |
+| `Strumstick 62.flac` | `Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str2_Main_D3_vl2_rr1.wav` |
+| `Strumstick 64.flac` | `Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str3_Main_E3_vl2_rr1.wav` |
+| `Strumstick 67.flac` | `Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str3_Main_G3_vl2_rr1.wav` |
+| `Strumstick 69.flac` | `Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str3_Main_A3_vl2_rr1.wav` |
+| `Strumstick 71.flac` | `Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str3_Main_B3_vl2_rr1.wav` |
+| `Strumstick 74.flac` | `Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str3_Main_D4_vl2_rr1.wav` |
+| `Strumstick 76.flac` | `Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str3_Main_E4_vl2_rr1.wav` |
+| `Strumstick 78.flac` | `Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str3_Main_F#4_vl2_rr1.wav` |
+| `Strumstick 81.flac` | `Chordophones/Composite Chordophones/Strumstick/Finger/Strumstick_Finger_Str3_Main_A4_vl2_rr1.wav` |
+| `Dan Tranh 47.flac` | `Chordophones/Zithers/Dan Tranh/Normal/B1_mf_1.wav` |
+| `Dan Tranh 51.flac` | `Chordophones/Zithers/Dan Tranh/Normal/D#2_mf_1.wav` |
+| `Dan Tranh 54.flac` | `Chordophones/Zithers/Dan Tranh/Normal/F#2_mf_1.wav` |
+| `Dan Tranh 56.flac` | `Chordophones/Zithers/Dan Tranh/Normal/G#2_mf_1.wav` |
+| `Dan Tranh 59.flac` | `Chordophones/Zithers/Dan Tranh/Normal/b2_mf_1.wav` |
+| `Dan Tranh 61.flac` | `Chordophones/Zithers/Dan Tranh/Normal/C#3_mf_1.wav` |
+| `Dan Tranh 63.flac` | `Chordophones/Zithers/Dan Tranh/Normal/D#3_mf_1.wav` |
+| `Dan Tranh 66.flac` | `Chordophones/Zithers/Dan Tranh/Normal/F#3_mf_1.wav` |
+| `Dan Tranh 68.flac` | `Chordophones/Zithers/Dan Tranh/Normal/G#3_mf_1.wav` |
+| `Dan Tranh 71.flac` | `Chordophones/Zithers/Dan Tranh/Normal/B3_mf_1.wav` |
+| `Dan Tranh 73.flac` | `Chordophones/Zithers/Dan Tranh/Normal/C#4_mf_1.wav` |
+| `Dan Tranh 75.flac` | `Chordophones/Zithers/Dan Tranh/Normal/D#4_mf_1.wav` |
+| `Dan Tranh 78.flac` | `Chordophones/Zithers/Dan Tranh/Normal/F#4_mf_1.wav` |
+| `Dan Tranh 80.flac` | `Chordophones/Zithers/Dan Tranh/Normal/G#4_mf_1.wav` |
+| `Plucked Psaltery 70.flac` | `Chordophones/Zithers/Psaltery, Bowed and Plucked/Pluck/BowedPsaltery_A#3_Main_Pluck_rr1.wav` |
+| `Plucked Psaltery 72.flac` | `Chordophones/Zithers/Psaltery, Bowed and Plucked/Pluck/BowedPsaltery_C4_Main_Pluck_rr1.wav` |
+| `Plucked Psaltery 74.flac` | `Chordophones/Zithers/Psaltery, Bowed and Plucked/Pluck/BowedPsaltery_D4_Main_Pluck_rr1.wav` |
+| `Plucked Psaltery 76.flac` | `Chordophones/Zithers/Psaltery, Bowed and Plucked/Pluck/BowedPsaltery_E4_Main_Pluck_rr2.wav` |
+| `Plucked Psaltery 78.flac` | `Chordophones/Zithers/Psaltery, Bowed and Plucked/Pluck/BowedPsaltery_F#4_Main_Pluck_rr1.wav` |
+| `Plucked Psaltery 80.flac` | `Chordophones/Zithers/Psaltery, Bowed and Plucked/Pluck/BowedPsaltery_G#4_Main_Pluck_rr3.wav` |
+| `Plucked Psaltery 82.flac` | `Chordophones/Zithers/Psaltery, Bowed and Plucked/Pluck/BowedPsaltery_A#4_Main_Pluck_rr1.wav` |
+| `Plucked Psaltery 84.flac` | `Chordophones/Zithers/Psaltery, Bowed and Plucked/Pluck/BowedPsaltery_C5_Main_Pluck_rr1.wav` |
+| `Plucked Psaltery 86.flac` | `Chordophones/Zithers/Psaltery, Bowed and Plucked/Pluck/BowedPsaltery_D5_Main_Pluck_rr1.wav` |
+| `Plucked Psaltery 88.flac` | `Chordophones/Zithers/Psaltery, Bowed and Plucked/Pluck/BowedPsaltery_E5_Main_Pluck_rr1.wav` |
+| `Plucked Psaltery 90.flac` | `Chordophones/Zithers/Psaltery, Bowed and Plucked/Pluck/BowedPsaltery_F#5_Main_Pluck_rr3.wav` |
 
 ## Saxophones and guitars
 

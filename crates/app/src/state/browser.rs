@@ -1,5 +1,6 @@
 //! The device list behind the browser panel: built-in devices and scanned plugins.
 
+use crate::i18n::mark;
 use cadenza_dsp::{DeviceRole, FactoryPreset};
 use cadenza_plugin_host::PluginCatalog;
 
@@ -57,39 +58,83 @@ impl BrowserItem {
 	}
 }
 
-/// Polish search terms shared by the device shortcuts and the Sampler's preset list.
+/// Family heading and extra search terms shared by Devices and the Sampler presets.
+fn instrument_info(name: &str) -> (&'static str, &'static str) {
+	match name {
+		"Grand Piano" => (mark("Keys"), "fortepian koncertowy yamaha c5"),
+		"Upright Piano" => (mark("Keys"), "pianino"),
+		"Pipe Organ" => (
+			mark("Keys"),
+			"organy piszczałkowe piszczalkowe kościelne koscielne",
+		),
+		"Solo Violin" => (mark("Strings"), "skrzypce solowe smyczkiem"),
+		"Chamber Violins" => (mark("Strings"), "skrzypce kameralne"),
+		"Chamber Violas" => (mark("Strings"), "altówka altowka altówki altowki kameralne"),
+		"Chamber Cellos" => (mark("Strings"), "wiolonczela wiolonczele kameralne"),
+		"Bowed Bass" => (mark("Strings"), "kontrabas smyczkiem arco double bass"),
+		"Staccato Violins" => (mark("Strings"), "skrzypce krótkie krotkie spiccato"),
+		"Staccato Cellos" => (
+			mark("Strings"),
+			"wiolonczela wiolonczele krótkie krotkie spiccato",
+		),
+		"Pizzicato Bass" => (mark("Strings"), "kontrabas szarpany double bass"),
+		"Pizzicato Violins" => (mark("Strings"), "skrzypce szarpane"),
+		"Pizzicato Cellos" => (mark("Strings"), "wiolonczela wiolonczele szarpane"),
+		"Piccolo" => (mark("Woodwinds"), "flet piccolo pikolo"),
+		"Concert Flute" => (mark("Woodwinds"), "flet poprzeczny koncertowy"),
+		"Clarinet" => (mark("Woodwinds"), "klarnet"),
+		"Oboe" => (mark("Woodwinds"), "obój oboj"),
+		"Bassoon" => (mark("Woodwinds"), "fagot"),
+		"Alto Sax" => (mark("Woodwinds"), "saksofon altowy saxophone"),
+		"Tenor Sax" => (mark("Woodwinds"), "saksofon tenorowy saxophone"),
+		"French Horn" => (mark("Brass"), "waltornia róg rog francuski długa dluga"),
+		"Solo Trumpet" => (mark("Brass"), "trąbka trabka solowa"),
+		"Tenor Trombone" => (mark("Brass"), "puzon tenorowy"),
+		"Tuba" => (mark("Brass"), "tuba basowa"),
+		"Staccato Horn" => (mark("Brass"), "waltornia róg rog krótkie krotkie"),
+		"Staccato Trumpet" => (mark("Brass"), "trąbka trabka krótkie krotkie"),
+		"Timpani" => (mark("Percussion"), "kotły kotly orkiestrowe kettledrums"),
+		"Marimba" => (mark("Percussion"), "marimba"),
+		"Glockenspiel" => (mark("Percussion"), "dzwonki orkiestrowe"),
+		"Xylophone" => (mark("Percussion"), "ksylofon"),
+		"Concert Harp" => (mark("Plucked strings"), "harfa koncertowa"),
+		"Strumstick" => (mark("Plucked strings"), "strumstick"),
+		"Dan Tranh" => (mark("Plucked strings"), "cytra wietnamska đàn tranh zither"),
+		"Plucked Psaltery" => (
+			mark("Plucked strings"),
+			"psalterium psałterium psalterz psałterz",
+		),
+		"Nylon Guitar" => (mark("Guitar"), "klasyczna nylonowa classical"),
+		"Archtop Guitar" => (mark("Guitar"), "akustyczna jazzowa acoustic"),
+		"Electric Guitar" => (mark("Guitar"), "elektryczna czysta clean"),
+		"Muted Guitar" => (mark("Guitar"), "tłumiona tlumiona palm mute"),
+		"Electric Bass" => (mark("Guitar"), "basowa palcami fingered"),
+		"Picked Bass" => (mark("Guitar"), "basowa kostką kostka plectrum"),
+		_ => ("", ""),
+	}
+}
+
+pub(crate) fn instrument_family(name: &str) -> &'static str {
+	instrument_info(name).0
+}
+
 fn instrument_match(category: &str, name: &str, word: &str) -> bool {
-	let family = match category {
+	let terms = match category {
 		"Acoustic" => "acoustic akustyczne akustyczny akustyczna",
 		"Guitar" => "guitar gitara gitary gitarowe",
 		_ => return false,
 	};
-	let aliases = match name {
-		"Upright Piano" => "pianino fortepian",
-		"Chamber Violins" => "skrzypce kameralne smyczki",
-		"Chamber Cellos" => "wiolonczela wiolonczele kameralne smyczki",
-		"Pizzicato Bass" => "kontrabas szarpany smyczki",
-		"Pizzicato Violins" => "skrzypce szarpane smyczki",
-		"Concert Flute" => "flet poprzeczny koncertowy dęte dete drewniane",
-		"Clarinet" => "klarnet dęte dete drewniane",
-		"Oboe" => "obój oboj dęte dete drewniane",
-		"French Horn" => "waltornia róg rog francuski dęte dete blaszane",
-		"Solo Trumpet" => "trąbka trabka solowa dęte dete blaszane",
-		"Concert Harp" => "harfa koncertowa",
-		"Marimba" => "perkusyjne",
-		"Glockenspiel" => "dzwonki orkiestrowe perkusyjne",
-		"Xylophone" => "ksylofon perkusyjne",
-		"Alto Sax" => "saksofon altowy saxophone dęte dete drewniane",
-		"Tenor Sax" => "saksofon tenorowy saxophone dęte dete drewniane",
-		"Nylon Guitar" => "klasyczna nylonowa classical",
-		"Archtop Guitar" => "akustyczna jazzowa acoustic",
-		"Electric Guitar" => "elektryczna czysta clean",
-		"Muted Guitar" => "tłumiona tlumiona palm mute",
-		"Electric Bass" => "basowa palcami fingered",
-		"Picked Bass" => "basowa kostką kostka plectrum",
+	let (family, aliases) = instrument_info(name);
+	let group = match family {
+		"Keys" => "keys klawiszowe",
+		"Strings" => "strings smyczki smyczkowe",
+		"Woodwinds" => "woodwinds dęte dete drewniane",
+		"Brass" => "brass dęte dete blaszane",
+		"Percussion" => "percussion perkusja perkusyjne",
+		"Plucked strings" => "plucked strings strunowe szarpane",
 		_ => "",
 	};
-	family.contains(word) || aliases.contains(word)
+	terms.contains(word) || aliases.contains(word) || group.contains(word)
 }
 
 pub(crate) fn preset_matches(device: &str, preset: &FactoryPreset, words: &[String]) -> bool {
@@ -160,20 +205,37 @@ mod tests {
 		let presets = cadenza_dsp::factory_presets("sampler");
 		for (query, expected) in [
 			("pianino akustyczne", "Upright Piano"),
-			("fortepian", "Upright Piano"),
+			("fortepian", "Grand Piano"),
+			("organy piszczałkowe", "Pipe Organ"),
+			("skrzypce solowe", "Solo Violin"),
+			("altowka", "Chamber Violas"),
+			("skrzypce spiccato", "Staccato Violins"),
+			("wiolonczela staccato", "Staccato Cellos"),
+			("wiolonczele pizz", "Pizzicato Cellos"),
+			("kontrabas smyczkiem", "Bowed Bass"),
+			("flet pikolo", "Piccolo"),
+			("fagot", "Bassoon"),
+			("puzon", "Tenor Trombone"),
+			("tuba", "Tuba"),
+			("róg staccato", "Staccato Horn"),
+			("trąbka staccato", "Staccato Trumpet"),
+			("kotły", "Timpani"),
+			("cytra", "Dan Tranh"),
+			("strumstick", "Strumstick"),
+			("psałterium", "Plucked Psaltery"),
 			("skrzypce kameralne", "Chamber Violins"),
-			("wiolonczela", "Chamber Cellos"),
-			("kontrabas", "Pizzicato Bass"),
+			("wiolonczele kameralne", "Chamber Cellos"),
+			("kontrabas szarpany", "Pizzicato Bass"),
 			("skrzypce pizz", "Pizzicato Violins"),
-			("flet", "Concert Flute"),
+			("flet poprzeczny", "Concert Flute"),
 			("klarnet", "Clarinet"),
 			("OBÓJ", "Oboe"),
 			("oboj", "Oboe"),
 			("róg francuski", "French Horn"),
-			("rog", "French Horn"),
-			("waltornia", "French Horn"),
-			("TRĄBKA", "Solo Trumpet"),
-			("trabka", "Solo Trumpet"),
+			("rog francuski", "French Horn"),
+			("waltornia długa", "French Horn"),
+			("TRĄBKA SOLOWA", "Solo Trumpet"),
+			("trabka solowa", "Solo Trumpet"),
 			("harfa", "Concert Harp"),
 			("marimba", "Marimba"),
 			("dzwonki", "Glockenspiel"),
@@ -198,6 +260,27 @@ mod tests {
 				.collect();
 			assert_eq!(shown, [expected], "{query}");
 		}
+	}
+
+	#[test]
+	fn acoustic_shortcuts_are_contiguous_by_family() {
+		let mut families = std::collections::BTreeSet::new();
+		let mut previous = "";
+		for item in items(None)
+			.iter()
+			.filter(|i| i.source == Source::Sampler("Acoustic"))
+		{
+			let family = instrument_family(&item.name);
+			assert!(!family.is_empty(), "{}", item.name);
+			if family != previous {
+				assert!(
+					families.insert(family),
+					"{family} was split across two headings"
+				);
+				previous = family;
+			}
+		}
+		assert!(families.contains("Strings") && families.contains("Brass"));
 	}
 
 	#[test]
