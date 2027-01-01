@@ -60,7 +60,7 @@ Archiwum `Agent-DAW-source.tar.gz` zawiera kod projektu oraz kopie źródeł zal
 
 ## Czat z Codexem w edytorze
 
-1. Zainstaluj [Codex CLI](https://developers.openai.com/codex/cli/) i uruchom w terminalu `codex login`. Edytor musi widzieć polecenie `codex` w `PATH`. Po instalacji uruchom edytor ponownie.
+1. Zainstaluj [Codex CLI](https://developers.openai.com/codex/cli/) i uruchom w terminalu `codex login`. Edytor szuka polecenia `codex` w `PATH`. Na macOS sprawdza też [typowe miejsca instalacji Codexa i Node.js](docs/session.md#wykrywanie-codex-cli).
 2. Otwórz projekt i naciśnij **F10** lub wybierz **AI → AI producer chat**. W nowych ustawieniach domyślnie działa Codex. Jeśli masz już zapisanego dostawcę, w **AI → AI settings… → Provider** wybierz **Codex**.
 3. Zaznacz ścieżkę i napisz „Dodaj na tej ścieżce cztery takty basu od kursora. Dopasuj partię do akordów i nie zmieniaj innych ścieżek”. **Enter** wysyła wiadomość, a **Shift+Enter** dodaje nowy wiersz. Aby otrzymywać odpowiedzi po polsku, w **Reply language → Other…** wpisz `polski`.
 

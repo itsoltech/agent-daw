@@ -6,6 +6,8 @@
 //! Never fall back to normal thread/start, resume, or a user-configured MCP server.
 
 mod catalog;
+#[cfg(any(target_os = "macos", all(test, unix)))]
+mod macos;
 
 pub use catalog::{ModelInfo, list_models};
 
@@ -152,7 +154,15 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_LINE: u64 = 8 * 1024 * 1024;
 
 fn codex_command() -> Result<Command> {
-	#[cfg(not(windows))]
+	#[cfg(target_os = "macos")]
+	{
+		let path = std::env::var_os("PATH").unwrap_or_default();
+		let home = cadenza_core::paths::home_dir();
+		macos::command(&path, home.as_deref())
+			.map(Command::from)
+			.map_err(failed)
+	}
+	#[cfg(not(any(windows, target_os = "macos")))]
 	{
 		Ok(Command::new("codex"))
 	}
@@ -190,7 +200,7 @@ impl Server {
 			.spawn()
 			.map_err(|e| {
 				failed(format!(
-					"Cannot start Codex ({e}). Install the Codex CLI on PATH and run `codex login`."
+					"Cannot start Codex ({e}). Check `codex --version` in a terminal."
 				))
 			})?;
 		Ok(Self {

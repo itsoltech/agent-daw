@@ -124,7 +124,13 @@ Edytor tworzy tymczasowy wątek z własnymi instrukcjami i listą funkcji pobran
 - Narzędzia plikowe działają w folderze projektu, a przed jego zapisaniem w folderze sesji czatu. Mogą też odczytać wybrane nagranie referencyjne i próbki fabryczne. Cofnięcie edycji nie usuwa wyeksportowanych plików.
 - **Stop** przerywa turę i pozostawia wykonane edycje w jednym kroku historii. Po przerwaniu lub utracie połączenia następne polecenie trafi do nowego wątku z aktualnym opisem projektu. Przed ponowieniem sprawdź stan utworu. Aplikacja nie ponawia automatycznie przerwanych edycji.
 
-Jeśli czat nie rusza, sprawdź w terminalu `codex --version` i `codex login status`. Po instalacji lub zmianie `PATH` ponownie uruchom aplikację. W razie braku potwierdzenia izolacji zaktualizuj Codex CLI. Obsługę [protokołu app-server](https://developers.openai.com/codex/app-server/) sprawdzono w wersji 0.180.0.
+### Wykrywanie Codex CLI
+
+Jeśli czat lub lista modeli nie działa, sprawdź w terminalu `codex --version`. Jeśli CLI się uruchamia, sprawdź `codex login status`. W razie braku potwierdzenia izolacji zaktualizuj Codex CLI. Obsługę [protokołu app-server](https://developers.openai.com/codex/app-server/) sprawdzono w wersji 0.180.0.
+
+Na macOS aplikacja uruchomiona z Findera lub Docka może mieć inny `PATH` niż Terminal. Edytor najpierw sprawdza `PATH`, a potem m.in. `~/.local/bin`, `~/.bun/bin`, `~/.volta/bin`, `/opt/homebrew/bin` i `/usr/local/bin`. Jeśli instalacja przez Bun lub npm wymaga Node.js, edytor szuka też polecenia `node`. Uzupełnia ścieżkę tylko dla procesu Codexa.
+
+Przy niestandardowej instalacji sprawdź `command -v codex` i w razie potrzeby `command -v node`. Jeśli Codex działa w Terminalu, możesz stamtąd uruchomić edytor, żeby odziedziczył ten sam `PATH`. Dla instalacji w `/Applications` użyj `"/Applications/Agent DAW.app/Contents/MacOS/agent-daw-gui"`. Jeśli korzystasz z instalatora `install.sh`, domyślna ścieżka to `"$HOME/Applications/Agent DAW.app/Contents/MacOS/agent-daw-gui"`.
 
 ## MCP stdio
 

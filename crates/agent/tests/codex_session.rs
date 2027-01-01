@@ -2,6 +2,7 @@
 #![cfg(unix)]
 
 use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 use std::{env, fs};
@@ -17,6 +18,22 @@ use cadenza_core::Tick;
 use cadenza_mcp::{Session, SharedSession};
 use cadenza_model::{Clip, Command, Device, Document, Note, Project, Track, TrackKind};
 
+const MOCK_CODEX: &str = include_str!("mock/codex.py");
+
+fn python3() -> PathBuf {
+	env::split_paths(&env::var_os("PATH").unwrap())
+		.map(|dir| dir.join("python3"))
+		.find(|path| path.is_file())
+		.expect("the fake Codex app-server needs python3")
+		.canonicalize()
+		.unwrap()
+}
+
+fn write_executable(path: &Path, script: &str) {
+	fs::write(path, script).unwrap();
+	fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
 // Only the child gets a different PATH. Even a failed exec cannot fall back to a real
 // Codex installation, and the child inherits no credentials or user configuration.
 async fn in_fixture(test: &str) -> bool {
@@ -26,35 +43,32 @@ async fn in_fixture(test: &str) -> bool {
 	}
 	let dir = tempfile::tempdir().unwrap();
 	let root = dir.path().canonicalize().unwrap();
-	let python = env::split_paths(&env::var_os("PATH").unwrap())
-		.map(|dir| dir.join("python3"))
-		.find(|path| path.is_file())
-		.expect("the fake Codex app-server needs python3");
-	symlink(python.canonicalize().unwrap(), root.join("python3")).unwrap();
-	let codex = root.join("codex");
-	fs::write(&codex, include_bytes!("mock/codex.py")).unwrap();
-	fs::set_permissions(&codex, fs::Permissions::from_mode(0o700)).unwrap();
+	symlink(python3(), root.join("python3")).unwrap();
+	write_executable(&root.join("codex"), MOCK_CODEX);
+	run_fixture(test, &root, &root, root.as_os_str()).await;
+	false
+}
 
+async fn run_fixture(test: &str, root: &Path, bin: &Path, path: &std::ffi::OsStr) {
 	let child = tokio::process::Command::new(env::current_exe().unwrap())
 		.args(["--exact", test, "--nocapture"])
-		.current_dir(&root)
+		.current_dir(root)
 		.env_clear()
 		.env("CADENZA_TEST_CODEX", "1")
-		.env("PATH", &root)
-		.env("HOME", &root)
-		.env("CODEX_HOME", &root)
+		.env("PATH", path)
+		.env("HOME", root)
+		.env("CODEX_HOME", root)
 		.kill_on_drop(true)
 		.output();
 	let output = tokio::time::timeout(Duration::from_secs(15), child)
 		.await
 		.expect("Codex session hung")
 		.unwrap();
-	let errors = fs::read_to_string(root.join("server-errors")).unwrap_or_default();
+	let errors = fs::read_to_string(bin.join("server-errors")).unwrap_or_default();
 	assert!(
-		output.status.success() && root.join("wire").exists() && errors.is_empty(),
+		output.status.success() && bin.join("wire").exists() && errors.is_empty(),
 		"{test}: {output:?}\n{errors}"
 	);
-	false
 }
 
 fn fixture(model: &str) -> (SessionAgent, SharedSession, AppContext) {
@@ -121,6 +135,61 @@ impl AgentObserver for Stream {
 			}
 		}
 	}
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn finder_path_discovers_bun_codex_and_local_node_for_catalog_and_chat() {
+	const FINDER_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
+	if env::var_os("CADENZA_TEST_CODEX").is_none() {
+		let parent_path = env::var_os("PATH");
+		let dir = tempfile::tempdir().unwrap();
+		let home = dir.path().canonicalize().unwrap();
+		let bin = home.join(".bun/bin");
+		let local = home.join(".local/bin");
+		fs::create_dir_all(&bin).unwrap();
+		fs::create_dir_all(&local).unwrap();
+		// Mirror Bun's CLI symlink and env-based Node lookup using the Python peer.
+		symlink(python3(), local.join("node")).unwrap();
+		let body = MOCK_CODEX.strip_prefix("#!/usr/bin/env python3").unwrap();
+		write_executable(&bin.join("codex.js"), &format!("#!/usr/bin/env node{body}"));
+		symlink("codex.js", bin.join("codex")).unwrap();
+		run_fixture(
+			"finder_path_discovers_bun_codex_and_local_node_for_catalog_and_chat",
+			&home,
+			&bin,
+			FINDER_PATH.as_ref(),
+		)
+		.await;
+		assert_eq!(env::var_os("PATH"), parent_path);
+		return;
+	}
+	let home = env::current_dir().unwrap();
+	assert_eq!(env::var_os("HOME").unwrap(), home);
+	assert_eq!(env::var_os("CODEX_HOME").unwrap(), home);
+	assert_eq!(env::var("PATH").unwrap(), FINDER_PATH);
+	for dir in env::split_paths(FINDER_PATH) {
+		assert!(!dir.join("codex").exists() && !dir.join("node").exists());
+	}
+
+	fs::write(".bun/bin/catalog-mode", "normal").unwrap();
+	let models = list_models().await.unwrap();
+	assert_eq!(models[0].id, "studio");
+	assert_eq!(env::var("PATH").unwrap(), FINDER_PATH);
+	let (mut agent, _, ctx) = fixture(&models[0].id);
+	let cancel = CancelToken::new();
+	let edit = agent
+		.run_request("Add Bass and Intro", &ctx, &NullObserver, &cancel)
+		.await
+		.unwrap();
+	assert_eq!(edit.status, RequestStatus::Completed);
+	assert!(edit.edited);
+	assert_eq!(edit.final_message.as_deref(), Some("Added both."));
+	assert_eq!(env::var("PATH").unwrap(), FINDER_PATH);
+	assert_eq!(
+		fs::read_to_string(".bun/bin/wire").unwrap(),
+		"catalog\ncatalog\ncatalog-closed\nstudio\nturn\n"
+	);
 }
 
 #[tokio::test]
