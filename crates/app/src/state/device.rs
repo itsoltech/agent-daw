@@ -578,6 +578,7 @@ pub fn param_choices(device: &str, param: &str) -> Option<&'static [&'static str
 		("eq", "hp_slope" | "lp_slope") => &const { [mark("Off"), "12 dB", "24 dB", "48 dB"] },
 		("delay", "sync") => delay_sync_choices(),
 		("saturator", "mode") => &const { [mark("Tape"), mark("Tube"), mark("Hard clip")] },
+		("wah", "mode") => &const { [mark("Manual"), mark("Envelope"), "LFO"] },
 		("poly_synth", "osc1_wave" | "osc2_wave") => &crate::state::poly_synth_editor::WAVE_NAMES,
 		("poly_synth", "osc1_table" | "osc2_table") => {
 			&crate::state::poly_synth_editor::TABLE_NAMES
@@ -825,7 +826,8 @@ pub fn main_param(device: &str) -> Option<&'static str> {
 		"reverb" => "decay",
 		"delay" => "feedback",
 		"chorus" => "depth",
-		"saturator" => "drive",
+		"saturator" | "guitar_amp" => "drive",
+		"wah" => "position",
 		"gain" => "gain",
 		"poly_synth" => "filter_cutoff",
 		"electric_piano" => "brightness",

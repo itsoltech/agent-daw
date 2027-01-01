@@ -144,6 +144,10 @@ fn graph_process_does_not_allocate() {
 	p.tracks[1].channel.inserts.push(
 		cadenza_model::Device::builtin("reverb", "Self-ducked verb").with_param("duck", 12.0),
 	);
+	p.tracks[1].channel.inserts.extend([
+		cadenza_model::Device::builtin("wah", "Wah"),
+		cadenza_model::Device::builtin("guitar_amp", "Guitar Amp"),
+	]);
 	p.master.inserts.push(
 		cadenza_model::Device::builtin("limiter", "Limiter 4x").with_param("oversample", 2.0),
 	);

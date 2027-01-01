@@ -9,6 +9,7 @@ pub mod drum_sampler;
 pub mod electric_piano;
 pub mod eq;
 pub mod gain;
+pub mod guitar;
 pub mod keyboard;
 pub mod limiter;
 pub mod modulation;

@@ -166,12 +166,12 @@ def finish(x, s: Sample):
     return x * (10 ** ((-1.0 + min(s.gain_db, 0.0)) / 20) / peak)
 
 
-def write_samples(repo, samples, only=None):
+def write_samples(repo, samples, only=None, previous_files=()):
     out = os.path.join(repo, "assets", "samples")
     os.makedirs(out, exist_ok=True)
     wanted = {f"{n}.flac" for n in samples}
     for f in os.listdir(out):
-        if f.endswith(".flac") and f not in wanted:
+        if f in previous_files and f not in wanted:
             os.remove(os.path.join(out, f))
     stats = {}
     for name, s in samples.items():
@@ -191,11 +191,11 @@ def credits_md(samples):
     lines = [
         "# Factory samples: credits and licenses",
         "",
-        "The drum kits of Cadenza's `drum_sampler` use these files. They are shipped with the",
-        "application (next to the binaries) and copied into the user's factory sample folder on",
-        "first use. Each source below is redistributable under the license named; files marked",
+        "The drum kits and the Acoustic and Guitar recordings ship with the application.",
+        "They share a factory sample folder and work offline.",
+        "Sources and redistribution terms are listed below. Files marked",
         "*synthesized* were rendered from scratch for Cadenza and are covered by Cadenza's own",
-        "license. Edits made to source recordings: trimmed, faded, normalized, converted to 48 kHz",
+        "license. Drum recordings were trimmed, faded, normalized, converted to 48 kHz",
         "16-bit FLAC and, where noted in the kit descriptions, pitched, filtered, saturated or",
         "bit-reduced.",
         "",

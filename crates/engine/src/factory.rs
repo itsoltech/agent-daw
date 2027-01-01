@@ -1,12 +1,13 @@
 //! Factory content of the sample-based built-ins, gathered in one folder on first use:
 //! a small kit and a multisample rendered procedurally (the built-in `drum_machine` and
-//! additive synthesis) into WAV files, plus the bundled genre kits (`assets/samples` in
-//! the repository, shipped next to the binaries; see `assets/samples/CREDITS.md` for
-//! sources and licenses) copied in. The factory presets of `sampler` and `drum_sampler`
-//! ([`cadenza_dsp::factory_presets`]) refer to these files by name; [`preset_zones`]
-//! turns them into project zones with absolute paths.
+//! additive synthesis) into WAV files, plus the bundled kits and recorded instruments copied
+//! from `assets/samples` in the repository or `samples` next to the binaries. See
+//! `assets/samples/CREDITS.md` for sources and licenses.
+//!
+//! The `sampler` and `drum_sampler` presets ([`cadenza_dsp::factory_presets`]) refer to
+//! these files by name. [`preset_zones`] turns them into project zones with absolute paths.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -124,7 +125,7 @@ pub struct FactorySample {
 	pub name: String,
 	/// Absolute path, ready for load_sample.
 	pub path: PathBuf,
-	/// "drum" (one-shot hit, with its General MIDI note) or "tonal" (pitched, looped).
+	/// "drum" (one-shot hit, with its General MIDI note) or "tonal" (pitched).
 	pub kind: &'static str,
 	/// GM drum note (drums) or recorded pitch (tonal), MIDI number (60 = C4).
 	pub note: u8,
@@ -252,25 +253,19 @@ fn write_wav(path: &Path, samples: &[f32]) -> Result<(), EngineError> {
 /// (same content version, every file present); returns the folder.
 pub fn ensure_factory_samples() -> Result<PathBuf, EngineError> {
 	let dir = factory_sample_dir();
-	let bundled = bundled_sample_dir();
-	// Copying is checked once per process and folder (sizes of a few hundred files).
-	static SYNCED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
-	let synced = SYNCED
-		.lock()
-		.unwrap_or_else(|p| p.into_inner())
-		.contains(&dir);
-	ensure_in(&dir, if synced { None } else { bundled.as_deref() })?;
-	SYNCED
-		.lock()
-		.unwrap_or_else(|p| p.into_inner())
-		.push(dir.clone());
+	// Serialize installation and check bundled file sizes only once per process and folder.
+	static SYNCED: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+	let mut synced = SYNCED.lock().unwrap_or_else(|p| p.into_inner());
+	if synced.contains(&dir) {
+		ensure_in(&dir, None)?;
+	} else {
+		ensure_in(&dir, bundled_sample_dir().as_deref())?;
+		synced.insert(dir.clone());
+	}
 	Ok(dir)
 }
 
-static GENERATING: Mutex<()> = Mutex::new(());
-
 fn ensure_in(dir: &Path, bundled: Option<&Path>) -> Result<PathBuf, EngineError> {
-	let _guard = GENERATING.lock().unwrap_or_else(|p| p.into_inner());
 	if let Some(bundled) = bundled {
 		std::fs::create_dir_all(dir).map_err(|e| EngineError::WavWrite {
 			path: dir.to_path_buf(),
@@ -302,16 +297,24 @@ fn ensure_in(dir: &Path, bundled: Option<&Path>) -> Result<PathBuf, EngineError>
 }
 
 /// Every factory sample: the synthesized ones (rendered on first use), then the bundled
-/// kit samples that are installed.
+/// kit and instrument samples that are installed.
 pub fn list_factory_samples() -> Result<Vec<FactorySample>, EngineError> {
 	let dir = ensure_factory_samples()?;
 	let synthesized = specs()
 		.into_iter()
 		.map(|(name, kind, note, _)| (name, kind, note));
+	let recordings = cadenza_dsp::factory_presets("sampler")
+		.iter()
+		.flat_map(|p| p.zones)
+		.filter(|z| z.sample.ends_with(".flac"))
+		.map(|z| (z.sample, "tonal", z.root_key));
+	// Kit entries come first so a reused drum (e.g. Reverse Swell FX) keeps its GM note.
+	let mut seen = BTreeSet::new();
 	let bundled = cadenza_dsp::KIT_SAMPLES
 		.iter()
 		.map(|&(name, note)| (name, "drum", note))
-		.filter(|(name, ..)| dir.join(name).is_file());
+		.chain(recordings)
+		.filter(|&(name, ..)| seen.insert(name) && dir.join(name).is_file());
 	Ok(synthesized
 		.chain(bundled)
 		.map(|(name, kind, note)| FactorySample {
@@ -323,13 +326,19 @@ pub fn list_factory_samples() -> Result<Vec<FactorySample>, EngineError> {
 		.collect())
 }
 
-/// The project zones of a factory preset, pointing at the factory samples (rendered on
-/// first use). Empty for presets without zones.
+/// Resolve the entire map before replacing a working instrument. A partial installation
+/// would otherwise leave silent keys or velocity layers with no error until playback.
 pub fn preset_zones(preset: &FactoryPreset) -> Result<Vec<SampleZone>, EngineError> {
 	if preset.zones.is_empty() {
 		return Ok(Vec::new());
 	}
 	let dir = ensure_factory_samples()?;
+	if let Some(missing) = preset.zones.iter().find(|z| !dir.join(z.sample).is_file()) {
+		return Err(EngineError::Device(format!(
+			"Cannot load '{}': factory sample '{}' is missing. Restore the bundled samples folder.",
+			preset.name, missing.sample
+		)));
+	}
 	Ok(preset
 		.zones
 		.iter()
@@ -417,12 +426,12 @@ pub fn preset_modulators(preset: &FactoryPreset) -> Vec<Modulator> {
 
 /// Loads factory `preset` into a new `device`: its params, zones and modulators.
 pub fn apply_preset(device: &mut Device, preset: &FactoryPreset) -> Result<(), EngineError> {
+	device.zones = preset_zones(preset)?;
 	device.params = preset
 		.params
 		.iter()
 		.map(|(k, v)| ((*k).to_owned(), *v))
 		.collect();
-	device.zones = preset_zones(preset)?;
 	device.modulators = preset_modulators(preset);
 	Ok(())
 }

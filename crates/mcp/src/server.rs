@@ -63,7 +63,10 @@ makes the song unique (melody, hook). Clips named `Name [pack/id]` came from the
 tone with `insert_device`/`set_device_params` on a track or the master.\n\
 Samples: the built-in `drum_sampler` (16 GM pads, starts with the factory 'Synth Kit') and \
 `sampler` (multi-zone, starts with 'Sine Pad') play audio files: `list_factory_samples`, \
-`load_sample` (pad or zone), `set_pad`, `set_zone`; their zones show in get_project.\n\
+`load_sample` (pad or zone), `set_pad`, `set_zone`; their zones show in get_project. \
+Use sampler presets from Acoustic (Upright Piano, Chamber Cellos, Tenor Sax) or Guitar \
+(Nylon Guitar, Electric Guitar, Muted Guitar, Electric Bass). For electric guitar add \
+`guitar_amp` after the sampler. Try `wah` before the amp and chorus or delay after it.\n\
 Devices have presets: start an instrument or effect from a factory preset with \
 `preset` in create_track / insert_device (get_device_info lists them by category; the \
 poly_synth ships a genre library: trap 808s, reese and house basses, supersaw leads, \
@@ -845,12 +848,13 @@ impl CadenzaServer {
 
 	#[tool(
 		description = "Lists the factory samples (the bundled genre-kit one-shots: kicks, \
-			snares, claps, hats, 808s, acoustic kit pieces, Latin and African percussion; plus a \
-			synthesized kit and a sine multisample) with absolute paths for load_sample, each \
+			snares, claps, hats, 808s, acoustic kit pieces, Latin and African percussion; recorded \
+			acoustic instruments; synthesized kit and sine pad) with absolute paths for load_sample, each \
 			with its kind (drum with its GM note, or tonal with its recorded pitch), plus the \
-			factory kits built from them by genre (load_preset on a drum_sampler / sampler, or \
+			factory kits and instruments by category (load_preset on a drum_sampler / sampler, or \
 			create_track with preset). Filter with query (words in the file name, e.g. \
-			\"909 clap\", \"conga\") and pad (a drum name or note); limit defaults to 40."
+			\"909 clap\", \"upright piano\") and pad (a drum name or note). Limit defaults to 40. \
+			Pass next_offset as offset to continue."
 	)]
 	fn list_factory_samples(
 		&self,

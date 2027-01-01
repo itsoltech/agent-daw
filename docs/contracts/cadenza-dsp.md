@@ -65,19 +65,24 @@ synthesis + cuts from CC0/CC-BY(-SA)/GPL/WTFPL recordings, `fetch_sources.sh`, `
 `calibrate.py`), design `docs/design/drum-kit-library.md`): 36 genre kits in `KIT_CATEGORIES`
 (House, Techno, Dance, Trap, Hip-Hop, Reggaeton, Latin, Afro, Pop, Funk, Acoustic, Retro) + the two
 synth kits (Retro), from 256 bundled samples `KIT_SAMPLES` (`assets/samples/*.flac` + `CREDITS.md`);
-`PRESET_CATEGORIES` = `SYNTH_CATEGORIES` ++ `KIT_CATEGORIES`. `drum_sampler::pad_layout(notes)`: a
+`PRESET_CATEGORIES` = `SYNTH_CATEGORIES` ++ `KIT_CATEGORIES` ++ [Guitar]. `drum_sampler::pad_layout(notes)`: a
 non-pad GM note holding zones (congas, timbales...) takes over an unused pad (`TAKEOVER` order), used
 by the processor's trigger counters and the editor (`drum_sampler_editor::kit_pads`); `pad_name`
 names every GM note 35-81. `engine/tests/drum_kits.rs`: every sample credited/used/installed, each
 kit's genre groove -16..-10 LUFS momentary (or peak-limited) and <= -1 dBTP; `CADENZA_KIT_AUDITION_DIR
 ... --ignored audition_kits` writes WAVs.
 Other built-ins (`presets/instruments.rs`, `presets/effects.rs`): `drum_machine` 15 (genre
-`KIT_CATEGORIES`), `electric_piano` 13 and every effect (`eq` 16, `compressor` 15, `reverb` 13,
-`delay` 12, `chorus` 11, `saturator` 11, `gain` 11, `pitch_correct` 10, `limiter` 8) uncategorized
-(""); `sampler` 13 in `SYNTH_CATEGORIES` (sine multisample, the 808 kit samples mapped
-chromatically from F1, a reversed crash FX). The dsp test checks every preset (known params in range,
-valid category, unique names, >= 6 per device); `engine/tests/builtin_presets.rs` plays each (effects on
-a keys part): audible and <= -1 dBTP.
+`KIT_CATEGORIES`), `electric_piano` 13. Effects have ungrouped presets and built-in Guitar banks.
+`guitar_amp` uses 4× oversampling and reports 12 samples of fixed latency, including the dry path.
+`wah` uses a manual pedal, a stereo-linked envelope or an LFO with no added latency.
+`sampler` has 13 presets in `SYNTH_CATEGORIES` (sine multisample, the 808 kit samples mapped
+chromatically from F1, a reversed crash FX) plus 16 Acoustic and six Guitar presets
+(`presets/recordings.rs`). These 22 presets use 289 bundled FLACs. Each key maps to the
+nearest recorded root within the preset.
+The piano switches from Soft to Forte at velocity 80/127. Bowed strings and winds use forward loops.
+The dsp test checks every preset (known params in range,
+valid category, unique names, >= 6 per device). `engine/tests/builtin_presets.rs` checks
+audibility and a peak of at most -1 dBTP, including the bundled Acoustic and Guitar presets.
 Wavetables (T35, `util::wavetable`): poly_synth `oscN_wave` 4 = Wavetable (appended choice; defaults
 bit-identical; `wavetable_params_leave_the_classic_waves_bit_identical` checks table/position never touch the other waves) with `oscN_table`
 (Basic sine→tri→saw→square, PWM, Formant vowels, Harmonics sweep, Digital sync/crush) and

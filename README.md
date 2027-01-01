@@ -110,6 +110,14 @@ Poniższy przykład tworzy nowy projekt bez dodatkowych wtyczek. Nuty zapisano j
 
 `master --dry-run` mierzy proponowane ustawienia na kopii. Pomiń `--dry-run`, żeby zastosować wynik spełniający zadany poziom głośności i pułap true peak. W przykładzie eksport zachowuje oryginalny miks. Przy eksporcie końcowym korzystaj z `render` i `export stems` w CLI lub MCP. Natywne okno ma własny mechanizm eksportu Cadenzy, który może pominąć niedostępną wtyczkę.
 
+## Instrumenty akustyczne i gitary
+
+Wszystkie [22 brzmienia samplera](docs/mixer.md#instrumenty-akustyczne) z kategorii **Acoustic** i **Guitar** oraz efekty gitarowe działają od razu offline. Instalator i paczki programu zawierają 289 nagrań w formacie FLAC (około 25 MB). W repozytorium znajdziesz je w `assets/samples`.
+
+Naciśnij **F6** i w zakładce **Devices** wybierz **Acoustic** lub **Guitar**. Znajdziesz tam m.in. pianino, skrzypce, dwa saksofony, gitary i bas. Możesz szukać po polsku. Przeciągnij instrument pod ostatnią ścieżkę, żeby utworzyć nową, albo na ścieżkę MIDI, żeby zmienić jej brzmienie. **F7** otwiera edytor nut.
+
+Na początek wybierz **Electric Guitar** i dodaj na tej samej ścieżce **Effects → Guitar Amp**. Porównaj **Clean Combo** z **British Crunch**. Do rytmicznego grania wstaw **Wah** przed wzmacniaczem. [Gitary i przykładowe ustawienia efektów](docs/mixer.md#gitary-i-efekty-gitarowe).
+
 ## Strojenie wokalu
 
 Zaznacz ścieżkę audio z jednym głosem i wybierz **Track → Vocal Tune…**. To samo polecenie znajdziesz pod prawym przyciskiem myszy na klipie. Otwiera wbudowany efekt **Pitch Correct** dla całej ścieżki. Przy pierwszym użyciu dodaje go na początku łańcucha. Jeśli efekt już istnieje, zachowuje jego ustawienia i stan włączenia.

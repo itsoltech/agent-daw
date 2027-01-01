@@ -4,8 +4,10 @@
 
 mod drum_sampler;
 mod effects;
+mod guitar;
 mod instruments;
 mod poly_synth;
+mod recordings;
 
 pub use drum_sampler::KIT_SAMPLES;
 
@@ -58,8 +60,8 @@ pub const KIT_CATEGORIES: [&str; 12] = [
 	"Retro",
 ];
 
-/// Every preset category, in browsing order: [`SYNTH_CATEGORIES`], then [`KIT_CATEGORIES`].
-pub const PRESET_CATEGORIES: [&str; 24] = [
+/// Browsing order for synth sounds, kits and guitar instruments and effects.
+pub const PRESET_CATEGORIES: [&str; 25] = [
 	"Bass",
 	"808",
 	"Lead",
@@ -84,6 +86,7 @@ pub const PRESET_CATEGORIES: [&str; 24] = [
 	"Funk",
 	"Acoustic",
 	"Retro",
+	"Guitar",
 ];
 
 /// LFO wave of a [`PresetModulator`] (mirrors the model's `LfoShape`).
@@ -206,8 +209,8 @@ impl PresetModulator {
 	}
 }
 
-/// A zone of a factory preset: a file of the factory sample folder (synthesized on first
-/// use by the host) and how it is mapped.
+/// A zone of a factory preset: a file of the factory sample folder (bundled or
+/// synthesized on first use by the host) and how it is mapped.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FactoryZone {
 	/// File name inside the factory sample folder.
@@ -463,6 +466,8 @@ pub fn factory_presets(id: &str) -> &'static [FactoryPreset] {
 		"amp_cab" => effects::AMP_CAB,
 		"multiband_saturator" => effects::MULTIBAND_SATURATOR,
 		"resonant_saturator" => effects::RESONANT_SATURATOR,
+		"guitar_amp" => guitar::AMP,
+		"wah" => guitar::WAH,
 		_ => &[],
 	}
 }
@@ -472,10 +477,11 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn preset_categories_are_the_synth_then_the_kit_categories() {
+	fn preset_categories_follow_browsing_order() {
 		let joined: Vec<&str> = SYNTH_CATEGORIES
 			.iter()
 			.chain(&KIT_CATEGORIES)
+			.chain(&["Guitar"])
 			.copied()
 			.collect();
 		assert_eq!(joined, PRESET_CATEGORIES);
@@ -523,6 +529,6 @@ mod tests {
 			assert_eq!(names.len(), presets.len(), "{}: duplicate names", info.id);
 		}
 		assert!(factory_presets("nope").is_empty());
-		assert_eq!(factory_presets("compressor").len(), 15);
+		assert_eq!(factory_presets("compressor").len(), 16);
 	}
 }

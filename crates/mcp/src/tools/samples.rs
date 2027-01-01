@@ -621,6 +621,9 @@ pub struct ListFactorySamplesOutput {
 	pub samples: Vec<cadenza_engine::factory::FactorySample>,
 	/// How many samples match in all.
 	pub total: usize,
+	/// Pass this offset with the same filters to read the next page.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub next_offset: Option<usize>,
 	/// Ready-made kits / instruments built from them (load_preset on the device), one
 	/// line per device and category: "drum_sampler (House): Deep House Kit, ...".
 	pub presets: Vec<String>,
@@ -628,7 +631,7 @@ pub struct ListFactorySamplesOutput {
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 pub struct ListFactorySamplesArgs {
-	/// Words that must all appear in the file name ("909 kick", "conga", "trap 808").
+	/// Words that must all appear in the file name ("909 kick", "conga", "upright piano").
 	#[serde(default)]
 	pub query: Option<String>,
 	/// Only drum samples made for this pad: a drum name (kick, snare, open_conga...), a
@@ -638,6 +641,9 @@ pub struct ListFactorySamplesArgs {
 	/// Most samples returned (default 40, at most 400).
 	#[serde(default)]
 	pub limit: Option<usize>,
+	/// Skip this many matching samples (default 0).
+	#[serde(default)]
+	pub offset: Option<usize>,
 }
 
 pub fn list_factory_samples(
@@ -661,6 +667,7 @@ pub fn list_factory_samples(
 		.collect();
 	let total = matching.len();
 	let limit = args.limit.unwrap_or(40).clamp(1, 400);
+	let offset = args.offset.unwrap_or(0).min(total);
 	let mut presets = Vec::new();
 	for id in ["drum_sampler", "sampler"] {
 		let all = cadenza_dsp::factory_presets(id);
@@ -688,8 +695,9 @@ pub fn list_factory_samples(
 		folder: cadenza_engine::factory::factory_sample_dir()
 			.display()
 			.to_string(),
-		samples: matching.into_iter().take(limit).collect(),
+		samples: matching.into_iter().skip(offset).take(limit).collect(),
 		total,
+		next_offset: (offset + limit < total).then_some(offset + limit),
 		presets,
 	})
 }

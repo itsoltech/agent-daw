@@ -56,6 +56,28 @@ fn vocal_modes_compensate_parallel_paths_and_reject_latency_automation() {
 }
 
 #[test]
+fn guitar_pedals_at_zero_mix_null_against_the_dry_path() {
+	for (effect, latency) in [("wah", 0), ("guitar_amp", 12)] {
+		for bypass in [false, true] {
+			let mut processed = synth_track("guitar", NOTES, 4.0);
+			let mut pedal = Device::builtin(effect, effect).with_param("mix", 0.0);
+			pedal.bypass = bypass;
+			processed.channel.inserts.push(pedal);
+			let mut dry = synth_track("dry", NOTES, 4.0);
+			dry.channel.inserts.push(inverter());
+			let p = project(vec![processed, dry]);
+			let graph = compile(&p, 48_000, 512).unwrap();
+			assert_eq!(graph.latency_samples(), if bypass { 0 } else { latency });
+			let sum = render_offline(&p, &opts(4.0)).unwrap();
+			assert!(
+				peak(&sum.left).max(peak(&sum.right)) < 1e-5,
+				"{effect}, bypass={bypass}"
+			);
+		}
+	}
+}
+
+#[test]
 fn latent_path_nulls_against_inverted_dry_path() {
 	let mut wet = synth_track("wet", NOTES, 4.0);
 	wet.channel.inserts.push(transparent_limiter());

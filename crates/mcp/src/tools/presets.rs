@@ -159,8 +159,8 @@ pub struct ListPresetsArgs {
 	pub track_id: Option<TrackId>,
 	/// Instrument or insert id from get_project.
 	pub device_id: DeviceId,
-	/// Only this category (built-ins: Bass, 808, Lead, Pluck, Keys, Bell, Pad, Choir,
-	/// Strings, Brass, Arp, FX; plugins: their bank), case-insensitive.
+	/// Only this category (e.g. Guitar or Acoustic for recorded instruments, Bass or
+	/// Keys for synths, House for kits, bank for plugins), case-insensitive.
 	#[serde(default)]
 	pub category: Option<String>,
 	/// Only presets whose name, category or description mention every word (genre,

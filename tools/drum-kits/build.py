@@ -1,5 +1,6 @@
 """Builds the factory kits into the repo: build.py <repo> [--code-only]."""
 import os, sys, json
+from pathlib import Path
 import kitgen
 import samples_synth
 import kits_electronic
@@ -30,9 +31,14 @@ samples = {n: s for n, s in samples.items() if n in used}
 
 kitgen.resolve_gains(kits, samples)
 repo = sys.argv[1]
+# The sampler and drum kits share the installed folder and credits file.
+credits = Path(repo, "assets", "samples", "CREDITS.md")
+previous = credits.read_text(encoding="utf-8") if credits.exists() else ""
+drums, heading, instruments = previous.partition("\n## Acoustic instruments\n")
 if "--code-only" not in sys.argv:
-    stats = kitgen.write_samples(repo, samples)
-open(os.path.join(repo, "assets", "samples", "CREDITS.md"), "w").write(kitgen.credits_md(samples))
+    old_files = {line[2:] for line in drums.splitlines() if line.startswith("- ") and line.endswith(".flac")}
+    stats = kitgen.write_samples(repo, samples, previous_files=old_files)
+credits.write_text(kitgen.credits_md(samples) + heading + instruments, encoding="utf-8")
 print(kitgen.write_rust(repo, kits, samples))
 total = sum(os.path.getsize(os.path.join(repo, "assets", "samples", f)) for f in os.listdir(os.path.join(repo, "assets", "samples")))
 print(f"{len(kits)} kits, {len(samples)} samples, {total/1e6:.1f} MB")

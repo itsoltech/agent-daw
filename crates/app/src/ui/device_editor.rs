@@ -278,6 +278,10 @@ impl DeviceEditorUi {
 				self.instrument.clear();
 				crate::ui::devices::saturator::saturator_body(ui, state, cx);
 			}
+			"guitar_amp" | "wah" => {
+				self.instrument.clear();
+				crate::ui::devices::guitar::body(ui, state, cx);
+			}
 			"gain" => {
 				self.instrument.clear();
 				crate::ui::devices::gain::gain_body(ui, state, cx);

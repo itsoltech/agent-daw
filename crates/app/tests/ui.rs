@@ -8334,6 +8334,43 @@ fn drag_by(h: &mut Harness<'_, CadenzaApp>, from: egui::Pos2, steps: &[egui::Vec
 }
 
 #[test]
+fn guitar_pads_edit_both_axes_in_one_undo_step() {
+	for (id, name, x, y) in [
+		("guitar_amp", "Guitar Amp", "drive", "cabinet"),
+		("wah", "Wah", "position", "resonance"),
+	] {
+		let (a, r) = effect_dock_app("Bass", id, name);
+		let mut h = app_harness(a, vec2(1280.0, 900.0), false);
+		h.run_steps(3);
+		let values = |s: &AppState| [x, y].map(|p| builtin_param(s, r, id, p));
+		let before = values(&h.state().state);
+		let history = h.state().state.document().history_labels().len();
+		// The footer repeats the pad's accessibility hint.
+		let c = h
+			.query_all_by_label_contains("Drag point")
+			.find(|node| node.rect().height() > 50.0)
+			.expect("two-axis control")
+			.rect()
+			.center();
+		drag_by(
+			&mut h,
+			pos2(c.x as f32, c.y as f32),
+			&[vec2(16.0, -6.0), vec2(32.0, -20.0), vec2(58.0, -38.0)],
+		);
+		let s = &h.state().state;
+		assert_eq!(s.document().history_labels().len(), history + 1);
+		let after = values(s);
+		assert!(
+			after[0] > before[0] && after[1] > before[1],
+			"{id}: {after:?}"
+		);
+		h.state_mut().state.undo();
+		h.run_steps(1);
+		assert_eq!(values(&h.state().state), before);
+	}
+}
+
+#[test]
 fn dragging_the_saturator_curve_changes_drive_in_one_undo_step() {
 	let (a, r) = effect_dock_app("Bass", "saturator", "Saturator");
 	let mut h = app_harness(a, vec2(1920.0, 1000.0), false);

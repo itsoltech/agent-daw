@@ -473,6 +473,13 @@ the CLI so the CLI stays free of GPU/windowing deps). egui 0.36 / eframe with th
   player's master tap via `AudioEvent::Ready.master`, silence while stopped, click resets) in
   its sends/output rows and Mono / Dim −20 toggles (`AppState::set_monitor_fx`, monitoring only,
   kept across device reopens).
+- The Devices tab lists 16 sampler presets under Acoustic and six under Guitar. Search matches
+  their names and Polish aliases. Insertion uses the same device command as the plain sampler,
+  with the preset supplied up front for one undo step. All 22 presets use bundled recordings
+  and work offline, including when reopening a project.
+- Guitar Amp and Wah use `ui::devices::guitar` in the dock, floating window and inspector.
+  Their pads adjust Drive/Cabinet and Position/Resonance in one undo step. The Wah display
+  shows available pedal travel in Envelope and LFO modes.
 - Presets: browser Presets list grouped by category (collapsible, search box, loaded one in the
   accent; `load_factory_preset` goes through MCP `load_preset`), editor preset menu one submenu per
   category (`device::preset_groups`: built-in order, plugin banks after); `PresetEntry.category`.

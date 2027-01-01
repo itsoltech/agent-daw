@@ -1,13 +1,13 @@
 //! Catalogue of built-in devices and their factory.
 
 use crate::effects::{
-	amp_cab, chorus, compressor, delay, eq, gain, limiter, multiband_saturator, pitch_correct,
-	rate_reducer, resonant_saturator, reverb, saturator, transient_shaper,
+	amp_cab, chorus, compressor, delay, eq, gain, guitar_amp, limiter, multiband_saturator,
+	pitch_correct, rate_reducer, resonant_saturator, reverb, saturator, transient_shaper, wah,
 };
 use crate::instruments::{drum_machine, drum_sampler, electric_piano, poly_synth, sampler};
 use crate::processor::{DeviceInfo, Processor};
 
-static REGISTRY: [&DeviceInfo; 19] = [
+static REGISTRY: [&DeviceInfo; 21] = [
 	&poly_synth::INFO,
 	&drum_machine::INFO,
 	&electric_piano::INFO,
@@ -27,6 +27,8 @@ static REGISTRY: [&DeviceInfo; 19] = [
 	&amp_cab::INFO,
 	&multiband_saturator::INFO,
 	&resonant_saturator::INFO,
+	&guitar_amp::INFO,
+	&wah::INFO,
 ];
 
 /// Every built-in device, instruments first.
@@ -76,6 +78,8 @@ pub fn create(id: &str) -> Option<Box<dyn Processor>> {
 		"amp_cab" => Box::new(amp_cab::AmpCab::new()),
 		"multiband_saturator" => Box::new(multiband_saturator::MultibandSaturator::new()),
 		"resonant_saturator" => Box::new(resonant_saturator::ResonantSaturator::new()),
+		"guitar_amp" => Box::new(guitar_amp::GuitarAmp::new()),
+		"wah" => Box::new(wah::Wah::new()),
 		_ => return None,
 	})
 }

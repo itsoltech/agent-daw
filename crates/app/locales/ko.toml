@@ -2717,3 +2717,10 @@
 "Print mix to track" = "트랙에 믹스 녹음"
 "Measure album" = "앨범 측정"
 "Compare codecs" = "코덱 비교"
+
+"Treble" = "고음"
+"Manual" = "수동"
+"Envelope" = "엔벌로프"
+"Clean" = "클린"
+"Edge" = "약한 드라이브"
+"Crunch" = "크런치"

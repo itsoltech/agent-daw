@@ -60,8 +60,113 @@ Krótkie identyfikatory katalogowe pobieraj w aktywnej sesji.
 
 Wbudowane instrumenty to `poly_synth`, `drum_machine`, `electric_piano`,
 `sampler` i `drum_sampler`. Efekty to `gain`, `eq`, `compressor`, `limiter`,
-`reverb`, `delay`, `chorus`, `saturator` i `pitch_correct`. Dodaj przed nazwą
+`reverb`, `delay`, `chorus`, `saturator`, `pitch_correct`, `transient_shaper`,
+`rate_reducer`, `amp_cab`, `multiband_saturator`, `resonant_saturator`, `guitar_amp` i `wah`. Dodaj przed nazwą
 `builtin:`. Lista fabrycznych ustawień jest dostępna przez `inspect --presets`.
+
+## Instrumenty akustyczne
+
+W **Browser → Devices → Acoustic** przeciągnij instrument pod ostatnią ścieżkę, aby
+utworzyć nową. Podwójne kliknięcie zastępuje instrument na zaznaczonej ścieżce
+instrumentalnej. Jeśli to Sampler, możesz też zmienić brzmienie w jego menu
+**Preset → Acoustic**. Zmianę cofniesz przez **Ctrl+Z**.
+
+Sampler oferuje 16 brzmień w kategorii **Acoustic** i sześć w kategorii
+**Guitar**. Wszystkie działają offline, podobnie jak [efekty gitarowe](#gitary-i-efekty-gitarowe).
+Przy pierwszym użyciu samplera program kopiuje dołączone nagrania do katalogu
+próbek fabrycznych, z którego korzystają wszystkie projekty.
+
+| Instrument | Nazwa ustawienia w programie i CLI | Zakres nagrań MIDI |
+|---|---|---|
+| Pianino | Upright Piano | 24–103 |
+| Harfa | Concert Harp | 28–101 |
+| Sekcja skrzypiec | Chamber Violins | 55–86 |
+| Sekcja wiolonczel | Chamber Cellos | 36–77 |
+| Skrzypce pizzicato | Pizzicato Violins | 55–86 |
+| Kontrabas pizzicato | Pizzicato Bass | 28–59 |
+| Flet poprzeczny | Concert Flute | 60–93 |
+| Obój | Oboe | 58–89 |
+| Klarnet | Clarinet | 50–82 |
+| Waltornia | French Horn | 36–77 |
+| Trąbka | Solo Trumpet | 57–84 |
+| Saksofon altowy | Alto Sax | 49–80 |
+| Saksofon tenorowy | Tenor Sax | 44–82 |
+| Marimba | Marimba | 41–96 |
+| Ksylofon | Xylophone | 67–108 |
+| Dzwonki orkiestrowe | Glockenspiel | 79–108 |
+
+Sampler dobiera najbliższe nagranie i zmienia jego wysokość. Możesz zagrać
+na całej klawiaturze, ale barwa będzie najbardziej naturalna w podanym
+zakresie (C4 = 60). Na pianinie od velocity 80 usłyszysz nagranie mocniejszego
+uderzenia. Sekcje skrzypiec i wiolonczel oraz instrumenty dęte podtrzymują dźwięk
+do zwolnienia klawisza lub pedału. Przy harfie i pizzicato pozwól nutom
+wybrzmieć, wydłużając je w edytorze MIDI.
+
+W otwartym projekcie możesz dodać pianino i flet z terminala.
+
+```sh
+agent-daw inspect builtin:sampler --presets
+agent-daw track add Pianino --instrument builtin:sampler --preset "Upright Piano"
+agent-daw track add Flet --instrument builtin:sampler --preset "Concert Flute"
+```
+
+## Gitary i efekty gitarowe
+
+W **F6 → Devices → Guitar** znajdziesz sześć brzmień. Możesz też wybrać
+**Preset → Guitar** w samplerze. Wyszukiwarka rozpoznaje m.in. „gitara klasyczna”,
+„gitara tłumiona” i „bas kostką”.
+
+| Instrument | Nazwa ustawienia w programie i CLI | Zakres nagrań MIDI |
+|---|---|---|
+| Gitara klasyczna z nylonowymi strunami | Nylon Guitar | 38–81 |
+| Gitara archtop nagrana mikrofonem | Archtop Guitar | 37–84 |
+| Gitara elektryczna nagrana bez wzmacniacza | Electric Guitar | 36–85 |
+| Gitara elektryczna tłumiona dłonią | Muted Guitar | 40–86 |
+| Bas grany palcami | Electric Bass | 28–73 |
+| Bas grany kostką | Picked Bass | 25–73 |
+
+Przy akordach przesuń początki kolejnych nut o 10–20 ms, aby zasymulować ruch
+kostki. Zmieniaj kierunek uderzenia i siłę poszczególnych nut.
+
+Z **Devices → Effects** przeciągnij efekty na ścieżkę instrumentu lub własnego
+nagrania. Kolejność w tabeli odpowiada kolejności przetwarzania sygnału.
+
+| Brzmienie | Efekty i ustawienia |
+|---|---|
+| Delikatne arpeggia | Compressor — Guitar Picking → Reverb — Guitar Room |
+| Funk | Wah — Funk Envelope → Guitar Amp — Clean Combo → Chorus — Vintage Guitar Chorus |
+| Rockowy riff | Guitar Amp — British Crunch lub Tight Stack |
+| Solo | Guitar Amp — Singing Lead → Delay — Guitar Rhythmic Echoes → Reverb — Guitar Lead Hall |
+| Bas z lekkim przesterem | Guitar Amp — Bass Parallel |
+
+W **Guitar Amp** przeciągnij punkt poziomo, żeby zwiększyć przester (**Drive**),
+lub pionowo, żeby zmienić charakter kolumny (**Cabinet**). Pokrętłem **Master**
+wyrównaj głośność. W **Wah** wybierz **Manual**, aby sterować pedałem przez
+automatyzację **Position**, **Envelope**, aby reagował na siłę uderzenia,
+lub **LFO**, aby poruszał się w stałym tempie.
+
+Poniższy przykład zakłada, że gitara jest pierwszą ścieżką projektu.
+
+```sh
+agent-daw track add Gitara --instrument builtin:sampler --preset "Electric Guitar"
+agent-daw fx add @t1 builtin:wah --preset "Funk Envelope"
+agent-daw fx add @t1 builtin:guitar_amp --preset "Clean Combo"
+agent-daw track add Saksofon --instrument builtin:sampler --preset "Tenor Sax"
+```
+
+### Nagrania i przenoszenie projektu
+
+Na 22 brzmienia samplera składa się [155 nagrań VSCO 2 CE](../assets/samples/CREDITS.md#acoustic-instruments)
+oraz [134 nagrania saksofonów i gitar](../assets/samples/CREDITS.md#saxophones-and-guitars).
+Łączny rozmiar 289 plików FLAC to 25 249 464 bajty. Źródła i licencje znajdziesz
+w pliku `CREDITS.md` w katalogu z próbkami.
+
+Jeśli chcesz dołączyć do projektu kopie użytych próbek fabrycznych, zapisz projekt,
+wykonaj `agent-daw project collect --factory` i ponownie zapisz projekt.
+Następnie [przenieś cały katalog projektu](platforms.md#przenoszenie-utworu).
+Gdy udostępniasz próbki **Muted Guitar**, także w katalogu projektu, zachowaj
+informację o autorze i licencji CC BY 4.0. Geoffrey Waggott zwolnił gotowe
+utwory z tego wymogu.
 
 ## Ścieżki i grupy
 

@@ -2716,3 +2716,10 @@
 "Print mix to track" = "ミックスをトラックに録音"
 "Measure album" = "アルバムを測定"
 "Compare codecs" = "コーデックを比較"
+
+"Treble" = "高音"
+"Manual" = "手動"
+"Envelope" = "エンベロープ"
+"Clean" = "クリーン"
+"Edge" = "軽い歪み"
+"Crunch" = "クランチ"

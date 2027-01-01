@@ -1,6 +1,6 @@
 //! Factory presets of the built-in instruments without a library module of their own.
 
-use super::{FactoryPreset, FactoryZone, SINE_PAD, pad_loop, preset, sampled};
+use super::{FactoryPreset, FactoryZone, SINE_PAD, pad_loop, preset, recordings, sampled};
 
 pub(super) static SAMPLER: &[FactoryPreset] = &[
 	sampled(
@@ -209,6 +209,28 @@ pub(super) static SAMPLER: &[FactoryPreset] = &[
 		&[keyboard("Vintage Crash.flac", 0, 127, 60).reversed()],
 	)
 	.category("FX"),
+	recordings::UPRIGHT_PIANO,
+	recordings::CONCERT_HARP,
+	recordings::CHAMBER_VIOLINS,
+	recordings::CHAMBER_CELLOS,
+	recordings::PIZZICATO_VIOLINS,
+	recordings::PIZZICATO_BASS,
+	recordings::CONCERT_FLUTE,
+	recordings::OBOE,
+	recordings::CLARINET,
+	recordings::FRENCH_HORN,
+	recordings::SOLO_TRUMPET,
+	recordings::MARIMBA,
+	recordings::XYLOPHONE,
+	recordings::GLOCKENSPIEL,
+	recordings::ALTO_SAX,
+	recordings::TENOR_SAX,
+	recordings::NYLON_GUITAR,
+	recordings::ARCHTOP_GUITAR,
+	recordings::ELECTRIC_GUITAR,
+	recordings::MUTED_GUITAR,
+	recordings::ELECTRIC_BASS,
+	recordings::PICKED_BASS,
 ];
 
 /// Pitch of the factory 808 samples (F1).

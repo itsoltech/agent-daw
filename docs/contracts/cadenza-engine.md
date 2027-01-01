@@ -120,14 +120,23 @@ Sample zones: `compile` converts `Device.zones` (or any `uses_samples` device) t
 audio is decoded + resampled to the engine rate through `AudioCache::global()` and shared as
 `Arc` (`samples::CachedSample`, no copy, nothing on the audio thread); a missing/unreadable
 file leaves the zone silent with one warning naming track, device, file and key.
-`engine::factory`: synthesized factory content (drum_machine renders + a looped additive sine
-pad C2-C5, mono 48 kHz WAV) in `$CADENZA_FACTORY_SAMPLES` or
-`$XDG_DATA_HOME/cadenza/samples/factory`, rendered on first use (`ensure_factory_samples`,
-versioned) + the bundled kit samples (`bundled_sample_dir`: `$CADENZA_BUNDLED_SAMPLES`, next to
-the exe `samples/`, `../share/cadenza/samples`, `../Resources/samples`, else repo `assets/samples`;
-must hold `CREDITS.md`; copied once per process, `.part` + rename), `list_factory_samples`, `preset_zones`, `default_content(id)` (a new sampler starts
-with "Sine Pad", a drum_sampler with "Synth Kit"). `auto_zone(path)`/`detect_root`: name, else
-pitch, else C4.
+
+`engine::factory::ensure_factory_samples` prepares one local factory folder on first use
+(`$CADENZA_FACTORY_SAMPLES` or `cadenza/samples/factory` under the OS data directory).
+It renders versioned mono 48 kHz WAVs (drum_machine hits and a looped additive sine pad
+from C2 to C5) and copies the bundled FLACs. The repository and release packages include
+256 kit samples and 289 Acoustic and Guitar recordings (25,249,464 bytes for the latter).
+`bundled_sample_dir` honors `$CADENZA_BUNDLED_SAMPLES`, otherwise looks for `CREDITS.md`
+in `samples/`, `../share/cadenza/samples` and `../Resources/samples` relative to the executable,
+then in the repository's `assets/samples`. The engine checks bundled file sizes once per
+process per factory folder and copies missing or differently sized files via `.part` and rename.
+
+`list_factory_samples` lists Acoustic and Guitar recordings as tonal at the recorded MIDI key.
+Reused kit files retain their drum mapping. `preset_zones` checks for missing zone files before
+replacing the current settings. `default_content(id)` starts a sampler with "Sine Pad" and a
+drum_sampler with "Synth Kit". `auto_zone(path)` and `detect_root` use the file name, then
+pitch detection, then C4 as a fallback.
+
 Freeze / bounce (phase 17, `engine::bounce`): `render_track(project, opts, track, &BounceScope::
 Track | Clips(ids), start, path)` renders a synthetic one-track project (the track at 0 dB,
 centered, no sends/folder/freeze, keys and extra-output buses dropped, its device-param lanes
@@ -178,7 +187,8 @@ Shared session: `cadenza_mcp::SharedSession = Arc<Mutex<Session>>`;
 locks it per call; render/analyze work on a copy). `Session::change_key()` = (epoch bumped by
 `reset`, document revision); `is_clean/mark_clean` track the state last saved/opened
 (`save_project` marks clean).
-MCP sample tools (`tools::samples`): `list_factory_samples { query, pad, limit (40, max 400) }` (+ `total`), `load_sample` (drum pad by name/
+MCP sample tools (`tools::samples`): `list_factory_samples { query, pad, offset, limit (40, max 400) }`
+(+ `total`, `next_offset` when more results remain), `load_sample` (drum pad by name/
 note keeping its settings, `layer`; sampler `zone` / `keys` / auto-map with root detection),
 `set_zone`, `set_pad` (patch fields; a pad on an unrouted extra output gets a route to its own
 track in the same batch); `build_device` fills default content; presets (factory and user) carry

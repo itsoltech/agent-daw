@@ -12,7 +12,7 @@ use cadenza_model::DeviceKind;
 use egui::{CollapsingHeader, Id, RichText, Sense, Ui};
 
 use crate::state::AppState;
-use crate::state::browser::{BrowserItem, Source};
+use crate::state::browser::{BrowserItem, Source, preset_matches};
 use crate::state::dnd::Payload;
 use crate::state::files::{self, FileFilter, FileKind};
 use crate::theme;
@@ -151,8 +151,19 @@ impl BrowserUi {
 			.max_height((ui.available_height() - presets_height).max(80.0))
 			.auto_shrink([false, false])
 			.show(ui, |ui| {
+				let searching = !self.query.trim().is_empty();
 				let groups = [
 					(tr("Instruments"), Source::Builtin, DeviceRole::Instrument),
+					(
+						tr("Acoustic"),
+						Source::Sampler("Acoustic"),
+						DeviceRole::Instrument,
+					),
+					(
+						tr("Guitar"),
+						Source::Sampler("Guitar"),
+						DeviceRole::Instrument,
+					),
 					(tr("Effects"), Source::Builtin, DeviceRole::Effect),
 					(
 						tr("Plugin instruments"),
@@ -166,7 +177,7 @@ impl BrowserUi {
 						.iter()
 						.filter(|i| i.source == source && i.role == role)
 						.collect();
-					if list.is_empty() && source == Source::Plugin {
+					if list.is_empty() {
 						continue;
 					}
 					CollapsingHeader::new(
@@ -174,15 +185,18 @@ impl BrowserUi {
 							.font(theme::semibold(11.5))
 							.color(theme::TEXT_DIM),
 					)
-					.id_salt(title)
-					.default_open(true)
+					// Reveal matches without changing the unfiltered list's fold state.
+					.id_salt((title, searching))
+					.default_open(searching || !matches!(source, Source::Sampler(_)))
 					.show(ui, |ui| {
 						for item in list {
 							item_row(ui, state, item);
 						}
 					});
 				}
-				if !items.iter().any(|i| i.source == Source::Plugin) {
+				if items.is_empty() {
+					ui.label(RichText::new(tr("No matches")).color(theme::TEXT_FAINT));
+				} else if !searching && !items.iter().any(|i| i.source == Source::Plugin) {
 					ui.add_space(6.0);
 					ui.label(
 						RichText::new(tr(
@@ -199,7 +213,7 @@ impl BrowserUi {
 }
 
 fn item_row(ui: &mut Ui, state: &mut AppState, item: &BrowserItem) {
-	let id = Id::new(("browser-item", &item.id));
+	let id = Id::new(("browser-item", &item.id, item.preset_name()));
 	let (badge_fg, badge_bg) = match item.role {
 		DeviceRole::Instrument => (theme::ACCENT_TEXT, theme::ACCENT_DIM),
 		DeviceRole::Effect => (theme::AUTOMATION, theme::AUTOMATION_SOFT),
@@ -377,10 +391,7 @@ fn presets(ui: &mut Ui, state: &mut AppState) {
 	let words: Vec<String> = filter.split_whitespace().map(str::to_lowercase).collect();
 	let shown: Vec<&'static cadenza_dsp::FactoryPreset> = list
 		.iter()
-		.filter(|p| {
-			let text = format!("{} {} {}", p.name, p.category, p.description).to_lowercase();
-			words.iter().all(|w| text.contains(w.as_str()))
-		})
+		.filter(|p| preset_matches(&id, p, &words))
 		.collect();
 	egui::ScrollArea::vertical()
 		.id_salt("presets")
@@ -431,12 +442,7 @@ fn presets(ui: &mut Ui, state: &mut AppState) {
 					state.load_factory_preset(r, preset);
 				}
 			};
-			if shown.iter().all(|p| p.category.is_empty()) {
-				for preset in shown {
-					row(ui, preset);
-				}
-				return;
-			}
+			// A guitar bank can coexist with the effect's original ungrouped presets.
 			for category in cadenza_dsp::PRESET_CATEGORIES {
 				let group: Vec<_> = shown.iter().filter(|p| p.category == category).collect();
 				if group.is_empty() {
@@ -452,6 +458,9 @@ fn presets(ui: &mut Ui, state: &mut AppState) {
 							row(ui, preset);
 						}
 					});
+			}
+			for preset in shown.into_iter().filter(|p| p.category.is_empty()) {
+				row(ui, preset);
 			}
 		});
 }

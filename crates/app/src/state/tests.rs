@@ -185,6 +185,49 @@ fn browser_devices_target_the_selection() {
 }
 
 #[test]
+fn bundled_instruments_replace_and_create_tracks_in_one_undo_step() {
+	factory_samples();
+	let (mut s, keys) = state_with_song();
+	let before = s.project().clone();
+	for preset in cadenza_dsp::factory_presets("sampler")
+		.iter()
+		.filter(|p| matches!(p.category, "Acoustic" | "Guitar"))
+	{
+		let item = s
+			.browser_items()
+			.iter()
+			.find(|i| i.preset_name() == Some(preset.name))
+			.unwrap()
+			.clone();
+		let zones = cadenza_engine::factory::preset_zones(preset).unwrap();
+		assert!(!zones.is_empty());
+		assert_eq!(zones.len(), preset.zones.len());
+		for zone in &zones {
+			assert!(zone.sample.path.is_file(), "{}", zone.sample.path.display());
+		}
+
+		s.selection.select_track(keys);
+		assert!(s.use_device(&item, None));
+		let r = s.selection.device.unwrap();
+		assert_eq!(r.track, Some(keys));
+		assert_eq!(s.device(r).unwrap().builtin_id(), Some("sampler"));
+		assert_eq!(s.device(r).unwrap().zones, zones);
+		assert_eq!(s.preset_status(r).name.as_deref(), Some(preset.name));
+		s.undo();
+		assert_eq!(s.project(), &before);
+
+		let below = DropTarget::Below { at: Tick::ZERO };
+		assert!(s.drop_payload(&Payload::Device(item), below, false));
+		assert_eq!(s.project().tracks.len(), before.tracks.len() + 1);
+		let track = s.project().tracks.last().unwrap();
+		assert_eq!(track.name, preset.name);
+		assert_eq!(track.instrument.as_ref().unwrap().zones, zones);
+		s.undo();
+		assert_eq!(s.project(), &before);
+	}
+}
+
+#[test]
 fn adding_a_device_opens_its_editor_but_loading_a_preset_into_one_does_not() {
 	let (mut s, keys) = state_with_song();
 	let items = s.browser_items().to_vec();
@@ -1526,11 +1569,11 @@ pub(crate) mod ai_chat {
 	}
 }
 
-/// Factory samples rendered once into a temp folder for this test binary.
-pub(crate) fn factory_samples() -> std::path::PathBuf {
-	static DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+/// Render and copy the factory samples once into an empty folder for this test binary.
+pub(crate) fn factory_samples() -> PathBuf {
+	static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 	DIR.get_or_init(|| {
-		let dir = std::env::temp_dir().join(format!("cadenza-app-factory-{}", std::process::id()));
+		let dir = tempfile::tempdir().unwrap().keep();
 		// SAFETY: set once (OnceLock) before the samples are first needed.
 		unsafe { std::env::set_var(cadenza_engine::factory::FACTORY_SAMPLES_ENV, &dir) };
 		cadenza_engine::factory::ensure_factory_samples().unwrap()

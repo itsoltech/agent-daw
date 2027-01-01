@@ -584,28 +584,39 @@ fn lock(session: &std::sync::Mutex<Session>) -> std::sync::MutexGuard<'_, Sessio
 /// `get_device_info` preset lines: described one by one, or grouped by category.
 fn preset_lines(id: &str) -> Vec<String> {
 	let presets = cadenza_dsp::factory_presets(id);
-	if presets.iter().all(|p| p.category.is_empty()) {
-		return presets
-			.iter()
-			.map(|p| format!("{}: {}", p.name, p.description))
-			.collect();
-	}
-	cadenza_dsp::PRESET_CATEGORIES
+	let individual = presets
 		.iter()
-		.filter_map(|c| {
-			let names: Vec<&str> = presets
-				.iter()
-				.filter(|p| p.category == *c)
-				.map(|p| p.name)
-				.collect();
-			(!names.is_empty()).then(|| format!("{c}: {}", names.join(", ")))
-		})
-		.collect()
+		.filter(|p| p.category.is_empty())
+		.map(|p| format!("{}: {}", p.name, p.description));
+	let groups = cadenza_dsp::PRESET_CATEGORIES.iter().filter_map(|c| {
+		let names: Vec<&str> = presets
+			.iter()
+			.filter(|p| p.category == *c)
+			.map(|p| p.name)
+			.collect();
+		(!names.is_empty()).then(|| format!("{c}: {}", names.join(", ")))
+	});
+	individual.chain(groups).collect()
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn new_guitar_banks_preserve_ungrouped_effect_presets() {
+		for id in ["chorus", "delay", "reverb", "compressor", "saturator"] {
+			let lines = preset_lines(id);
+			assert!(lines.iter().any(|line| line.starts_with("Guitar: ")));
+			for p in cadenza_dsp::factory_presets(id) {
+				assert!(
+					lines.iter().any(|line| line.contains(p.name)),
+					"{id}: {}",
+					p.name
+				);
+			}
+		}
+	}
 
 	#[test]
 	fn builtin_listing_is_searchable_and_paged() {

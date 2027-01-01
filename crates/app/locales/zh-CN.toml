@@ -2712,3 +2712,10 @@
 "Print mix to track" = "将混音录入轨道"
 "Measure album" = "测量专辑响度"
 "Compare codecs" = "比较编解码器"
+
+"Treble" = "高音"
+"Manual" = "手动"
+"Envelope" = "包络"
+"Clean" = "清音"
+"Edge" = "微过载"
+"Crunch" = "轻失真"

@@ -34,6 +34,10 @@ Production tools
 Compose
   audio import PATH --at 0                          track add Piano --type midi
   track add Synth --instrument builtin:poly_synth    track add Room --type bus
+  track add Piano --instrument builtin:sampler --preset "Upright Piano"
+  track add Guitar --instrument builtin:sampler --preset "Electric Guitar"
+  fx add @t1 builtin:guitar_amp --preset "British Crunch"
+  inspect builtin:sampler --presets                 list acoustic instruments, guitars and more
   midi clip add @t1 --start 0 --length 4            midi import FILE.mid
   midi notes add @c1 --note 60,0,1,100 --note 67,1,1,92
   midi quantize @c1 --grid 1/16 --strength 0.85     midi notes list @c1

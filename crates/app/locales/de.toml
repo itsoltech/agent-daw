@@ -2716,3 +2716,10 @@
 "Print mix to track" = "Mix auf Spur aufnehmen"
 "Measure album" = "Album messen"
 "Compare codecs" = "Codecs vergleichen"
+
+"Treble" = "Höhen"
+"Manual" = "Manuell"
+"Envelope" = "Hüllkurve"
+"Clean" = "Clean"
+"Edge" = "Angezerrt"
+"Crunch" = "Crunch"

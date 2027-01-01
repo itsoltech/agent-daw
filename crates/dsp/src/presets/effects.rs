@@ -433,6 +433,21 @@ pub(super) static COMPRESSOR: &[FactoryPreset] = &[
 			("mix", 50.0),
 		],
 	),
+	preset(
+		"Guitar Picking",
+		"A 14 ms attack preserves the pick stroke. A 95 Hz high-pass on the detector \
+		 keeps low notes from triggering too much compression.",
+		&[
+			("threshold", -23.0),
+			("ratio", 3.0),
+			("attack", 14.0),
+			("release", 85.0),
+			("knee", 8.0),
+			("makeup", 3.0),
+			("key_hp", 95.0),
+		],
+	)
+	.category("Guitar"),
 ];
 
 pub(super) static REVERB: &[FactoryPreset] = &[
@@ -607,6 +622,37 @@ pub(super) static REVERB: &[FactoryPreset] = &[
 			("mix", 100.0),
 		],
 	),
+	preset(
+		"Guitar Room",
+		"Short, warm room for acoustic picking and muted rhythm guitar. A narrow tail \
+		 keeps the part close.",
+		&[
+			("size", 18.0),
+			("decay", 0.65),
+			("damping", 65.0),
+			("pre_delay", 8.0),
+			("width", 55.0),
+			("low_cut", 180.0),
+			("mix", 14.0),
+		],
+	)
+	.category("Guitar"),
+	preset(
+		"Guitar Lead Hall",
+		"Wide hall for sustained leads and volume swells. Light ducking lets the tail \
+		 rise between phrases.",
+		&[
+			("size", 75.0),
+			("decay", 3.2),
+			("damping", 55.0),
+			("pre_delay", 35.0),
+			("low_cut", 260.0),
+			("mix", 24.0),
+			("duck", 5.0),
+			("duck_release", 280.0),
+		],
+	)
+	.category("Guitar"),
 ];
 
 pub(super) static PITCH_CORRECT: &[FactoryPreset] = &[
@@ -1146,6 +1192,36 @@ pub(super) static DELAY: &[FactoryPreset] = &[
 			("tap2_pan", -0.8),
 		],
 	),
+	preset(
+		"Guitar Tape Slapback",
+		"An 85 ms slap with a faint, darker repeat for tape-style country and rockabilly licks.",
+		&[
+			("sync", 0.0),
+			("time", 85.0),
+			("feedback", 16.0),
+			("high_cut", 2800.0),
+			("low_cut", 200.0),
+			("mix", 18.0),
+		],
+	)
+	.category("Guitar"),
+	preset(
+		"Guitar Rhythmic Echoes",
+		"A straight eighth and a quieter dotted eighth follow each note. Try short, \
+		 muted chords on the beat.",
+		&[
+			("sync", 6.0),
+			("feedback", 20.0),
+			("high_cut", 4600.0),
+			("low_cut", 240.0),
+			("mix", 22.0),
+			("taps", 2.0),
+			("tap_spread", 50.0),
+			("tap2_level", 75.0),
+			("tap2_pan", 0.0),
+		],
+	)
+	.category("Guitar"),
 ];
 
 pub(super) static CHORUS: &[FactoryPreset] = &[
@@ -1282,6 +1358,32 @@ pub(super) static CHORUS: &[FactoryPreset] = &[
 			("mix", 100.0),
 		],
 	),
+	preset(
+		"Wide Clean Guitar",
+		"Slow stereo chorus with a long base delay for spacious clean chords and arpeggios.",
+		&[
+			("rate", 0.35),
+			("depth", 32.0),
+			("delay", 17.0),
+			("feedback", 0.0),
+			("width", 100.0),
+			("mix", 32.0),
+		],
+	)
+	.category("Guitar"),
+	preset(
+		"Vintage Guitar Chorus",
+		"A quicker, narrower sweep with a touch of feedback for vintage funk and pop riffs.",
+		&[
+			("rate", 1.4),
+			("depth", 28.0),
+			("delay", 8.0),
+			("feedback", 12.0),
+			("width", 45.0),
+			("mix", 40.0),
+		],
+	)
+	.category("Guitar"),
 ];
 
 pub(super) static SATURATOR: &[FactoryPreset] = &[
@@ -1381,6 +1483,18 @@ pub(super) static SATURATOR: &[FactoryPreset] = &[
 			("output", -2.0),
 		],
 	),
+	preset(
+		"Guitar Tube Drive",
+		"Tube saturation with a softer top end and some dry pick attack for blues riffs.",
+		&[
+			("drive", 11.0),
+			("mode", 1.0),
+			("tone", -22.0),
+			("mix", 70.0),
+			("output", -1.5),
+		],
+	)
+	.category("Guitar"),
 ];
 
 pub(super) static GAIN: &[FactoryPreset] = &[

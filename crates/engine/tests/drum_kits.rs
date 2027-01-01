@@ -1,5 +1,5 @@
-//! The `drum_sampler` factory kits: every bundled sample is credited, installed and used,
-//! every kit plays a groove of its genre at a level close to the others (browsing kits
+//! Every bundled drum sample is credited, installed and used.
+//! Every kit plays a groove of its genre at a level close to the others (browsing kits
 //! never jumps in loudness) without overs.
 //!
 //! Audition them: `CADENZA_KIT_AUDITION_DIR=dir cargo test -p cadenza-engine --release
@@ -8,13 +8,14 @@
 
 mod common;
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use cadenza_core::Tick;
 use cadenza_dsp::{FactoryPreset, KIT_CATEGORIES, KIT_SAMPLES};
 use cadenza_engine::LevelStats;
-use cadenza_engine::factory::{FACTORY_SAMPLES_ENV, bundled_sample_dir};
+use cadenza_engine::factory::{FACTORY_SAMPLES_ENV, bundled_sample_dir, list_factory_samples};
 use cadenza_model::{Clip, Device, Note, Project, Track, TrackKind};
 use common::*;
 
@@ -144,12 +145,12 @@ fn groove(category: &str) -> Groove {
 	}
 }
 
-/// Points the factory folder at a fresh temporary folder (once per test binary) so the
+/// Points the factory folder at a temporary folder (once per test binary) so the
 /// tests install the bundled samples there, never into the user's data folder.
 fn factory_dir() -> &'static PathBuf {
 	static DIR: OnceLock<PathBuf> = OnceLock::new();
 	DIR.get_or_init(|| {
-		let dir = std::env::temp_dir().join(format!("cadenza-kit-tests-{}", std::process::id()));
+		let dir = tmp_path("drum-kit-library");
 		// SAFETY: set once, before any test reads it (every test goes through here first).
 		unsafe { std::env::set_var(FACTORY_SAMPLES_ENV, &dir) };
 		cadenza_engine::factory::ensure_factory_samples().unwrap();
@@ -245,7 +246,7 @@ fn genre_kits() -> Vec<&'static FactoryPreset> {
 }
 
 #[test]
-fn every_bundled_sample_is_credited_installed_and_used() {
+fn every_bundled_drum_is_credited_installed_and_used() {
 	let dir = factory_dir();
 	let bundled = bundled_sample_dir().expect("assets/samples ships with the repository");
 	let credits = std::fs::read_to_string(bundled.join("CREDITS.md")).unwrap();
@@ -253,22 +254,25 @@ fn every_bundled_sample_is_credited_installed_and_used() {
 		.iter()
 		.flat_map(|p| p.zones.iter().map(|z| z.sample))
 		.collect();
-	let mut on_disk: Vec<String> = std::fs::read_dir(&bundled)
-		.unwrap()
-		.flatten()
-		.map(|e| e.file_name().to_string_lossy().into_owned())
-		.filter(|n| n.ends_with(".flac"))
-		.collect();
-	on_disk.sort();
-	let mut listed: Vec<String> = KIT_SAMPLES.iter().map(|(n, _)| (*n).to_owned()).collect();
-	listed.sort();
-	assert_eq!(on_disk, listed, "assets/samples and KIT_SAMPLES differ");
+	let mut expected = BTreeMap::new();
+	assert_eq!(KIT_SAMPLES.len(), 256);
 	for (name, note) in KIT_SAMPLES {
-		let stem = name.trim_end_matches(".flac");
-		assert!(credits.contains(stem), "{name} is not in CREDITS.md");
 		assert!(used.contains(&name), "{name} is in no kit");
 		assert!((35..=81).contains(&note), "{name}: note {note}");
-		let buf = cadenza_audio_io::decode_file(dir.join(name)).unwrap();
+		assert!(expected.insert(name, note).is_none(), "{name}");
+	}
+
+	for sample in list_factory_samples()
+		.unwrap()
+		.iter()
+		.filter(|s| s.kind == "drum" && s.name.ends_with(".flac"))
+	{
+		let name = sample.name.as_str();
+		assert_eq!(expected.remove(name), Some(sample.note), "{name}");
+		assert_eq!(sample.path, dir.join(name));
+		assert!(bundled.join(name).is_file(), "{name} is not bundled");
+		assert!(credits.contains(name), "{name} is not in CREDITS.md");
+		let buf = cadenza_audio_io::decode_file(&sample.path).unwrap();
 		assert!(buf.peak() > 0.5, "{name}: peak {}", buf.peak());
 		assert!(
 			buf.duration_seconds() < 4.0,
@@ -276,6 +280,7 @@ fn every_bundled_sample_is_credited_installed_and_used() {
 			buf.duration_seconds()
 		);
 	}
+	assert!(expected.is_empty(), "unlisted samples: {expected:?}");
 	for p in kits() {
 		for z in p.zones {
 			assert!(

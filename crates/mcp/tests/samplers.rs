@@ -1,21 +1,22 @@
 //! Sampler tools: factory content, load_sample, set_zone, set_pad, presets with zones and
 //! write_drum_pattern on a drum_sampler, through the same JSON path the AI uses.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::sync::Once;
 
+use cadenza_engine::factory::FACTORY_SAMPLES_ENV;
 use cadenza_mcp::{CadenzaServer, Session};
 use cadenza_model::TrackKind;
 use serde_json::{Value, json};
 
-fn factory_dir() -> PathBuf {
-	static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-	DIR.get_or_init(|| {
-		let dir = std::env::temp_dir().join(format!("cadenza-mcp-factory-{}", std::process::id()));
+/// Let the tools install bundled samples in their own factory folder on first use.
+fn use_test_factory() {
+	static INIT: Once = Once::new();
+	INIT.call_once(|| {
+		let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("mcp-sampler-library");
 		// SAFETY: set once, before any other thread of this test binary reads it.
-		unsafe { std::env::set_var(cadenza_engine::factory::FACTORY_SAMPLES_ENV, &dir) };
-		dir
-	})
-	.clone()
+		unsafe { std::env::set_var(FACTORY_SAMPLES_ENV, &dir) };
+	});
 }
 
 fn write_tone(path: &Path, freq: f64) {
@@ -50,7 +51,7 @@ async fn track(server: &CadenzaServer, device: &str) -> (Value, Value) {
 
 #[tokio::test]
 async fn drum_sampler_starts_with_the_kit_and_pads_are_editable() {
-	factory_dir();
+	use_test_factory();
 	let server = CadenzaServer::with_session(Session::new());
 	let (track_id, _) = track(&server, "drum_sampler").await;
 	let project = call(&server, "get_project", json!({})).await.unwrap();
@@ -184,8 +185,107 @@ async fn drum_sampler_starts_with_the_kit_and_pads_are_editable() {
 }
 
 #[tokio::test]
+async fn bundled_acoustic_instruments_are_searchable_and_loadable() {
+	use_test_factory();
+	let server = CadenzaServer::with_session(Session::new());
+	let preset = "Upright Piano";
+	let page = call(
+		&server,
+		"list_factory_samples",
+		json!({"query":preset, "limit":1}),
+	)
+	.await
+	.unwrap();
+	assert!(page["presets"].to_string().contains(preset));
+	assert_eq!(page["total"], 28);
+	assert_eq!(page["samples"].as_array().unwrap().len(), 1);
+	assert_eq!(page["samples"][0]["kind"], "tonal");
+	assert_eq!(page["next_offset"], 1);
+	let rest = call(
+		&server,
+		"list_factory_samples",
+		json!({"query":preset, "offset":page["next_offset"], "limit":400}),
+	)
+	.await
+	.unwrap();
+	assert_ne!(page["samples"][0]["name"], rest["samples"][0]["name"]);
+	assert_eq!(page["total"], rest["samples"].as_array().unwrap().len() + 1);
+	assert!(rest.get("next_offset").is_none());
+	let track = call(
+		&server,
+		"create_track",
+		json!({"name":"Keys","kind":"instrument","instrument":{"device":"sampler","preset":preset}}),
+	)
+	.await
+	.unwrap();
+	let state = call(&server, "get_project", json!({})).await.unwrap();
+	let zones = state["tracks"][0]["instrument"]["zones"]
+		.as_array()
+		.unwrap();
+	assert_eq!(page["total"], zones.len());
+	let mut listed: Vec<_> = page["samples"]
+		.as_array()
+		.unwrap()
+		.iter()
+		.chain(rest["samples"].as_array().unwrap())
+		.map(|s| s["name"].as_str().unwrap())
+		.collect();
+	let mut loaded: Vec<_> = zones
+		.iter()
+		.map(|z| z["sample"].as_str().unwrap())
+		.collect();
+	listed.sort_unstable();
+	loaded.sort_unstable();
+	assert_eq!(listed, loaded);
+	let presets = call(
+		&server,
+		"list_presets",
+		json!({"track_id":track["track_id"],"device_id":track["instrument_device_id"],"category":"Acoustic","query":"flute"}),
+	)
+	.await
+	.unwrap();
+	assert_eq!(presets["presets"][0]["name"], "Concert Flute");
+}
+
+#[tokio::test]
+async fn sampler_accepts_a_wah_and_amp_chain() {
+	use_test_factory();
+	let server = CadenzaServer::with_session(Session::new());
+	let track = call(
+		&server,
+		"create_track",
+		json!({"name":"Guitar","kind":"instrument","instrument":{"device":"sampler","preset":"Electric Guitar"}}),
+	)
+	.await
+	.unwrap();
+	for (id, preset) in [("wah", "Funk Envelope"), ("guitar_amp", "Clean Combo")] {
+		call(
+			&server,
+			"insert_device",
+			json!({"track_id":track["track_id"],"device":id,"preset":preset}),
+		)
+		.await
+		.unwrap();
+	}
+	let project = call(&server, "get_project", json!({})).await.unwrap();
+	let guitar = &project["tracks"][0];
+	let zones = guitar["instrument"]["zones"].as_array().unwrap();
+	assert!(zones.len() >= 10);
+	assert!(
+		zones
+			.iter()
+			.any(|z| z["sample"] == "Electric Guitar 64.flac")
+	);
+	let inserts = guitar["inserts"].as_array().unwrap();
+	assert_eq!(inserts[0]["kind"], "builtin:wah");
+	assert_eq!(inserts[1]["kind"], "builtin:guitar_amp");
+	assert_eq!(inserts[0]["params"]["mode"], 1.0);
+	assert_eq!(inserts[1]["params"]["drive"], 12.0);
+}
+
+#[tokio::test]
 async fn sampler_auto_maps_zones_and_presets_carry_samples() {
-	factory_dir();
+	use_test_factory();
 	let dir = tempfile::tempdir().unwrap();
 	let mut session = Session::new();
 	session.set_preset_dir(dir.path().join("presets"));

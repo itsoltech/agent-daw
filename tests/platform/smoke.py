@@ -241,6 +241,32 @@ def smoke(binary, work):
     check(len(notes["notes"]) == exported["notes"], notes)
     print("MIDI export and import using a native Unicode path passed")
 
+    # Exercise the actual packaged FLACs, independent of the runner's installed library.
+    factory = work / "First" / "samples" / "factory"
+    os.environ["CADENZA_FACTORY_SAMPLES"] = str(factory)
+    cmd = [binary, "--home", work / "First"]
+    cli("project", "new", "Duo", "--tempo", "120")
+    for track, preset, note in (("@t1", "Electric Guitar", "55,0,0.5,90"),
+                                ("@t2", "Tenor Sax", "62,1,0.75,90")):
+        cli("track", "add", preset, "--instrument", "builtin:sampler", "--preset", preset)
+        cli("midi", "clip", "add", track, "--length", "2", "--note", note)
+    cli("fx", "add", "@t1", "builtin:wah", "--preset", "Funk Envelope")
+    cli("fx", "add", "@t1", "builtin:guitar_amp", "--preset", "Clean Combo")
+    duo = work / "Duo.cdz"
+    cli("project", "save", duo)
+    cli("render", work / "Duo.wav", *flags)
+    duo_pcm = samples(work / "Duo.wav")
+    check(all(max(map(abs, part)) > 0.001 for part in (duo_pcm[:RATE], duo_pcm[RATE:])),
+          "Expected both a guitar and a saxophone")
+    factory.rename(factory.with_name("old"))
+    os.environ["CADENZA_FACTORY_SAMPLES"] = str(work / "Second" / "samples" / "factory")
+    cmd = [binary, "--home", work / "Second"]
+    opened = cli("project", "open", duo)
+    check(not opened["missing"], opened)
+    cli("render", work / "Duo-2.wav", *flags)
+    check(samples(work / "Duo-2.wav") == duo_pcm, "Factory instruments changed after relocation")
+    print("Bundled guitar, Wah, amp and saxophone reproduced offline in a fresh factory folder")
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)

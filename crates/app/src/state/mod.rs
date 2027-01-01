@@ -3001,7 +3001,7 @@ impl AppState {
 		let spec = cadenza_mcp::convert::DeviceSpec {
 			device: item.id.clone(),
 			params: Default::default(),
-			preset: None,
+			preset: item.preset_name().map(str::to_owned),
 		};
 		match cadenza_mcp::convert::build_device(&spec, item.role, catalog.as_deref()) {
 			Ok(d) => Some(d),
@@ -3097,6 +3097,7 @@ impl AppState {
 		let mut d = cadenza_model::Device::builtin(info.id, info.name);
 		if let Err(e) = cadenza_engine::factory::apply_preset(&mut d, preset) {
 			self.notices.error(e.to_string());
+			return false;
 		}
 		let r = DeviceRef {
 			track: Some(track),

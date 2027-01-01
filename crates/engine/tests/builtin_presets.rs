@@ -4,12 +4,11 @@
 
 mod common;
 
-use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::Once;
 
 use cadenza_dsp::FactoryPreset;
 use cadenza_engine::LevelStats;
-use cadenza_engine::factory::{FACTORY_SAMPLES_ENV, apply_preset};
+use cadenza_engine::factory::{FACTORY_SAMPLES_ENV, apply_preset, ensure_factory_samples};
 use cadenza_model::{Clip, Device, Note, Project, Track, TrackKind};
 use common::*;
 
@@ -66,19 +65,20 @@ const LEAD: Phrase = &[
 
 const HIT: Phrase = &[(60, 0.0, 4.0, 1.0)];
 
-fn factory_dir() -> &'static PathBuf {
-	static DIR: OnceLock<PathBuf> = OnceLock::new();
-	DIR.get_or_init(|| {
-		let dir = tmp_path("builtin-preset-samples");
+/// Install the bundled library away from the user's factory folder.
+fn install_samples() {
+	static INSTALL: Once = Once::new();
+	INSTALL.call_once(|| {
 		// SAFETY: set once, before any test reads it (every test goes through here first).
-		unsafe { std::env::set_var(FACTORY_SAMPLES_ENV, &dir) };
-		cadenza_engine::factory::ensure_factory_samples().unwrap()
-	})
+		unsafe { std::env::set_var(FACTORY_SAMPLES_ENV, tmp_path("builtin-preset-library")) };
+		ensure_factory_samples().unwrap();
+	});
 }
 
 fn sampler_phrase(p: &FactoryPreset) -> Phrase {
 	match p.category {
 		"808" | "Bass" => LOW,
+		"Guitar" if p.name.ends_with(" Bass") => LOW,
 		"Lead" => LEAD,
 		"FX" => HIT,
 		_ => KEYS,
@@ -120,7 +120,7 @@ fn check(problems: &mut Vec<String>, label: String, s: &LevelStats) {
 }
 
 fn instrument_presets(id: &str, phrase: fn(&FactoryPreset) -> Phrase) -> Vec<String> {
-	factory_dir();
+	install_samples();
 	let mut problems = Vec::new();
 	for p in cadenza_dsp::factory_presets(id) {
 		let mut device = Device::builtin(id, id);
@@ -149,9 +149,33 @@ fn sampler_presets_sound_without_overs() {
 	assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
+#[test]
+fn upright_piano_switches_recordings_at_velocity_80() {
+	const SOFT: Phrase = &[(60, 0.0, 1.0, 79.0 / 127.0)];
+	const FORTE: Phrase = &[(60, 0.0, 1.0, 80.0 / 127.0)];
+	install_samples();
+	let preset = cadenza_dsp::factory_presets("sampler")
+		.iter()
+		.find(|p| p.name == "Upright Piano")
+		.unwrap();
+	let mut piano = Device::builtin("sampler", preset.name);
+	apply_preset(&mut piano, preset).unwrap();
+	// With velocity gain disabled, only a change of recording should change the audio.
+	let piano = piano.with_param("velocity_sensitivity", 0.0);
+	let play = |phrase| {
+		let track = instrument_track(piano.clone(), phrase);
+		cadenza_engine::render_offline(&project(vec![track]), &opts(1.0)).unwrap()
+	};
+	let soft = play(SOFT);
+	let forte = play(FORTE);
+	assert!(rms(&soft.left) > 0.001 && rms(&forte.left) > 0.001);
+	assert!(max_diff(&soft, &forte) > 0.01);
+}
+
 /// Every effect preset on a keys part peaking around -9 dBTP: sounds and leaves headroom.
 #[test]
 fn effect_presets_sound_without_overs() {
+	install_samples();
 	let mut problems = Vec::new();
 	let effects = cadenza_dsp::registry()
 		.iter()

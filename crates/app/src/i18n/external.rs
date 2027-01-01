@@ -180,6 +180,13 @@ pub const PARAM_NAMES: &[&str] = &[
 	mark("Low Crossover"),
 	mark("High Crossover"),
 	mark("Frequency"),
+	mark("Bass"),
+	mark("Mid"),
+	mark("Treble"),
+	mark("Master"),
+	mark("Position"),
+	mark("Sensitivity"),
+	mark("Resonance"),
 ];
 
 /// `cadenza_dsp::PRESET_CATEGORIES`.
@@ -208,6 +215,7 @@ pub const PRESET_CATEGORIES: &[&str] = &[
 	mark("Funk"),
 	mark("Acoustic"),
 	mark("Retro"),
+	mark("Guitar"),
 ];
 
 /// `cadenza_analysis::roles::Role::name`.
