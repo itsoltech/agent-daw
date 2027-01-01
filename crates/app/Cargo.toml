@@ -34,6 +34,7 @@ cadenza-update.workspace = true
 realfft.workspace = true
 eframe.workspace = true
 egui.workspace = true
+pulldown-cmark = { version = "0.13.6", default-features = false }
 rfd.workspace = true
 tempfile.workspace = true
 serde.workspace = true

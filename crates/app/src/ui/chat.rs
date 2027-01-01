@@ -8,6 +8,7 @@ mod history;
 mod mentions;
 mod models;
 pub(super) mod permission;
+mod table;
 mod tool_label;
 mod work;
 
@@ -1351,20 +1352,54 @@ fn markdown_ui(ui: &mut Ui, text: &str, streaming: bool) {
 			.get(text)
 			.clone()
 	});
-	for (index, block) in blocks.iter().enumerate() {
+	for (index, block) in markdown::visible(&blocks, streaming).iter().enumerate() {
 		match block {
-			Block::Heading(spans) => {
+			Block::Heading(level, spans) => {
 				if index > 0 {
 					ui.add_space(8.0);
 				}
-				prose(ui, job(spans, true), streaming);
+				let size = match level {
+					1 => 17.,
+					2 => 15.5,
+					_ => 14.5,
+				};
+				prose(
+					ui,
+					styled(spans, size, size + 6., true, theme::TEXT),
+					streaming,
+				);
 			}
 			Block::Paragraph(spans) => {
 				if index > 0 {
 					ui.add_space(4.0);
 				}
-				prose(ui, job(spans, false), streaming);
+				prose(ui, job(spans), streaming);
 			}
+			Block::Quote(spans) => {
+				let rect = Frame::new()
+					.inner_margin(Margin {
+						left: 12,
+						..Default::default()
+					})
+					.show(ui, |ui| {
+						prose(
+							ui,
+							styled(spans, BODY_SIZE, LINE_HEIGHT, false, theme::TEXT_DIM),
+							streaming,
+						);
+					})
+					.response
+					.rect;
+				ui.painter().vline(
+					rect.left() + 2.,
+					rect.y_range(),
+					Stroke::new(2., theme::ACCENT_BORDER),
+				);
+			}
+			Block::Rule => {
+				ui.separator();
+			}
+			Block::Table(data) => table::show(ui, index, data),
 			Block::Item {
 				marker,
 				level,
@@ -1379,7 +1414,7 @@ fn markdown_ui(ui: &mut Ui, text: &str, streaming: bool) {
 							.size(BODY_SIZE)
 							.line_height(Some(LINE_HEIGHT)),
 					);
-					prose(ui, job(spans, false), streaming);
+					prose(ui, job(spans), streaming);
 				});
 			}
 			Block::Code(code) => code_block(ui, code),
@@ -1387,31 +1422,35 @@ fn markdown_ui(ui: &mut Ui, text: &str, streaming: bool) {
 	}
 }
 
-fn job(spans: &[Span], heading: bool) -> LayoutJob {
+fn job(spans: &[Span]) -> LayoutJob {
+	styled(spans, BODY_SIZE, LINE_HEIGHT, false, theme::TEXT)
+}
+
+fn styled(spans: &[Span], size: f32, height: f32, strong: bool, color: Color32) -> LayoutJob {
 	let mut job = LayoutJob::default();
-	let size = if heading { 14.5 } else { BODY_SIZE };
 	for span in spans {
 		let font_id = if span.code {
 			theme::mono(size - 1.0)
-		} else if span.bold || heading {
+		} else if span.bold || strong {
 			theme::semibold(size)
 		} else {
 			FontId::proportional(size)
 		};
 		let format = TextFormat {
 			font_id,
-			line_height: Some(LINE_HEIGHT),
-			color: if span.code {
-				theme::AUTOMATION
-			} else {
-				theme::TEXT
-			},
+			line_height: Some(height),
+			color: if span.code { theme::AUTOMATION } else { color },
 			background: if span.code {
 				theme::BG_DEEP
 			} else {
 				Color32::TRANSPARENT
 			},
 			italics: span.italic,
+			strikethrough: if span.strike {
+				Stroke::new(1., color)
+			} else {
+				Stroke::NONE
+			},
 			..TextFormat::default()
 		};
 		job.append(&span.text, 0.0, format);
@@ -1429,7 +1468,7 @@ mod tests {
 		theme::apply(&ctx);
 		ctx.run_ui(Default::default(), |ui| {
 			let line = "Dodaj instrument **Celesta** i oznacz jego start w takcie";
-			let mut prefix = job(&markdown::inline(line), false);
+			let mut prefix = job(&markdown::inline(line));
 			let width = ui.painter().layout_job(prefix.clone()).size().x + 5.0;
 			prefix.append(
 				" 6.",
