@@ -149,6 +149,24 @@ impl AudioNote {
 	pub fn result_pitch(&self) -> f64 {
 		self.pitch.unwrap_or(self.center)
 	}
+
+	/// Position in the editor after timing edits, in file seconds.
+	pub fn output_span(&self) -> (f64, f64) {
+		self.time
+			.map_or((self.start, self.end), |t| (t.start, t.end))
+	}
+
+	/// Inverse of the proportional time split used when separating a note.
+	pub fn source_at(&self, at: f64) -> f64 {
+		let (start, end) = self.output_span();
+		self.start + (at - start) / (end - start) * (self.end - self.start)
+	}
+
+	/// Position of a source-time annotation in the editor after a timing edit.
+	pub fn output_at(&self, at: f64) -> f64 {
+		let (start, end) = self.output_span();
+		start + (at - self.start) / (self.end - self.start) * (end - start)
+	}
 }
 
 impl NoteEdits {

@@ -1477,6 +1477,10 @@ fn menu_bar(ui: &mut Ui, state: &mut AppState) {
 			}
 			ui.separator();
 			let sel = state.selection.track;
+			arrange::vocal_tune_button(ui, state, sel);
+			let clip = sel.and_then(|id| state.note_editor_target(id));
+			arrange::edit_notes_button(ui, state, clip);
+			ui.separator();
 			if ui
 				.add_enabled(sel.is_some(), egui::Button::new(tr("Move Up")))
 				.clicked() && let Some(cmd) =

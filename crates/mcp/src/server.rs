@@ -29,7 +29,7 @@ use crate::player::PlayerHandle;
 use crate::session::{Session, SharedSession};
 use crate::tools::{
 	arrange, audio, clips, compose, controllers, devices, library, midi, mix, modulation, notes,
-	playback, portable, presets, project, render, samples, tracks, tuning,
+	playback, portable, presets, project, render, samples, tracks, tuning, vocal,
 };
 
 const INSTRUCTIONS: &str = "\
@@ -88,6 +88,8 @@ Audio and MIDI files: `import_audio` puts a recording on an Audio track (then \
 Tuning a vocal: `detect_audio_notes`, `analyze_vocal` (scale, the singer's offset, the \
 doubtful notes), `tune_audio_notes` (toward the targets, overrides for your decisions), \
 `edit_audio_notes`, `split_audio_note`/`merge_audio_notes`, `get_audio_notes`. \
+For manual moves of whole notes or part of one note use `move_audio_notes`. \
+For automatic track correction use `set_vocal_tune`. \
 `export_stems` writes per-track/bus stems (and the mixdown) with range, format, \
 normalization and metadata. Project files: `list_missing_files`/`relink_files` fix moved \
 audio, `relink_plugins` resolves moved plugins, `collect_files` copies outside files into the project folder, `pack_project` zips it.\n\n\
@@ -971,6 +973,18 @@ impl CadenzaServer {
 	}
 
 	#[tool(
+		description = "Set automatic Vocal Tune (Pitch Correct) on an audio track. Reuse its \
+			first instance or insert at the start. Style first, then explicit overrides. \
+			Keeps bypass, MIDI routing and automation. For a local melody change use move_audio_notes."
+	)]
+	fn set_vocal_tune(
+		&self,
+		Parameters(args): Parameters<vocal::SetVocalTuneArgs>,
+	) -> Result<Json<vocal::SetVocalTuneOutput>, ErrorData> {
+		Ok(Json(self.run_mut(|s| vocal::set_vocal_tune(s, args))?))
+	}
+
+	#[tool(
 		description = "Detects the notes of a sung or played monophonic audio clip (voice, \
 			lead, bass) for tuning, in one undo step. Again on a clip that has notes, it keeps \
 			the edits, splits and merges of the notes it finds again. sensitivity above 1 \
@@ -1029,6 +1043,20 @@ impl CadenzaServer {
 		Parameters(args): Parameters<tuning::TuneAudioNotesArgs>,
 	) -> Result<Json<tuning::TuneAudioNotesOutput>, ErrorData> {
 		Ok(Json(self.run_mut(|s| tuning::tune_audio_notes(s, args))?))
+	}
+
+	#[tool(
+		description = "Move specific detected audio notes as in the Notes editor. Give note \
+			numbers and notes_version from get_audio_notes. Use an exact pitch, a relative \
+			semitone shift or scale steps. time_ms moves in time. To change only the last \
+			half of note 8 to C4 use notes=[8], from_pct=50, pitch=C4. Cuts and move are \
+			one undo step. Read numbers again after a cut. Leaves track effects alone."
+	)]
+	fn move_audio_notes(
+		&self,
+		Parameters(args): Parameters<tuning::MoveAudioNotesArgs>,
+	) -> Result<Json<tuning::MoveAudioNotesOutput>, ErrorData> {
+		Ok(Json(self.run_mut(|s| tuning::move_audio_notes(s, args))?))
 	}
 
 	#[tool(

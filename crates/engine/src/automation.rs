@@ -112,6 +112,7 @@ pub(crate) enum Unresolved {
 	/// Not in the graph (missing from the project, or bypassed/unsupported).
 	Device,
 	Param(&'static str),
+	Latency,
 	/// Missing, or dropped while compiling (invalid target, feedback loop).
 	Send,
 }
@@ -176,6 +177,9 @@ impl Resolver {
 					.info
 					.param_index(param)
 					.ok_or(Unresolved::Param(entry.info.id))?;
+				if !entry.info.can_automate(param) {
+					return Err(Unresolved::Latency);
+				}
 				AutoTarget::Param {
 					node,
 					slot: entry.slot,
@@ -264,6 +268,9 @@ fn warn(project: &Project, address: &ParamAddress, why: Unresolved, warnings: &m
 				"automation lane '{address}': device '{id}' has no parameter '{param}'; ignored"
 			));
 		}
+		Unresolved::Latency => warnings.push(format!(
+			"automation lane '{address}' changes processing latency and cannot be automated; ignored"
+		)),
 		Unresolved::Send => warnings.push(format!(
 			"automation lane '{address}' targets a send that does not exist or is not connected; ignored"
 		)),

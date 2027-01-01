@@ -8399,6 +8399,100 @@ fn pitch_trace() -> Vec<cadenza_app::state::pitch_correct_editor::PitchPoint> {
 }
 
 #[test]
+fn pitch_correct_from_the_track_menu_changes_style_without_losing_the_song() {
+	let tmp = tempfile::tempdir().unwrap();
+	let wav = synthetic_vocal(tmp.path());
+	let mut state = AppState::headless();
+	state.import_audio(&wav);
+	let vocal = state.project().tracks.last().unwrap();
+	let track = vocal.id;
+	let clip = vocal.clips[0].id;
+	state.selection.click_clip(track, clip, false);
+	for panel in [PanelKind::Inspector, PanelKind::Browser, PanelKind::Mixer] {
+		state.view.panels.set(panel, false);
+	}
+	let dir = std::env::var_os("CADENZA_SCREENSHOT_DIR").map(PathBuf::from);
+	let mut h = app_harness(
+		CadenzaApp::with_state(state),
+		vec2(1360.0, 900.0),
+		dir.is_some(),
+	);
+	h.run_steps(3);
+	for label in ["Track", "Vocal Tune…", "Minor", "Key A", "Live"] {
+		h.get_by_label(label).click();
+		h.run_steps(3);
+	}
+	let s = &mut h.state_mut().state;
+	let r = s.selection.device.unwrap();
+	assert_eq!(
+		s.project().track(track).unwrap().channel.inserts[0].id,
+		r.device
+	);
+	assert_eq!(builtin_param(s, r, "pitch_correct", "retune"), 50.0);
+	s.commit_param(r.track, r.device, "formant", -1.0);
+	let before = s.document().history_labels().len();
+	h.run_steps(2);
+	h.get_by_label("Modern Pop").click();
+	h.run_steps(2);
+	let s = &mut h.state_mut().state;
+	assert_eq!(s.document().history_labels().len(), before + 1);
+	for (param, expected) in [
+		("retune", 15.0),
+		("humanize", 20.0),
+		("formant", -1.0),
+		("live", 1.0),
+		("key", 9.0),
+		("scale", 2.0),
+	] {
+		assert_eq!(builtin_param(s, r, "pitch_correct", param), expected);
+	}
+	s.undo();
+	assert_eq!(builtin_param(s, r, "pitch_correct", "retune"), 50.0);
+	s.redo();
+	assert!(s.open_vocal_tune(track, None));
+	assert_eq!(s.project().track(track).unwrap().channel.inserts.len(), 1);
+	assert_eq!(s.document().history_labels().len(), before + 1);
+	let (mut player, mut dev) = cadenza_engine::Player::virtual_device(48_000, 0);
+	player.load(s.project()).unwrap();
+	player.set_probe(Some(r.device)).unwrap();
+	let probe = player.probe().unwrap();
+	s.attach_probe(Some(probe.clone()));
+	player.play().unwrap();
+	h.hover_at(pos2(800.0, 340.0));
+	let mut block = [0.0; 1600];
+	for frame in 0..300 {
+		dev.process(&mut block, &[]);
+		if let Some(pitch) = probe.reading(cadenza_dsp::readings::PITCH_DETECTED)
+			&& pitch > 0.0
+		{
+			assert!((56.0..66.0).contains(&pitch), "frame {frame}: {pitch}");
+		}
+		if dir.is_some() || frame % 10 == 0 {
+			h.run_steps(1);
+		}
+	}
+	assert!(
+		probe
+			.reading(cadenza_dsp::readings::PITCH_DETECTED)
+			.unwrap() > 0.0
+	);
+	if let Some(dir) = dir {
+		std::fs::create_dir_all(&dir).unwrap();
+		h.render()
+			.unwrap()
+			.save(dir.join("vocal_tune_live.png"))
+			.unwrap();
+		std::fs::copy(&wav, dir.join("vocal.wav")).unwrap();
+	}
+	h.get_by_label("Studio").click();
+	h.run_steps(2);
+	assert_eq!(
+		builtin_param(&h.state().state, r, "pitch_correct", "live"),
+		0.0
+	);
+}
+
+#[test]
 fn the_pitch_correct_scale_and_key_are_one_click_each() {
 	let (mut a, r) = effect_dock_app("Lead", "pitch_correct", "Pitch Correct");
 	a.state.view.panels.set(PanelKind::Mixer, false);
@@ -11005,6 +11099,167 @@ fn synthetic_vocal(dir: &std::path::Path) -> PathBuf {
 }
 
 #[test]
+fn note_editor_drags_the_pressed_vocal_note_to_a_scale_row_in_one_step() {
+	use cadenza_app::state::note_editor as ne;
+	note_renders_dir();
+	let tmp = tempfile::tempdir().unwrap();
+	let wav = synthetic_vocal(tmp.path());
+	let mut state = AppState::headless();
+	state.analysis_cache = Some(tmp.path().join("cache"));
+	state.import_audio(&wav);
+	let clip = state.project().tracks.last().unwrap().clips[0].id;
+	let dir = std::env::var_os("CADENZA_SCREENSHOT_DIR").map(PathBuf::from);
+	let mut h = app_harness(
+		CadenzaApp::with_state(state),
+		vec2(1360.0, 900.0),
+		dir.is_some(),
+	);
+	h.run_steps(3);
+	h.get_by_label("Track").click();
+	h.run_steps(3);
+	h.get_by_label("Edit notes…").click();
+	h.run_steps(3);
+	assert!(
+		h.state()
+			.state
+			.project()
+			.tracks
+			.last()
+			.unwrap()
+			.channel
+			.inserts
+			.is_empty()
+	);
+	let start = std::time::Instant::now();
+	while ne::clip_notes(h.state().state.project(), clip).is_none() {
+		assert!(start.elapsed().as_secs() < 30);
+		std::thread::sleep(std::time::Duration::from_millis(5));
+		h.run_steps(1);
+	}
+	h.run_steps(4);
+	let canvas = h.state().audio_wave().unwrap();
+	let s = &h.state().state;
+	let audio = &s.view.audio;
+	let pitches = &audio.notes;
+	let row = canvas.height() / (pitches.high - pitches.low) as f32;
+	let y = |pitch: f64| canvas.bottom() - (pitch - pitches.low) as f32 * row;
+	let (before, _) = ne::clip_notes(s.project(), clip).unwrap();
+	let n = &before.notes[3];
+	assert_eq!(n.result_pitch().round(), 64.0);
+	let from = pos2(
+		canvas.left() + audio.x_of((n.start + n.end) * 0.5),
+		y(n.result_pitch()),
+	);
+	let to = pos2(from.x, y(67.0));
+	let last = before.notes.last().unwrap();
+	let split = pos2(
+		canvas.left() + audio.x_of((last.start + last.end) * 0.5),
+		y(last.center),
+	);
+	let history = s.document().history_labels().len();
+	// A fast drag can cross several rows before egui recognizes the gesture.
+	h.hover_at(from);
+	h.run_steps(1);
+	h.drag_at(from);
+	h.run_steps(1);
+	h.hover_at(to);
+	h.run_steps(3);
+	assert_eq!(h.state().state.document().history_labels().len(), history);
+	if let Some(dir) = &dir {
+		std::fs::create_dir_all(dir).unwrap();
+		h.render()
+			.unwrap()
+			.save(dir.join("notes_drag.png"))
+			.unwrap();
+	}
+	h.drop_at(to);
+	h.run_steps(3);
+	let s = &h.state().state;
+	let (after, _) = ne::clip_notes(s.project(), clip).unwrap();
+	assert_eq!(after.notes[3].pitch, Some(67.0));
+	assert_eq!(s.document().history_labels().len(), history + 1);
+	let mut expected = before.clone();
+	expected.notes[3].pitch = Some(67.0);
+	expected.notes[3].blend_ms = s.view.audio.notes.blend_ms;
+	assert_eq!(after, expected);
+	// A major second in A minor. Snapping a one-semitone step would stick on G.
+	h.key_press(Key::ArrowUp);
+	h.run_steps(2);
+	assert_eq!(
+		ne::clip_notes(h.state().state.project(), clip)
+			.unwrap()
+			.0
+			.notes[3]
+			.pitch,
+		Some(69.0)
+	);
+	h.state_mut().state.undo();
+	h.state_mut().state.undo();
+	assert_eq!(
+		ne::clip_notes(h.state().state.project(), clip).unwrap().0,
+		before
+	);
+	// Cut a single held syllable in two and retune only the second half.
+	// Leave egui's triple-click interval after the menu click.
+	h.run_steps(38);
+	double_click(&mut h, split);
+	let s = &h.state().state;
+	let (mut cut, _) = ne::clip_notes(s.project(), clip).unwrap();
+	assert_eq!(cut.notes.len(), before.notes.len() + 1);
+	assert_eq!(cut.notes[..7], before.notes[..7]);
+	let tail = cut.notes.last_mut().unwrap();
+	let x = canvas.left() + s.view.audio.x_of((tail.start + tail.end) * 0.5);
+	let pos = |pitch: f64| {
+		pos2(
+			x,
+			canvas.bottom() - (pitch - s.view.audio.notes.low) as f32 * row,
+		)
+	};
+	let (from, to) = (pos(tail.result_pitch()), pos(60.0));
+	tail.pitch = Some(60.0);
+	tail.blend_ms = s.view.audio.notes.blend_ms;
+	drag(&mut h, from, to);
+	assert_eq!(
+		ne::clip_notes(h.state().state.project(), clip).unwrap().0,
+		cut
+	);
+	let s = &h.state().state;
+	let file = ne::clip_notes(s.project(), clip).unwrap().1.file;
+	let analysis = s.note_analyses.get(&file).unwrap();
+	let repeated = cadenza_notes::clip::detect(
+		&analysis,
+		cut.sensitivity,
+		Some(&cut),
+		&mut cadenza_core::AudioNoteId::new,
+	);
+	assert_eq!(repeated, cut);
+	let path = tmp.path().join("Melodia.cdz");
+	assert!(h.state_mut().state.save_as(path.clone()));
+	if let Some(dir) = &dir {
+		std::fs::copy(&path, dir.join("Melodia.cdz")).unwrap();
+		std::fs::copy(&wav, dir.join("Lead vocal.wav")).unwrap();
+		let start = std::time::Instant::now();
+		while h.state().state.note_renders.busy() {
+			assert!(start.elapsed().as_secs() < 30);
+			std::thread::sleep(std::time::Duration::from_millis(10));
+			h.run_steps(1);
+		}
+		h.hover_at(pos2(300.0, 340.0));
+		shot(&mut h, dir, "notes_split");
+		h.set_size(vec2(960.0, 600.0));
+		h.run_steps(3);
+		h.get_all_by_label("Fit")
+			.find(|n| n.rect().top() > 180.0)
+			.unwrap()
+			.click();
+		shot(&mut h, dir, "notes_compact");
+	}
+	let mut opened = AppState::headless();
+	assert!(opened.open(&path));
+	assert_eq!(ne::clip_notes(opened.project(), clip).unwrap().0, cut);
+}
+
+#[test]
 fn note_editor_detects_and_corrects_through_the_ui() {
 	note_renders_dir();
 	let tmp = tempfile::tempdir().unwrap();
@@ -11049,6 +11304,29 @@ fn note_editor_detects_and_corrects_through_the_ui() {
 	assert_eq!(
 		h.state().state.view.audio.mode,
 		cadenza_app::state::note_editor::EditorMode::Waveform
+	);
+	// Copy the note editor's key to a track insert, then return to the same take.
+	h.state_mut().state.view.audio.notes.key = cadenza_app::state::note_editor::KeyChoice::Scale(
+		cadenza_theory::Scale::parse("A minor").unwrap(),
+	);
+	h.get_by_label("Notes").click();
+	h.run_steps(3);
+	h.get_by_label("Use key in Vocal Tune").click();
+	h.run_steps(3);
+	let s = &h.state().state;
+	let tuning = &s.project().tracks.last().unwrap().channel.inserts[0];
+	assert_eq!(tuning.params["key"], 9.0);
+	assert_eq!(tuning.params["scale"], 2.0);
+	h.get_by_label("Edit notes").click();
+	h.run_steps(3);
+	let s = &h.state().state;
+	assert_eq!(s.view.audio.clip, Some(clip));
+	assert!(!s.view.device_editor);
+	assert_eq!(
+		cadenza_app::state::note_editor::clip_notes(s.project(), clip)
+			.unwrap()
+			.0,
+		edits
 	);
 }
 

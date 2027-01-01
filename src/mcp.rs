@@ -232,7 +232,7 @@ impl Studio {
     }
 
     #[tool(
-        description = "Execute one agent-daw command. Start with [\"project\",\"new\",\"Song\",\"--tempo\",\"124\"]. Use existing session across calls. Positions in quarter notes. Use daw_help for commands."
+        description = "Execute one agent-daw command in the persistent session. Start with [\"project\",\"new\",\"Song\",\"--tempo\",\"124\"]. Positions in quarter notes. For vocal clips start with [\"vocal\",\"detect\",\"@c1\"], then analyze, notes, correct, edit, split, merge or move. Pass optional JSON as one more argv string without clip_id. Use daw_help for examples."
     )]
     async fn daw_command(&self, Parameters(cmd): Parameters<Command>) -> CallToolResult {
         let mut argv = Vec::new();
@@ -262,7 +262,7 @@ impl Studio {
     }
 
     #[tool(
-        description = "Apply an ordered batch of project edits as one undo step. An invalid edit rolls back the complete batch."
+        description = "Apply an ordered batch of project edits as one undo step. An invalid edit rolls back the complete batch. Quote JSON in vocal operations, e.g. vocal correct @c1 '{\"key\":\"A minor\"}'."
     )]
     async fn daw_apply(&self, Parameters(batch): Parameters<Batch>) -> CallToolResult {
         let mut argv = vec!["apply".into(), "--atomic".into()];

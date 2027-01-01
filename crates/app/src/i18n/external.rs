@@ -162,6 +162,9 @@ pub const PARAM_NAMES: &[&str] = &[
 	mark("Amount"),
 	mark("Reference"),
 	mark("MIDI"),
+	mark("Tolerance"),
+	mark("Formant"),
+	mark("Live"),
 ];
 
 /// `cadenza_dsp::PRESET_CATEGORIES`.

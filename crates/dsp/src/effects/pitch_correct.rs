@@ -1,5 +1,5 @@
 //! `pitch_correct`: realtime pitch correction to a key and scale (retune speed, humanize,
-//! transpose).
+//! transpose, pitch tolerance and independent formant shift).
 //!
 //! Detection: YIN on a decimated mono copy (about 12 kHz) every 4 ms over 40 ms, refined
 //! on the full-rate signal. Shifting: streaming TD-PSOLA. The output runs `latency`
@@ -7,8 +7,10 @@
 //! on the audio it corrects); consecutive synthesis marks `s_j < s_j+1` (spaced by the
 //! input period / ratio) each read the input around an analysis mark `a_j` (on the
 //! input's period train, the one nearest `s_j`), and the two read heads crossfade
-//! cos² / sin² between the marks. The windows sum to one, so ratio 1 is the input itself,
-//! and the grains keep the spectral envelope (formants) where it was.
+//! cos² / sin² between the marks. The windows sum to one, so a pitch ratio of 1 with
+//! zero formant shift reproduces the input. Changing the read speed inside each
+//! grain moves the spectral envelope independently of the mark spacing.
+//! Live mode uses a shorter, trailing estimate and trades the lowest octave for latency.
 
 use crate::processor::{DeviceInfo, DeviceRole, MidiEvent, ParamInfo, Processor, Transport};
 use crate::util::biquad::{Biquad, BiquadCoeffs};
@@ -23,7 +25,10 @@ const P_AMOUNT: usize = 4;
 const P_TRANSPOSE: usize = 5;
 const P_REFERENCE: usize = 6;
 const P_MIDI: usize = 7;
-const N_PARAMS: usize = 8;
+const P_TOLERANCE: usize = 8;
+const P_FORMANT: usize = 9;
+const P_LIVE: usize = 10;
+const N_PARAMS: usize = 11;
 
 /// Lowest fundamental tracked.
 pub const MIN_HZ: f32 = 50.0;
@@ -32,6 +37,10 @@ pub const MAX_HZ: f32 = 1_100.0;
 const DETECT_RATE: f32 = 12_000.0;
 const WINDOW_S: f32 = 0.04;
 const HOP_S: f32 = 0.004;
+pub const LIVE_MIN_HZ: f32 = 80.0;
+const LIVE_WINDOW_S: f32 = 0.012;
+const LIVE_HOP_S: f32 = 0.002;
+const LIVE_DELAY_S: f32 = 0.008;
 /// Grain spacing while unpitched (consonants, breaths, silence): passed through.
 const UNVOICED_SPACING_S: f64 = 0.005;
 /// Largest shift, semitones (correction + transpose).
@@ -169,13 +178,40 @@ static PARAMS: [ParamInfo; N_PARAMS] = [
 		 1 = the note held (in the singer's octave), else the scale, 2 = only while a note is \
 		 held (no correction between notes).",
 	),
+	ParamInfo::new(
+		"tolerance",
+		"Tolerance",
+		0.0,
+		50.0,
+		0.0,
+		"cents",
+		"Keep small deviations from the target intact. Try 10–15 cents for a natural vocal, 0 for hard tuning.",
+	),
+	ParamInfo::new(
+		"formant",
+		"Formant",
+		-4.0,
+		4.0,
+		0.0,
+		"st",
+		"Shift the vocal resonances independently of pitch. Negative values darken the voice, positive values brighten it.",
+	),
+	ParamInfo::new(
+		"live",
+		"Live",
+		0.0,
+		1.0,
+		0.0,
+		"",
+		"0 = Studio (20 ms, down to 50 Hz), 1 = Live (8 ms, from 80 Hz). Changes latency, so set before recording.",
+	),
 ];
 
 pub static INFO: DeviceInfo = DeviceInfo {
 	id: "pitch_correct",
 	name: "Pitch Correct",
 	role: DeviceRole::Effect,
-	description: "Realtime pitch correction for a solo voice or monophonic instrument (not \
+	description: "Vocal tune / autotune. Realtime pitch correction for a solo voice or monophonic instrument (not \
 		chords): pulls each sung note to the nearest note of a key and scale while it plays, \
 		keeping formants. Put it first on a lead vocal track. For per-note offline tuning use \
 		the audio note tools instead. Recipes - NATURAL: retune 50, humanize 40. MODERN POP: \
@@ -184,9 +220,31 @@ pub static INFO: DeviceInfo = DeviceInfo {
 		nearest notes of that tuning when reference is set to match (448 Hz for +30 c), instead \
 		of flipping between neighbours. With a MIDI input (set_midi_input from the melody's \
 		instrument track) each sung note goes to the note the melody holds, in the singer's \
-		octave. Adds about 20 ms of latency (compensated).",
+		octave. Studio adds about 20 ms of latency, Live about 8 ms (compensated on playback).",
 	params: &PARAMS,
 };
+
+/// Quick styles recall only the correction controls. Unlike loading a complete
+/// preset they preserve the song's scale, tuning, timbre, MIDI and latency mode.
+pub const VOCAL_STYLES: [&str; 5] = ["Gentle", "Natural", "Modern Pop", "Trap Tune", "Hard Tune"];
+
+pub fn vocal_style(name: &str) -> Option<[(&'static str, f32); 4]> {
+	let name = VOCAL_STYLES
+		.iter()
+		.find(|s| s.eq_ignore_ascii_case(name.trim()))?;
+	let preset = crate::factory_presets(INFO.id)
+		.iter()
+		.find(|p| p.name == *name)?;
+	Some([P_RETUNE, P_HUMANIZE, P_AMOUNT, P_TOLERANCE].map(|i| {
+		let p = &PARAMS[i];
+		preset
+			.params
+			.iter()
+			.copied()
+			.find(|(id, _)| *id == p.id)
+			.unwrap_or((p.id, p.default))
+	}))
+}
 
 /// The held key (bit per key in `keys`) nearest to `pitch` once moved to `pitch`'s octave:
 /// a melody an octave or two off still names the notes. `None` when no key is held.
@@ -227,6 +285,37 @@ pub fn nearest_in_scale(pitch: f32, key: u8, mask: u16) -> f32 {
 
 fn allowed(note: f32, key: u8, mask: u16) -> bool {
 	mask & 0xFFF == 0 || mask & (1 << (note as i32 - key as i32).rem_euclid(12)) != 0
+}
+
+/// The first credible YIN minimum. A dominant vocal resonance can produce a
+/// weak early minimum at a multiple of the fundamental. Prefer the first much
+/// deeper dip in that case. Compare *interpolated* depths so rounding high
+/// pitches to the sample grid doesn't make a second period look stronger.
+fn fundamental_lag(c: &[f32], min_lag: usize, threshold: f32) -> Option<f32> {
+	let mut first = None;
+	let mut limit = threshold;
+	for lag in min_lag..c.len() - 1 {
+		let (a, b, next) = (c[lag - 1], c[lag], c[lag + 1]);
+		if b >= threshold || b > a || b > next {
+			continue;
+		}
+		let denom = a - 2.0 * b + next;
+		let shift = if denom > 1e-12 {
+			(0.5 * (a - next) / denom).clamp(-0.5, 0.5)
+		} else {
+			0.0
+		};
+		let depth = b + 0.25 * shift * (next - a);
+		let period = lag as f32 + shift;
+		if depth < limit {
+			if depth < 0.04 || first.is_some() {
+				return Some(period);
+			}
+			first = Some(period);
+			limit = depth * 0.3;
+		}
+	}
+	first
 }
 
 pub struct PitchCorrect {
@@ -273,6 +362,8 @@ pub struct PitchCorrect {
 	s_next: f64,
 	a_cur: f64,
 	a_next: f64,
+	/// Read speed inside this pair of grains. Mark spacing still sets the fundamental.
+	grain_rate: f64,
 }
 
 impl Default for PitchCorrect {
@@ -316,6 +407,7 @@ impl PitchCorrect {
 			s_next: 0.0,
 			a_cur: 0.0,
 			a_next: 0.0,
+			grain_rate: 1.0,
 		};
 		p.prepare(48_000.0, 512);
 		p
@@ -331,8 +423,32 @@ impl PitchCorrect {
 			+ 4
 	}
 
+	pub fn live_latency_for(sample_rate: f32) -> usize {
+		(sample_rate * LIVE_DELAY_S).round() as usize + 4
+	}
+
+	/// Both modes fit in the Studio allocation. The host rebuilds the graph on a
+	/// mode change so parallel paths get the new delay compensation.
+	fn configure_mode(&mut self) {
+		let rate = self.sample_rate / self.factor as f32;
+		let (window, hop, min_hz) = if self.params.flag(P_LIVE) {
+			self.latency = Self::live_latency_for(self.sample_rate);
+			(LIVE_WINDOW_S, LIVE_HOP_S, LIVE_MIN_HZ)
+		} else {
+			self.latency = Self::latency_for(self.sample_rate);
+			(WINDOW_S, HOP_S, MIN_HZ)
+		};
+		self.window = (window * rate) as usize;
+		self.hop = ((hop * rate) as usize).max(1);
+		// A minimum at the lowest note needs one more lag for interpolation.
+		self.max_lag = (rate / min_hz).ceil() as usize + 1;
+		self.reset();
+	}
+
 	fn read(&self, ring: usize, pos: f64) -> f32 {
 		let i = pos.floor();
+		debug_assert!(i + 2.0 < self.write as f64);
+		debug_assert!(i - 1.0 >= (self.write - (self.mask + 1) as u64) as f64);
 		let t = (pos - i) as f32;
 		let i = i as u64 as usize;
 		let r = &self.rings[ring];
@@ -357,6 +473,7 @@ impl PitchCorrect {
 		if !self.voiced {
 			self.s_next = self.s_cur + UNVOICED_SPACING_S * self.sample_rate as f64;
 			self.a_next = self.s_next;
+			self.grain_rate = 1.0;
 			return;
 		}
 		let pa = self.period;
@@ -369,6 +486,15 @@ impl PitchCorrect {
 			a -= pa;
 		}
 		self.a_next = a;
+		// Resample about the two marks, with a constant slope per interval. Both
+		// heads have linear displacement relative to t, so the endpoint bounds
+		// guarantee that neither can read unwritten samples, even on a deep shift.
+		// At the shared mark the new speed starts at the same sample as the old one.
+		let span = self.s_next - self.s_cur;
+		let faster = (ahead - (self.a_cur - self.s_cur)).max(0.0) / span;
+		let slower = (ahead - (self.a_next - self.s_next)).max(0.0) / span;
+		let rate = 2f64.powf(f64::from(self.params.get(P_FORMANT)) / 12.0);
+		self.grain_rate = rate.clamp(1.0 - slower, 1.0 + faster);
 	}
 
 	fn push_detection(&mut self, mono: f32) {
@@ -397,18 +523,22 @@ impl PitchCorrect {
 		let (w, max_lag) = (self.window, self.max_lag);
 		let len = w + max_lag;
 		let start = self.dec_write - len as u64;
-		for (i, slot) in self.frame.iter_mut().enumerate() {
+		for (i, slot) in self.frame[..len].iter_mut().enumerate() {
 			*slot = self.decimated[(start + i as u64) as usize & self.dec_mask];
 		}
-		let x = &self.frame;
+		let x = &self.frame[..len];
 		let tail = &x[max_lag..];
 		let rms = (tail.iter().map(|v| v * v).sum::<f32>() / w as f32).sqrt();
 		let mut period = None;
 		if 20.0 * rms.max(1e-9).log10() > GATE_DB {
+			let live = self.params.flag(P_LIVE);
 			let mut running = 0.0;
 			self.cmnd[0] = 1.0;
 			for lag in 1..=max_lag {
 				let mut d = 0.0;
+				// In Live mode pin each comparison to the newest samples, as in
+				// full-rate refinement, so a change of syllable is heard promptly.
+				let x = if live { &x[max_lag - lag..] } else { x };
 				for i in 0..w {
 					let e = x[i] - x[i + lag];
 					d += e * e;
@@ -421,19 +551,14 @@ impl PitchCorrect {
 				};
 			}
 			let threshold = if self.voiced { VOICED_KEEP } else { VOICED_ON };
-			let c = &self.cmnd;
-			if let Some(mut lag) = (self.min_lag..max_lag).find(|&l| c[l] < threshold) {
-				while lag + 1 < max_lag && c[lag + 1] < c[lag] {
-					lag += 1;
+			if let Some(lag) = fundamental_lag(&self.cmnd[..=max_lag], self.min_lag, threshold) {
+				let estimate = self.refine(lag * self.factor as f32);
+				let min_hz = if live { LIVE_MIN_HZ } else { MIN_HZ };
+				// Allow for rounding in the fractional-period estimate at the cutoff.
+				let hz = self.sample_rate / estimate as f32;
+				if hz >= min_hz - 0.02 && hz <= MAX_HZ + 0.02 {
+					period = Some(estimate);
 				}
-				let (a, b, cc) = (c[lag - 1], c[lag], c[lag + 1]);
-				let denom = a - 2.0 * b + cc;
-				let shift = if denom.abs() > 1e-12 {
-					(0.5 * (a - cc) / denom).clamp(-1.0, 1.0)
-				} else {
-					0.0
-				};
-				period = Some(self.refine((lag as f32 + shift) * self.factor as f32));
 			}
 		}
 		self.track(period);
@@ -529,7 +654,15 @@ impl PitchCorrect {
 		let correction = if target.is_nan() {
 			0.0
 		} else {
-			amount * (target - self.anchor)
+			let delta = target - self.anchor;
+			let tolerance = self.params.get(P_TOLERANCE) * 0.01;
+			// A soft knee avoids a jump when vibrato crosses the tolerance boundary.
+			if tolerance == 0.0 {
+				amount * delta
+			} else {
+				let x = ((delta.abs() - tolerance) / tolerance.min(0.15)).clamp(0.0, 1.0);
+				amount * delta * x * x * (3.0 - 2.0 * x)
+			}
 		};
 		let desired = (correction + transpose).clamp(-MAX_SHIFT, MAX_SHIFT);
 		if starting {
@@ -556,7 +689,6 @@ impl Processor for PitchCorrect {
 	fn prepare(&mut self, sample_rate: f32, _max_block: usize) {
 		let sr = sample_rate.max(8_000.0);
 		self.sample_rate = sr;
-		self.latency = Self::latency_for(sr);
 		let size = ((sr * 0.15) as usize).next_power_of_two();
 		self.mask = size - 1;
 		for r in &mut self.rings {
@@ -565,24 +697,27 @@ impl Processor for PitchCorrect {
 		self.factor = ((sr / DETECT_RATE).round() as usize).max(1);
 		let rate = sr / self.factor as f32;
 		self.lowpass = BiquadCoeffs::lowpass(0.25 * rate, std::f32::consts::FRAC_1_SQRT_2, sr);
-		self.hop = ((HOP_S * rate) as usize).max(1);
-		self.window = (WINDOW_S * rate) as usize;
-		self.max_lag = (rate / MIN_HZ).ceil() as usize;
-		self.min_lag = ((rate / MAX_HZ).floor() as usize).max(2);
-		let dec = (self.window + self.max_lag + 1).next_power_of_two();
+		let window = (WINDOW_S * rate) as usize;
+		let max_lag = (rate / MIN_HZ).ceil() as usize + 1;
+		self.min_lag = ((rate / MAX_HZ).round() as usize).max(2);
+		let dec = (window + max_lag + 1).next_power_of_two();
 		self.decimated = vec![0.0; dec];
 		self.dec_mask = dec - 1;
-		self.frame = vec![0.0; self.window + self.max_lag];
-		self.cmnd = vec![1.0; self.max_lag + 2];
-		self.reset();
+		self.frame = vec![0.0; window + max_lag];
+		self.cmnd = vec![1.0; max_lag + 2];
+		self.configure_mode();
 	}
 
 	fn set_param(&mut self, index: usize, value: f32) {
+		let live = self.params.flag(P_LIVE);
 		let Some(v) = self.params.set(&INFO, index, value) else {
 			return;
 		};
-		if matches!(index, P_KEY | P_SCALE | P_TRANSPOSE) && v.fract() != 0.0 {
+		if matches!(index, P_KEY | P_SCALE | P_TRANSPOSE | P_LIVE) && v.fract() != 0.0 {
 			self.params.set(&INFO, index, v.round());
+		}
+		if live != self.params.flag(P_LIVE) {
+			self.configure_mode();
 		}
 	}
 
@@ -623,8 +758,8 @@ impl Processor for PitchCorrect {
 			let frac = ((t - self.s_cur) / (self.s_next - self.s_cur)) as f32;
 			let fade = (0.5 * PI * frac).cos();
 			let (wa, wb) = (fade * fade, 1.0 - fade * fade);
-			let pa = self.a_cur + (t - self.s_cur);
-			let pb = self.a_next + (t - self.s_next);
+			let pa = self.a_cur + (t - self.s_cur) * self.grain_rate;
+			let pb = self.a_next + (t - self.s_next) * self.grain_rate;
 			*l = wa * self.read(0, pa) + wb * self.read(0, pb);
 			*r = wa * self.read(1, pa) + wb * self.read(1, pb);
 		}
@@ -653,6 +788,7 @@ impl Processor for PitchCorrect {
 		self.s_next = t;
 		self.a_cur = t;
 		self.a_next = t;
+		self.grain_rate = 1.0;
 	}
 
 	fn latency(&self) -> u32 {
@@ -802,6 +938,165 @@ mod tests {
 			57.0,
 			"A minor pentatonic"
 		);
+	}
+
+	#[test]
+	fn vocal_styles_preserve_the_other_controls() {
+		for name in VOCAL_STYLES {
+			let style = vocal_style(name).unwrap();
+			assert_eq!(
+				style.map(|p| p.0),
+				["retune", "humanize", "amount", "tolerance"]
+			);
+		}
+		assert_eq!(vocal_style(" hard tune ").unwrap()[0].1, 0.0);
+		assert_eq!(vocal_style("Octave Down"), None);
+	}
+
+	#[test]
+	fn tolerance_keeps_small_deviations_but_still_corrects_flat_and_sharp_notes() {
+		for (sung, expected) in [(56.92, 56.92), (57.08, 57.08), (56.6, 57.0), (57.4, 57.0)] {
+			let mut p = device(&[(P_TOLERANCE, 15.0), (P_RETUNE, 0.0)]);
+			let out = run(&mut p, &voice(0.6, |_| sung));
+			let got = pitch_of(&out, 0.25, 0.55);
+			assert!((got - expected).abs() < 0.02, "{sung} -> {got}");
+		}
+	}
+
+	#[test]
+	fn live_mode_reduces_delay_and_tracks_solo_notes() {
+		let mut p = device(&[(P_LIVE, 1.0), (P_RETUNE, 0.0)]);
+		assert_eq!(p.latency(), 388);
+		for note in [40.3, 48.4, 57.3, 69.25, 80.4] {
+			p.reset();
+			let out = run(&mut p, &voice(0.6, |_| note));
+			let got = pitch_of(&out, 0.2, 0.55);
+			assert!((got - note.round()).abs() < 0.04, "{note} -> {got}");
+		}
+		// Below the live range the 65 Hz note should pass through unshifted.
+		p.set_param(P_TRANSPOSE, 5.0);
+		let out = run(&mut p, &voice(0.6, |_| 36.0));
+		assert!((pitch_of(&out, 0.2, 0.55) - 36.0).abs() < 0.04);
+		p.set_param(P_LIVE, 0.0);
+		assert_eq!(p.latency(), 964);
+		let out = run(&mut p, &voice(0.6, |_| 36.0));
+		assert!((pitch_of(&out, 0.2, 0.55) - 41.0).abs() < 0.04);
+	}
+
+	#[test]
+	fn both_modes_follow_their_lowest_note() {
+		for (mode, hz) in [(0.0, MIN_HZ), (1.0, LIVE_MIN_HZ)] {
+			let mut p = device(&[(P_LIVE, mode)]);
+			for sr in [44_100.0, SR, 96_000.0] {
+				p.prepare(sr, 512);
+				let signal: Vec<_> = (0..sr as usize / 2)
+					.map(|i| (std::f32::consts::TAU * hz * i as f32 / sr).sin() * 0.25)
+					.collect();
+				for (i, chunk) in signal.chunks(512).enumerate() {
+					run(&mut p, chunk);
+					if i > 20 {
+						assert!(
+							p.voiced && (sr / p.period as f32 - hz).abs() < 0.05,
+							"{hz} Hz, {sr} Hz sample rate, block {i}"
+						);
+					}
+				}
+			}
+		}
+	}
+
+	#[test]
+	fn a_strong_third_harmonic_does_not_take_over_the_melody() {
+		let vowel: Vec<_> = (0..32_000)
+			.map(|i| {
+				let t = std::f32::consts::TAU * 243.0 * i as f32 / SR;
+				0.19 * t.sin() + 0.09 * (2.0 * t).sin() + 0.54 * (3.0 * t).sin()
+			})
+			.collect();
+		for mode in [0.0, 1.0] {
+			let mut p = device(&[(P_LIVE, mode), (P_RETUNE, 0.0)]);
+			run(&mut p, &voice(0.2, |_| 60.0));
+			run(&mut p, &vowel);
+			assert!((p.detected - 58.72).abs() < 0.04, "detected {}", p.detected);
+			assert_eq!(p.target, 59.0);
+		}
+	}
+
+	#[test]
+	fn formant_moves_the_resonance_independently_of_the_note() {
+		// A 120 Hz vowel with its strongest resonance at 1200 Hz (harmonic 10).
+		let phase = std::f32::consts::TAU * 120.0 / SR;
+		let vowel: Vec<_> = (0..32_000)
+			.map(|i| {
+				let t = i as f32 * phase;
+				0.32 * t.sin() + 0.16 * (2.0 * t).sin() + 0.44 * (10.0 * t).sin()
+			})
+			.collect();
+		for (shift, expected) in [(-4.0, 8), (0.0, 10), (3.0, 12)] {
+			let mut p = device(&[(P_AMOUNT, 0.0), (P_FORMANT, shift)]);
+			let out = run(&mut p, &vowel);
+			let part = &out[12_000..28_000];
+			let energy = |h: &i32| {
+				let (mut a, mut b) = (0.0, 0.0);
+				for (i, &v) in part.iter().enumerate() {
+					let (s, c) = (phase * i as f32 * *h as f32).sin_cos();
+					a += v * s;
+					b += v * c;
+				}
+				a * a + b * b
+			};
+			let peak = (6..=15)
+				.max_by(|a, b| energy(a).total_cmp(&energy(b)))
+				.unwrap();
+			assert_eq!(peak, expected, "formant {shift} st");
+			// A dominant high partial can fool another YIN estimate. Check the
+			// actual 120 Hz component and periodicity over all 40 cycles instead.
+			assert!(energy(&1).sqrt() / part.len() as f32 > 0.08);
+			let residue = part[400..]
+				.iter()
+				.zip(part)
+				.map(|(a, b)| (a - b).abs())
+				.fold(0.0, f32::max);
+			assert!(
+				residue < 0.005,
+				"formant {shift} st, period error {residue}"
+			);
+		}
+	}
+
+	#[test]
+	fn extreme_shifts_keep_both_read_heads_in_the_ring_and_leave_noise_alone() {
+		for sr in [8_000.0, 44_100.0, SR, 96_000.0] {
+			for mode in [0.0, 1.0] {
+				let mut p = device(&[(P_LIVE, mode), (P_RETUNE, 0.0)]);
+				p.prepare(sr, 512);
+				let mut rng = crate::util::Rng::new(54);
+				let tone_hz = if mode == 1.0 { 81.0 } else { 51.0 };
+				let signal: Vec<_> = (0..sr as usize)
+					.map(|i| {
+						if i < sr as usize / 2 {
+							0.25 * (std::f32::consts::TAU * i as f32 * tone_hz / sr).sin()
+						} else {
+							rng.bipolar() * 0.2
+						}
+					})
+					.collect();
+				for shift in [-4.0, 4.0] {
+					p.reset();
+					p.set_param(P_FORMANT, shift);
+					p.set_param(P_TRANSPOSE, -12.0);
+					let out = run(&mut p, &signal);
+					assert!(out.iter().all(|v| v.is_finite() && v.abs() < 0.5));
+					let from = 3 * sr as usize / 4;
+					assert!(
+						out[from + p.latency..]
+							.iter()
+							.zip(&signal[from..])
+							.all(|(a, b)| (a - b).abs() < 1e-5)
+					);
+				}
+			}
+		}
 	}
 
 	#[test]

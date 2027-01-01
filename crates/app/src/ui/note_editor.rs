@@ -43,6 +43,7 @@ enum Axis {
 enum Gesture {
 	/// Notes being dragged with the tool (Main: axis chosen after a few pixels).
 	Notes {
+		grabbed: AudioNoteId,
 		ids: BTreeSet<AudioNoteId>,
 		axis: Option<Axis>,
 	},
@@ -161,20 +162,41 @@ impl NoteEditorUi {
 			return;
 		}
 		let tool = state.view.audio.notes.tool;
-		for t in NoteTool::ALL {
-			let label = format!("{} {}", t.glyph(), tr_str(t.label()));
-			if super::arrange::toolbar_chip(
-				ui,
-				tool == t,
-				&label,
-				Some(t.key()),
-				theme::BG_WIDGET,
-				theme::TEXT,
-			)
-			.on_hover_text(tr_str(t.tip()))
-			.clicked()
-			{
-				state.view.audio.notes.tool = t;
+		let width = ui.available_width();
+		let label = |t: NoteTool| format!("{} {}", t.glyph(), tr_str(t.label()));
+		if width < 890.0 {
+			egui::ComboBox::from_id_salt("audio-note-tool")
+				.width(100.0)
+				.truncate()
+				.selected_text(label(tool))
+				.show_ui(ui, |ui| {
+					for t in NoteTool::ALL {
+						if ui
+							.selectable_label(tool == t, format!("{}   {}", label(t), t.key()))
+							.on_hover_text(tr_str(t.tip()))
+							.clicked()
+						{
+							state.view.audio.notes.tool = t;
+						}
+					}
+				})
+				.response
+				.on_hover_text(tr_str(tool.tip()));
+		} else {
+			for t in NoteTool::ALL {
+				if super::arrange::toolbar_chip(
+					ui,
+					tool == t,
+					&label(t),
+					(width >= 1020.0).then(|| t.key()),
+					theme::BG_WIDGET,
+					theme::TEXT,
+				)
+				.on_hover_text(tr_str(t.tip()))
+				.clicked()
+				{
+					state.view.audio.notes.tool = t;
+				}
 			}
 		}
 		super::arrange::toolbar_divider(ui);
@@ -198,7 +220,9 @@ impl NoteEditorUi {
 		if let Some(e) = &edits {
 			key_combo(ui, state, e);
 		}
-		if let Some(e) = &edits {
+		if let Some(e) = &edits
+			&& ui.available_width() >= 510.0
+		{
 			let s = e.summary();
 			ui.label(
 				RichText::new(format!(
@@ -218,15 +242,16 @@ impl NoteEditorUi {
 			);
 		}
 		if state.note_renders.rendering() == Some(r.clip.id) {
-			ui.spinner();
-			ui.label(
-				RichText::new(tr("rendering…"))
-					.font(theme::small())
-					.color(theme::TEXT_FAINT),
-			)
-			.on_hover_text(tr(
+			ui.spinner().on_hover_text(tr(
 				"The edited sound is being rendered; playback uses it as soon as it is ready",
 			));
+			if ui.available_width() >= 360.0 {
+				ui.label(
+					RichText::new(tr("rendering…"))
+						.font(theme::small())
+						.color(theme::TEXT_FAINT),
+				);
+			}
 		}
 		let chords = state.view.audio.notes.chords;
 		if super::arrange::toolbar_chip(
@@ -375,6 +400,38 @@ impl NoteEditorUi {
 			band(layout.ruler, 90);
 		}
 		let preview = self.preview(ui, state, &v, &edits, key.as_ref());
+		// In a group, show the target of the note under the original press.
+		let guide = self.drag.as_ref().and_then(|d| {
+			let Gesture::Notes {
+				grabbed,
+				axis: Some(Axis::Pitch),
+				..
+			} = &d.gesture
+			else {
+				return None;
+			};
+			let (_, target, _) = preview.iter().find(|(id, _, _)| id == grabbed)?;
+			let original = edits.note(*grabbed)?.result_pitch();
+			Some((original, *target, d.press.x))
+		});
+		if let Some((_, target, _)) = guide {
+			let y = v.y(target.round());
+			let row =
+				Rect::from_center_size(pos2(canvas.center().x, y), vec2(canvas.width(), v.row()));
+			p.rect_filled(row, 0.0, theme::ACCENT.gamma_multiply(0.18));
+			let keys = ui.painter_at(layout.keys);
+			let key = Rect::from_x_y_ranges(layout.keys.x_range(), row.y_range());
+			keys.rect_filled(key, 0.0, theme::ACCENT_TEXT);
+			if v.row() >= 11.0 {
+				keys.text(
+					key.center(),
+					Align2::CENTER_CENTER,
+					cadenza_theory::format_pitch(target.round() as u8, false),
+					theme::mono_medium(11.0),
+					theme::TEXT_ON_ACCENT,
+				);
+			}
+		}
 		self.paint_notes(ui, state, &v, &edits, analysis.as_deref(), &preview);
 		self.interact(ui, state, &v, &edits, key.as_ref());
 		// Playhead.
@@ -386,6 +443,9 @@ impl NoteEditorUi {
 				layout.ruler.top()..=canvas.bottom(),
 				Stroke::new(1.5, theme::PLAYHEAD),
 			);
+		}
+		if let Some((original, target, x)) = guide {
+			pitch_readout(&p, &v, original, target, x);
 		}
 		if state.note_analyses.loading(&r.file) {
 			status(ui, canvas, tr("analyzing the pitch…"));
@@ -426,7 +486,7 @@ impl NoteEditorUi {
 			state.seek_track(tick, r.track);
 		}
 		if resp.drag_started_by(PointerButton::Primary)
-			&& let Some(pos) = resp.interact_pointer_pos()
+			&& let Some(pos) = ui.input(|i| i.pointer.press_origin())
 		{
 			self.range_press = Some(at(state, pos.x));
 		}
@@ -591,7 +651,7 @@ impl NoteEditorUi {
 		let Some(d) = &self.drag else {
 			return Vec::new();
 		};
-		let Gesture::Notes { ids, axis } = &d.gesture else {
+		let Gesture::Notes { ids, axis, .. } = &d.gesture else {
 			return Vec::new();
 		};
 		let Some(pos) = ui.ctx().pointer_latest_pos() else {
@@ -695,7 +755,7 @@ impl NoteEditorUi {
 				color
 			};
 			// The sung position, when the note was retuned or moved.
-			if n.is_edited() && ((n.center - pitch).abs() > 0.02 || (a - n.start).abs() > 1e-3) {
+			if (n.center - pitch).abs() > 0.02 || (a - n.start).abs() > 1e-3 {
 				let ghost = Rect::from_x_y_ranges(
 					v.x(n.start)..=v.x(n.end),
 					(v.y(n.center) - row * 0.35)..=(v.y(n.center) + row * 0.35),
@@ -703,7 +763,10 @@ impl NoteEditorUi {
 				p.rect_stroke(
 					ghost,
 					CornerRadius::same(3),
-					Stroke::new(1.0, color.gamma_multiply(0.45)),
+					Stroke::new(
+						1.0,
+						color.gamma_multiply(if moved.is_some() { 0.9 } else { 0.45 }),
+					),
 					StrokeKind::Inside,
 				);
 			}
@@ -767,7 +830,7 @@ impl NoteEditorUi {
 					StrokeKind::Outside,
 				);
 			}
-			if row >= 13.0 && x1 - x0 > 34.0 {
+			if row >= 13.0 && x1 - x0 > 34.0 && moved.is_none() {
 				let name =
 					cadenza_theory::format_pitch(pitch.round().clamp(0.0, 127.0) as u8, false);
 				let cents = ((pitch - pitch.round()) * 100.0).round();
@@ -861,12 +924,13 @@ impl NoteEditorUi {
 		let tool = state.view.audio.notes.tool;
 		let hover = resp.hover_pos();
 		let hit = |pos: Pos2| ne::note_at(edits, v.s(pos.x), v.pitch(pos.y), 0.6);
+		let split_at = |id, x| edits.note(id).map(|n| ne::source_time(n, v.s(x)));
 		let flag_hit = |pos: Pos2| -> Option<(AudioNoteId, f64)> {
 			edits.notes.iter().find_map(|n| {
 				n.flags.iter().find_map(|f| match f {
 					AudioNoteFlag::MaybeTwoNotes { at, .. } => {
 						let (x, y) = (
-							v.x(*at),
+							v.x(n.output_at(*at)),
 							v.y(n.result_pitch()) + (v.row() * 0.46).max(3.0) + 8.0,
 						);
 						(pos.distance(pos2(x, y)) < 9.0).then_some((n.id, *at))
@@ -896,8 +960,10 @@ impl NoteEditorUi {
 			}
 		}
 		let mods = ui.input(|i| i.modifiers);
+		// With click_and_drag the cursor may already be several pitch rows
+		// away when egui recognizes a drag. Always grab the original note.
 		if resp.drag_started_by(PointerButton::Primary)
-			&& let Some(press) = resp.interact_pointer_pos()
+			&& let Some(press) = ui.input(|i| i.pointer.press_origin())
 		{
 			let gesture = match hit(press) {
 				Some(id) if tool != NoteTool::Separation => {
@@ -909,6 +975,7 @@ impl NoteEditorUi {
 						sel.insert(id);
 					}
 					Gesture::Notes {
+						grabbed: id,
 						ids: sel.clone(),
 						axis: (tool != NoteTool::Main).then_some(Axis::Pitch),
 					}
@@ -956,6 +1023,7 @@ impl NoteEditorUi {
 			if let Gesture::Notes {
 				ids,
 				axis: Some(Axis::Pitch),
+				..
 			} = &d.gesture
 				&& tool == NoteTool::Main
 			{
@@ -988,7 +1056,7 @@ impl NoteEditorUi {
 					}
 					sel.extend(found);
 				}
-				Gesture::Notes { ids, axis } if d.moved => {
+				Gesture::Notes { ids, axis, .. } if d.moved => {
 					let semis = f64::from((d.press.y - pos.y) / v.row());
 					match (tool, axis) {
 						(NoteTool::Main, Some(Axis::Pitch)) => {
@@ -1030,7 +1098,9 @@ impl NoteEditorUi {
 			} else {
 				match (hit(pos), tool) {
 					(Some(id), NoteTool::Separation) => {
-						state.split_audio_note(clip, id, v.s(pos.x));
+						if let Some(at) = split_at(id, pos.x) {
+							state.split_audio_note(clip, id, at);
+						}
 					}
 					(Some(id), _) => {
 						let sel = &mut state.view.audio.notes.selection;
@@ -1041,6 +1111,12 @@ impl NoteEditorUi {
 						} else {
 							sel.clear();
 							sel.insert(id);
+						}
+						if tool == NoteTool::Main
+							&& !mods.shift && !mods.command
+							&& !resp.double_clicked()
+						{
+							state.audition_notes(clip, edits, &BTreeSet::from([id]));
 						}
 					}
 					(None, _) => state.view.audio.notes.selection.clear(),
@@ -1057,7 +1133,9 @@ impl NoteEditorUi {
 					state.merge_audio_notes(clip, first);
 				}
 				(NoteTool::Main, None, Some(id)) => {
-					state.split_audio_note(clip, id, s);
+					if let Some(at) = split_at(id, pos.x) {
+						state.split_audio_note(clip, id, at);
+					}
 				}
 				(NoteTool::Separation, None, _) => {}
 				(_, _, Some(id)) => {
@@ -1196,6 +1274,16 @@ impl NoteEditorUi {
 					let ms = state.view.audio.notes.blend_ms;
 					state.note_edit(Ok(ne::set_blend(clip, edits, &sel, ms)));
 				}
+				if let Some((track, _)) = state.project().find_clip(clip)
+					&& track.freeze.is_none()
+					&& let Some(key) = state.view.audio.notes.scale(edits)
+					&& crate::state::pitch_correct_editor::scale_params(key).is_some()
+					&& ui.button(tr("Use key in Vocal Tune"))
+						.on_hover_text(tr("Copy this key and scale to Pitch Correct on the whole track. Keeps individual note edits."))
+						.clicked()
+				{
+					state.open_vocal_tune(track.id, Some(key));
+				}
 				if ui
 					.add_enabled(!state.ai.busy(), egui::Button::new(tr("Tune with AI")))
 					.on_hover_text(tr(
@@ -1322,6 +1410,10 @@ impl NoteEditorUi {
 			state.view.audio.notes.selection = edits.notes.iter().map(|n| n.id).collect();
 		}
 		if pressed(egui::Modifiers::NONE, egui::Key::Escape) {
+			if self.drag.take().is_some() {
+				self.heard = None;
+				return;
+			}
 			state.view.audio.notes.selection.clear();
 		}
 		let sel = state.view.audio.notes.selection.clone();
@@ -1330,15 +1422,19 @@ impl NoteEditorUi {
 		}
 		let key = state.view.audio.notes.scale(&edits);
 		let snap = state.view.audio.notes.snap.then_some(key.as_ref());
-		for (m, k, d) in [
-			(egui::Modifiers::NONE, egui::Key::ArrowUp, 1.0),
-			(egui::Modifiers::NONE, egui::Key::ArrowDown, -1.0),
-			(egui::Modifiers::SHIFT, egui::Key::ArrowUp, 12.0),
-			(egui::Modifiers::SHIFT, egui::Key::ArrowDown, -12.0),
-		] {
-			if pressed(m, k) {
+		for (k, direction) in [(egui::Key::ArrowUp, 1), (egui::Key::ArrowDown, -1)] {
+			let cmd = if pressed(egui::Modifiers::SHIFT, k) {
 				let blend = state.view.audio.notes.blend_ms;
-				state.note_edit(Ok(ne::move_pitch(clip, &edits, &sel, d, snap, blend)));
+				ne::move_pitch(clip, &edits, &sel, f64::from(direction * 12), snap, blend)
+			} else if pressed(egui::Modifiers::NONE, k) {
+				ne::step_pitch(clip, &edits, &state.view.audio.notes, direction)
+			} else {
+				continue;
+			};
+			if state.note_edit(Ok(cmd))
+				&& let Some((edited, _)) = ne::clip_notes(state.project(), clip)
+			{
+				state.audition_notes(clip, &edited, &sel);
 			}
 		}
 		if pressed(egui::Modifiers::NONE, egui::Key::Delete)
@@ -1353,6 +1449,37 @@ impl NoteEditorUi {
 fn snap_choice(ui: &Ui, state: &AppState, key: Option<&Scale>) -> Option<Option<Scale>> {
 	let alt = ui.input(|i| i.modifiers.alt);
 	(state.view.audio.notes.snap != alt).then(|| key.cloned())
+}
+
+fn pitch_readout(p: &egui::Painter, v: &View, original: f64, target: f64, x: f32) {
+	let pitch = crate::state::pitch_correct_editor::pitch_text;
+	let label = format!(
+		"{}  →  {}  ({:+.0} c)",
+		pitch(original as f32),
+		pitch(target as f32),
+		(target - original) * 100.0
+	);
+	let text = p.layout_no_wrap(label, theme::mono_medium(12.0), theme::TEXT);
+	let size = text.size() + vec2(18.0, 10.0);
+	let above = v.y(target) - v.row() * 0.5 - size.y - 7.0;
+	let top = if above < v.canvas.top() + 3.0 {
+		v.y(target) + v.row() * 0.5 + 7.0
+	} else {
+		above
+	};
+	let bounds = v.canvas.shrink(3.0);
+	let origin = pos2(x - size.x * 0.5, top)
+		.min(bounds.max - size)
+		.max(bounds.min);
+	let rect = Rect::from_min_size(origin, size);
+	p.rect_filled(rect, 5.0, theme::BG_DEEP);
+	p.rect_stroke(
+		rect,
+		5.0,
+		Stroke::new(1.0, theme::ACCENT),
+		StrokeKind::Inside,
+	);
+	p.galley(rect.min + vec2(9.0, 5.0), text, theme::TEXT);
 }
 
 fn loudest(a: &cadenza_notes::analysis::Analysis) -> f64 {
@@ -1573,7 +1700,8 @@ fn key_combo(ui: &mut Ui, state: &mut AppState, edits: &NoteEdits) {
 		KeyChoice::Scale(s) => scale_label(s),
 	};
 	egui::ComboBox::from_id_salt("note-key")
-		.width(170.0)
+		.width((ui.available_width() - 285.0).clamp(110.0, 214.0))
+		.truncate()
 		.selected_text(current)
 		.show_ui(ui, |ui| {
 			let v = &mut state.view.audio.notes;

@@ -69,7 +69,7 @@ pub fn default_range(project: &Project, target: &ParamAddress) -> Option<(f32, f
 			let d = project.device(target.track, *device)?;
 			let info = cadenza_dsp::device_info(d.builtin_id()?)?;
 			let p = info.params.iter().find(|p| p.id == param)?;
-			Some((p.min, p.max))
+			info.can_automate(param).then_some((p.min, p.max))
 		}
 	}
 }

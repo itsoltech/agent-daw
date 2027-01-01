@@ -88,21 +88,23 @@ fn plugin_unit(device: &PluginDescriptor, p: &PluginParam) -> &'static str {
 
 pub(super) fn parameters(device: DeviceRef<'_>) -> impl Iterator<Item = Param<'_>> {
     let (builtins, plugins) = match device {
-        DeviceRef::Builtin(b) => (b.params, None),
-        DeviceRef::Plugin(p) => (&[][..], Some(p)),
+        DeviceRef::Builtin(b) => (Some(b), None),
+        DeviceRef::Plugin(p) => (None, Some(p)),
     };
     builtins
-        .iter()
-        .map(|p| Param {
-            id: p.id,
-            name: p.name,
-            module: "",
-            min: p.min,
-            max: p.max,
-            default: p.default,
-            unit: if p.unit.is_empty() { "plain" } else { p.unit },
-            automatable: true,
-            stepped: false,
+        .into_iter()
+        .flat_map(|d| {
+            d.params.iter().map(move |p| Param {
+                id: p.id,
+                name: p.name,
+                module: "",
+                min: p.min,
+                max: p.max,
+                default: p.default,
+                unit: if p.unit.is_empty() { "plain" } else { p.unit },
+                automatable: d.can_automate(p.id),
+                stepped: false,
+            })
         })
         .chain(plugins.into_iter().flat_map(|d| {
             d.params.iter().map(move |p| Param {
@@ -273,10 +275,16 @@ pub(super) fn edit(
     )
 }
 
-fn automation_control(ctx: &mut Context, target: &str, key: &str) -> Result<Control> {
+fn automation_control(
+    ctx: &mut Context,
+    target: &str,
+    key: &str,
+    writing: bool,
+) -> Result<Control> {
     if ctx.refs.device(target).is_ok() {
         let (track, device) = locate(ctx, target)?;
-        return device_control(ctx, track, device.id, key, true);
+        // Old projects may have lanes on controls that can no longer be automated.
+        return device_control(ctx, track, device.id, key, writing);
     }
     let track = channel(ctx, target)?;
     let (target, unit) = match key {
@@ -359,7 +367,7 @@ pub(super) fn automation(ctx: &mut Context, action: &str, a: &Args) -> Result<Va
     }
     let target = a.pos(0)?;
     let key = a.pos(1)?;
-    let control = automation_control(ctx, target, key)?;
+    let control = automation_control(ctx, target, key, action == "set")?;
     let points = a
         .all("--point")
         .into_iter()

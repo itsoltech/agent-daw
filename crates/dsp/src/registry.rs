@@ -36,7 +36,10 @@ pub fn device_info(id: &str) -> Option<&'static DeviceInfo> {
 /// Whether changing this built-in param changes the device's `latency()`: hosts
 /// must recompile (PDC) instead of sending the value live.
 pub fn param_changes_latency(device: &str, param: &str) -> bool {
-	matches!((device, param), ("limiter", "oversample"))
+	matches!(
+		(device, param),
+		("limiter", "oversample") | ("pitch_correct", "live")
+	)
 }
 
 /// Whether the built-in effect `device` uses MIDI notes fed to it (a MIDI input from

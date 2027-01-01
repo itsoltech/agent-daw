@@ -990,10 +990,18 @@ impl Graph {
 
 	/// Sets parameter `index` of the device `device` (instrument or insert, any track or
 	/// the master) without recompiling; plain value, the device smooths and clamps it.
-	/// Realtime safe. Returns false when the graph has no such device (e.g. bypassed).
+	/// Realtime safe. Returns false for absent devices and structural parameters.
 	pub fn set_device_param(&mut self, device: DeviceId, index: usize, value: f32) -> bool {
 		match self.device_mut(device) {
 			Some(d) => {
+				let info = d.processor.info();
+				if info
+					.params
+					.get(index)
+					.is_some_and(|p| !info.can_automate(p.id))
+				{
+					return false;
+				}
 				d.set_param(index, value);
 				true
 			}

@@ -13,26 +13,27 @@ use crate::segment::{NoteFlag, SegmentOptions, Segmentation, SegmentedNote, Sibi
 
 /// A boundary closer than this to a user merge is the merged one, seconds.
 const MERGE_TOLERANCE: f64 = 0.03;
+const MIN_PART: f64 = 0.02;
+
+fn as_segment(n: &AudioNote) -> SegmentedNote {
+	SegmentedNote {
+		onset: n.start,
+		offset: n.end,
+		core_start: n.core_start,
+		core_end: n.core_end,
+		center: n.center,
+		drift: 0.0,
+		vibrato: None,
+		confidence: f64::from(n.confidence),
+		flags: Vec::new(),
+	}
+}
 
 /// The stored notes as a segmentation (drift and vibrato are not stored: the resynthesis
 /// measures them on the frames).
 pub fn to_segmentation(e: &NoteEdits) -> Segmentation {
 	Segmentation {
-		notes: e
-			.notes
-			.iter()
-			.map(|n| SegmentedNote {
-				onset: n.start,
-				offset: n.end,
-				core_start: n.core_start,
-				core_end: n.core_end,
-				center: n.center,
-				drift: 0.0,
-				vibrato: None,
-				confidence: f64::from(n.confidence),
-				flags: Vec::new(),
-			})
-			.collect(),
+		notes: e.notes.iter().map(as_segment).collect(),
 		sibilants: e
 			.sibilants
 			.iter()
@@ -104,7 +105,9 @@ pub fn detect(
 		sensitivity: f64::from(sensitivity),
 		..SegmentOptions::default()
 	};
-	let mut seg = segment(analysis, &opts, &splits);
+	// Detect vibrato across the whole phrase. Cutting a voiced run before
+	// detection can turn individual vibrato cycles into extra notes.
+	let mut seg = segment(analysis, &opts, &[]);
 	for &m in &merges {
 		if let Some(i) = (1..seg.notes.len()).find(|&i| {
 			(seg.notes[i - 1].offset - m).abs() < MERGE_TOLERANCE
@@ -113,6 +116,15 @@ pub fn detect(
 			let b = seg.notes.remove(i);
 			let a = &mut seg.notes[i - 1];
 			join(analysis, a, &b, &opts);
+		}
+	}
+	// Replay manual cuts after joins, before matching ids and edits.
+	for &at in &splits {
+		let i = seg.notes.partition_point(|n| n.offset <= at);
+		if let Some(left) = seg.notes.get_mut(i)
+			&& let Some(right) = separate(analysis, left, at, &opts)
+		{
+			seg.notes.insert(i + 1, right);
 		}
 	}
 	let mut taken = vec![false; previous.map_or(0, |p| p.notes.len())];
@@ -181,6 +193,49 @@ fn join(analysis: &Analysis, a: &mut SegmentedNote, b: &SegmentedNote, opts: &Se
 	a.confidence = a.confidence.min(b.confidence);
 }
 
+/// Keep both outer boundaries and measure the two new centers independently.
+fn separate(
+	analysis: &Analysis,
+	left: &mut SegmentedNote,
+	at: f64,
+	opts: &SegmentOptions,
+) -> Option<SegmentedNote> {
+	if !(at > left.onset + MIN_PART && at < left.offset - MIN_PART) {
+		return None;
+	}
+	let mut right = left.clone();
+	left.offset = at;
+	right.onset = at;
+	for half in [left, &mut right] {
+		half.core_start = half.core_start.max(half.onset);
+		half.core_end = half.core_end.min(half.offset);
+		if half.core_end <= half.core_start {
+			// A user may deliberately separate the attack or release.
+			half.core_start = half.onset;
+			half.core_end = half.offset;
+		}
+		half.center =
+			center_over(analysis, half.core_start, half.core_end, opts).unwrap_or(half.center);
+		half.flags.clear();
+	}
+	Some(right)
+}
+
+/// Keep the applied interval when a boundary changes the measured center.
+fn reshaped(n: &AudioNote, part: &SegmentedNote, id: AudioNoteId) -> AudioNote {
+	AudioNote {
+		pitch: n
+			.pitch
+			.map(|p| (part.center + (p - n.center)).clamp(0.0, 127.0)),
+		drift: n.drift,
+		modulation: n.modulation,
+		formant_cents: n.formant_cents,
+		gain_db: n.gain_db,
+		blend_ms: n.blend_ms,
+		..stored(part, id)
+	}
+}
+
 /// Splits note `id` at `at` seconds (a user separation, kept by later re-detections).
 pub fn split(
 	analysis: &Analysis,
@@ -189,31 +244,49 @@ pub fn split(
 	at: f64,
 	new_id: &mut dyn FnMut() -> AudioNoteId,
 ) -> Result<NoteEdits, NotesError> {
-	let n = edits
-		.note(id)
+	let i = edits
+		.notes
+		.iter()
+		.position(|n| n.id == id)
 		.ok_or_else(|| NotesError::Edit(format!("note {id} is not in the clip")))?;
-	if !(at > n.start + 0.02 && at < n.end - 0.02) {
+	let n = &edits.notes[i];
+	let mut left = as_segment(n);
+	let Some(right) = separate(analysis, &mut left, at, &SegmentOptions::default()) else {
 		return Err(NotesError::Edit(format!(
 			"split at {at:.3} s is not inside the note ({:.3}..{:.3} s, at least 20 ms from \
 			 its ends)",
 			n.start, n.end
 		)));
+	};
+	let mut left = reshaped(n, &left, n.id);
+	let mut right = reshaped(n, &right, new_id());
+	if let Some(t) = n.time {
+		let cut = t.start + (t.end - t.start) * ((at - n.start) / (n.end - n.start));
+		left.time = Some(NoteSpan {
+			start: t.start,
+			end: cut,
+		});
+		right.time = Some(NoteSpan {
+			start: cut,
+			end: t.end,
+		});
 	}
-	let mut previous = edits.clone();
-	previous
-		.user_merges
-		.retain(|m| !(n.start..=n.end).contains(m));
-	previous.user_splits.push(at);
-	previous.user_splits.sort_by(f64::total_cmp);
-	Ok(detect(analysis, edits.sensitivity, Some(&previous), new_id))
+	let mut out = edits.clone();
+	out.notes[i] = left;
+	out.notes.insert(i + 1, right);
+	out.user_splits.push(at);
+	out.user_splits.sort_by(f64::total_cmp);
+	out.user_splits.dedup();
+	Ok(out)
 }
 
-/// Joins note `id` with the note right after it (a user merge, kept by re-detections).
+/// Joins note `id` with the note right after it. Keep the left note's settings
+/// and the pair's outer timing. The operation never changes other notes.
 pub fn merge_with_next(
 	analysis: &Analysis,
 	edits: &NoteEdits,
 	id: AudioNoteId,
-	new_id: &mut dyn FnMut() -> AudioNoteId,
+	_new_id: &mut dyn FnMut() -> AudioNoteId,
 ) -> Result<NoteEdits, NotesError> {
 	let i = edits
 		.notes
@@ -232,13 +305,35 @@ pub fn merge_with_next(
 		)));
 	}
 	let boundary = 0.5 * (a.end + b.start);
-	let mut previous = edits.clone();
-	previous
+	let mut out = edits.clone();
+	let mut joined = as_segment(a);
+	join(
+		analysis,
+		&mut joined,
+		&as_segment(b),
+		&SegmentOptions::default(),
+	);
+	let mut note = reshaped(a, &joined, a.id);
+	if a.time.is_some() || b.time.is_some() {
+		note.time = Some(NoteSpan {
+			start: a.time.map_or(a.start, |t| t.start),
+			end: b.time.map_or(b.end, |t| t.end),
+		});
+	}
+	out.notes[i] = note;
+	out.notes.remove(i + 1);
+	// Removing a manual cut must not also merge a nearby detected boundary.
+	if let Some(k) = out
 		.user_splits
-		.retain(|s| (s - boundary).abs() >= MERGE_TOLERANCE);
-	previous.user_merges.push(boundary);
-	previous.user_merges.sort_by(f64::total_cmp);
-	Ok(detect(analysis, edits.sensitivity, Some(&previous), new_id))
+		.iter()
+		.position(|s| (s - boundary).abs() <= analysis.hop_seconds())
+	{
+		out.user_splits.remove(k);
+	} else {
+		out.user_merges.push(boundary);
+		out.user_merges.sort_by(f64::total_cmp);
+	}
+	Ok(out)
 }
 
 #[cfg(test)]
@@ -272,7 +367,7 @@ mod tests {
 		let again = detect(&a, 1.0, Some(&edited), &mut new_id);
 		assert_eq!(again, edited);
 
-		// Split note 4 in its middle: two notes, the larger part keeps the id.
+		// Split note 4 in its middle: two notes, the first part keeps the id.
 		let n = &edited.notes[4];
 		let at = 0.5 * (n.core_start + n.core_end);
 		let split = split(&a, &edited, n.id, at, &mut new_id).unwrap();
@@ -295,6 +390,69 @@ mod tests {
 		assert!(merged.user_splits.is_empty());
 		let err = merge_with_next(&a, &merged, merged.notes[0].id, &mut new_id).unwrap_err();
 		assert!(err.to_string().contains("apart"), "{err}");
+	}
+
+	#[test]
+	fn cutting_a_moved_note_preserves_its_edits_and_both_outer_times() {
+		let case = &synth::corpus(22_050)[1];
+		let a = analyze(
+			&case.samples,
+			case.sample_rate,
+			&AnalysisOptions::default(),
+			&mut |_| true,
+		)
+		.unwrap();
+		let mut new_id = ids();
+		let mut e = detect(&a, 1.0, None, &mut new_id);
+		let n = e.notes.last_mut().unwrap();
+		n.pitch = Some(n.center + 2.0);
+		n.gain_db = -4.0;
+		n.modulation = 0.6;
+		n.formant_cents = 73.0;
+		n.blend_ms = 25.0;
+		let t = NoteSpan {
+			start: n.start,
+			end: n.end + 0.08,
+		};
+		n.time = Some(t);
+		let at = n.start + (n.end - n.start) * 0.4;
+		let id = n.id;
+		let i = e.notes.len() - 1;
+		let parts = split(&a, &e, id, at, &mut new_id).unwrap();
+		assert_eq!(parts.notes.len(), e.notes.len() + 1);
+		assert_eq!(parts.notes[..i], e.notes[..i]);
+		assert_eq!(parts.notes[i].id, id);
+		for half in &parts.notes[i..] {
+			assert!((half.result_pitch() - half.center - 2.0).abs() < 1e-8);
+			assert_eq!(
+				(
+					half.gain_db,
+					half.modulation,
+					half.formant_cents,
+					half.blend_ms
+				),
+				(-4.0, 0.6, 73.0, 25.0)
+			);
+		}
+		let (l, r) = (
+			parts.notes[i].time.unwrap(),
+			parts.notes[i + 1].time.unwrap(),
+		);
+		assert_eq!((l.start, r.end), (t.start, t.end));
+		assert_eq!(l.end, r.start);
+		assert!((l.end - (t.start + 0.4 * (t.end - t.start))).abs() < 1e-9);
+		cadenza_model::audio_notes::validate(&parts).unwrap();
+		crate::edit::time_map(&to_segmentation(&parts), &to_edits(&parts)).unwrap();
+		assert_eq!(detect(&a, 1.0, Some(&parts), &mut new_id), parts);
+		let joined = merge_with_next(&a, &parts, id, &mut new_id).unwrap();
+		assert_eq!(joined.notes.len(), e.notes.len());
+		assert_eq!(joined.notes[i].time, Some(t));
+		assert_eq!(joined.notes[..i], e.notes[..i]);
+		assert!(joined.user_splits.is_empty());
+		assert_eq!(
+			detect(&a, 1.0, Some(&joined), &mut new_id).notes.len(),
+			e.notes.len()
+		);
 	}
 
 	#[test]

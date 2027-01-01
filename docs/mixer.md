@@ -89,6 +89,47 @@ Zastąpienie instrumentu usuwa jego poprzednią automatykę. Usunięcie
 i kieruje sygnały, które na nią trafiały, na sumę. Zmianę cofniesz przez
 `agent-daw undo`.
 
+## Korekcja wokalu w czasie rzeczywistym
+
+Wybierz niezamrożoną ścieżkę audio z pojedynczym głosem. W tym przykładzie
+`@t1` to wokal w tonacji a-moll, a `@f1` to identyfikator efektu z pierwszego
+polecenia. W trybie `--json` znajdziesz go w polu `data.device`.
+
+```sh
+agent-daw vocal tune @t1 --style "Modern Pop" --key A --scale minor --live on
+agent-daw vocal tune @t1 --tolerance 12 --formant -2
+agent-daw inspect @f1 --params --all
+agent-daw vocal tune @t1 --live off
+```
+
+`vocal tune` wstawia `builtin:pitch_correct` na początku łańcucha efektów.
+Jeśli efekt już jest na ścieżce, polecenie edytuje pierwszą jego instancję
+w dotychczasowym miejscu. Zachowuje automatykę, wejście MIDI i stan bypass.
+Jeśli efekt był wyłączony, włącz go przez `agent-daw fx bypass @f1 off`.
+Jedno `agent-daw undo` cofa całą zmianę.
+
+Nowy efekt domyślnie używa stylu `Natural` i skali chromatycznej.
+Do wyboru są też `Modern Pop`, `Trap Tune`, `Hard Tune` i `Gentle`.
+Styl ustawia czas reakcji (`--retune`, 0–400 ms), siłę korekcji
+(`--amount`, 0–100%), zachowanie naturalnych wahań na długich nutach
+(`--humanize`, 0–100%) oraz tolerancję odchylenia od celu
+(`--tolerance`, 0–50 centów). Wartości podane ręcznie mają pierwszeństwo.
+Przy kolejnych wywołaniach bez `--style` zmieniają się tylko wskazane parametry.
+
+- `--key` przyjmuje nazwę dźwięku bez oktawy, np. `A`, `F#` lub `Bb`.
+  Skale `--scale` to `chromatic`, `major`, `minor`, `"harmonic minor"`,
+  `"melodic minor"`, `dorian`, `phrygian`, `lydian`, `mixolydian`,
+  `"major pentatonic"`, `"minor pentatonic"` i `blues`.
+- `--formant` przesuwa formanty od −4 do +4 półtonów bez zmiany wysokości
+  nuty. Ujemne wartości przyciemniają głos, a dodatnie go rozjaśniają.
+- `--live on` zmniejsza opóźnienie efektu podczas odsłuchu. Wybierz ten tryb
+  przed nagrywaniem. Do miksu i niższych głosów użyj `--live off` (Studio).
+  Tryb Live zmienia opóźnienie, więc jest dostępny w `inspect --params --all`
+  i nie podlega automatyce.
+
+W MCP podaj te same argumenty w `daw_command`. Nazwa stylu zajmuje jeden
+element tablicy, np. `{"argv":["vocal","tune","@t1","--style","Modern Pop","--key","A","--scale","minor"]}`.
+
 ## Łańcuch efektów i parametry
 
 ```sh

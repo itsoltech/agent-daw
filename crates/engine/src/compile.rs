@@ -411,7 +411,7 @@ impl<'a> Compiler<'a> {
 			instrument,
 			|param| {
 				warnings.push(format!(
-					"{owner}: device '{}' has no parameter '{param}' to modulate; that target is ignored",
+					"{owner}: device '{}' has no modulatable parameter '{param}'; that target is ignored",
 					model.name
 				))
 			},

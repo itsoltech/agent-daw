@@ -166,7 +166,10 @@ impl Modulation {
 			};
 			states.push(State { kind, value: 0.0 });
 			for t in &m.targets {
-				let Some(index) = info.param_index(&t.param) else {
+				let Some(index) = info
+					.param_index(&t.param)
+					.filter(|_| info.can_automate(&t.param))
+				else {
 					warn(&t.param);
 					continue;
 				};

@@ -111,6 +111,8 @@ fn action(name: &str) -> &'static str {
 		"analyze_vocal" => tr("Analyze vocals"),
 		"get_audio_notes" => tr("Read detected notes"),
 		"tune_audio_notes" => tr("Tune audio notes"),
+		"move_audio_notes" => tr("Move audio notes"),
+		"set_vocal_tune" => tr("Set Vocal Tune"),
 		"edit_audio_notes" => tr("Edit audio notes"),
 		"split_audio_note" => tr("Split audio note"),
 		"merge_audio_notes" => tr("Merge audio notes"),
@@ -161,7 +163,10 @@ fn detail(name: &str, args: &str) -> Option<String> {
 		return None;
 	}
 	// MIDI clips can be large. Skip each note's contents when drawing the row.
-	if matches!(name, "add_notes" | "add_midi_clip" | "tune_audio_notes") {
+	if matches!(
+		name,
+		"add_notes" | "add_midi_clip" | "tune_audio_notes" | "move_audio_notes"
+	) {
 		#[derive(serde::Deserialize)]
 		struct Notes {
 			name: Option<String>,
@@ -210,6 +215,7 @@ fn detail(name: &str, args: &str) -> Option<String> {
 		}
 		"remove_notes" | "transpose_notes" => note_count(v.get("note_ids")?.as_array()?.len()),
 		"edit_audio_notes" => note_count(v.get("edits")?.as_array()?.len()),
+		"set_vocal_tune" => text("style").or_else(|| text("key")),
 		"set_controller_events" | "get_controller_events" | "draw_controller_curve" => {
 			let lane = v
 				.get("controller")?

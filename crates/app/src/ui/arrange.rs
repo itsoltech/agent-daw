@@ -2781,6 +2781,38 @@ pub fn add_track(state: &mut AppState, kind: TrackKind) {
 	}
 }
 
+pub(super) fn vocal_tune_button(ui: &mut Ui, state: &mut AppState, track: Option<TrackId>) {
+	let available = track
+		.and_then(|id| state.project().track(id))
+		.is_some_and(|t| t.kind == TrackKind::Audio && t.freeze.is_none());
+	if ui
+		.add_enabled(available, egui::Button::new(tr("Vocal Tune…")))
+		.on_disabled_hover_text(tr("Select an unfrozen audio track"))
+		.on_hover_text(tr(
+			"Open Pitch Correct on the whole track. Adds it first in the chain when missing.",
+		))
+		.clicked()
+		&& let Some(id) = track
+	{
+		state.open_vocal_tune(id, None);
+		ui.close();
+	}
+}
+
+pub(super) fn edit_notes_button(ui: &mut Ui, state: &mut AppState, clip: Option<ClipId>) {
+	if ui
+		.add_enabled(clip.is_some(), egui::Button::new(tr("Edit notes…")))
+		.on_hover_text(tr(
+			"Retune, move and reshape the notes of the recording (detects them first)",
+		))
+		.clicked()
+		&& let Some(clip) = clip
+	{
+		state.open_note_editor(clip);
+		ui.close();
+	}
+}
+
 fn track_menu(
 	ui: &mut Ui,
 	state: &mut AppState,
@@ -2810,6 +2842,11 @@ fn track_menu(
 			state.toggle_hum(track.id);
 			ui.close();
 		}
+		ui.separator();
+	}
+	if track.kind == TrackKind::Audio {
+		vocal_tune_button(ui, state, Some(track.id));
+		edit_notes_button(ui, state, state.note_editor_target(track.id));
 		ui.separator();
 	}
 	if ui.button(tr("Rename")).clicked() {
@@ -3018,16 +3055,8 @@ fn clip_menu(ui: &mut Ui, state: &mut AppState, track: TrackId, clip: &Clip) {
 			state.open_audio_editor(clip.id);
 			ui.close();
 		}
-		if ui
-			.button(tr("Edit notes…"))
-			.on_hover_text(tr(
-				"Retune, move and reshape the notes of the recording (detects them first)",
-			))
-			.clicked()
-		{
-			state.open_note_editor(clip.id);
-			ui.close();
-		}
+		vocal_tune_button(ui, state, Some(track));
+		edit_notes_button(ui, state, Some(clip.id));
 		if ui
 			.add_enabled(!state.ai.busy(), egui::Button::new(tr("Tune with AI")))
 			.on_hover_text(tr(

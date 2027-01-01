@@ -28,6 +28,9 @@ use crate::error::McpError;
 use crate::session::Session;
 use crate::tools::notes::{default_cache_dir, scale_name};
 
+mod movement;
+pub use movement::{MoveAudioNotesArgs, MoveAudioNotesOutput, MovedAudioNote, move_audio_notes};
+
 /// Decodes `file` and analyzes its mono mix through the content cache in `cache` (the same
 /// analysis the app's note editor draws from).
 pub fn analyze_file(file: &Path, cache: &Path) -> Result<Analysis, McpError> {
@@ -37,14 +40,24 @@ pub fn analyze_file(file: &Path, cache: &Path) -> Result<Analysis, McpError> {
 	})?;
 	let channels: Vec<&[f32]> = buffer.channels().iter().map(Vec::as_slice).collect();
 	let mono = cadenza_notes::resynth::mono(&channels);
-	Cache::new(cache)
+	let mut analysis = Cache::new(cache)
 		.get_or_analyze(
 			&mono,
 			buffer.sample_rate(),
 			&AnalysisOptions::default(),
 			&mut |_| true,
 		)
-		.ok_or_else(|| McpError::Invalid("the analysis was cancelled".into()))
+		.ok_or_else(|| McpError::Invalid("the analysis was cancelled".into()))?;
+	// The editor keeps its first analysis in memory. An agent command may
+	// reopen it from disk for every cut. Match analysis::decode's pitch
+	// precision and time grid. Rounding the hop before multiplication
+	// matters when a frame falls exactly on the split boundary.
+	let hop = analysis.hop_seconds();
+	for (index, frame) in analysis.frames.iter_mut().enumerate() {
+		frame.time = index as f64 * hop;
+		frame.pitch = frame.pitch.map(|p| f64::from(p as f32));
+	}
+	Ok(analysis)
 }
 
 /// An audio clip and where its file sits on the song timeline.
@@ -59,6 +72,19 @@ pub struct VocalClip<'a> {
 }
 
 impl<'a> VocalClip<'a> {
+	fn editable(project: &'a Project, clip: ClipId) -> Result<Self, McpError> {
+		let vocal = Self::find(project, clip)?;
+		if project
+			.find_clip(clip)
+			.is_some_and(|(t, _)| t.freeze.is_some())
+		{
+			return Err(McpError::Invalid(
+				"unfreeze the vocal track before editing its notes".into(),
+			));
+		}
+		Ok(vocal)
+	}
+
 	pub fn find(project: &'a Project, clip_id: ClipId) -> Result<Self, McpError> {
 		let (_, clip) = project
 			.find_clip(clip_id)
@@ -114,7 +140,30 @@ impl<'a> VocalClip<'a> {
 
 	/// Whether a note sounds inside the clip.
 	fn plays(&self, n: &AudioNote) -> bool {
-		n.end > self.region.0 && n.start < self.region.1
+		let (start, end) = n.output_span();
+		end > self.region.0 && start < self.region.1
+	}
+
+	fn audible(&self, edits: &'a NoteEdits, number: usize) -> Result<&'a AudioNote, McpError> {
+		let note = numbered(edits, number)?;
+		if !self.plays(note) {
+			return Err(McpError::Invalid(format!(
+				"note {number} is outside the clip, check get_audio_notes"
+			)));
+		}
+		Ok(note)
+	}
+
+	/// A compact precondition for moves in an open session where the note numbers
+	/// can change independently of the song selection.
+	pub fn notes_version(&self) -> String {
+		use sha2::{Digest, Sha256};
+		let data = serde_json::to_vec(&(self.clip.id, self.origin, self.region, self.notes))
+			.expect("a valid clip and its notes serialize");
+		Sha256::digest(data)[..8]
+			.iter()
+			.map(|b| format!("{b:02x}"))
+			.collect()
 	}
 }
 
@@ -230,7 +279,7 @@ pub fn plan_targets(
 		}
 		let mut matched = 0;
 		for (n, t) in edits.notes.iter().zip(targets.iter_mut()) {
-			let mid = vocal.origin + 0.5 * (n.core_start + n.core_end);
+			let mid = vocal.origin + n.output_at(0.5 * (n.core_start + n.core_end));
 			let tick = project.tempo.seconds_to_tick(mid.max(0.0));
 			if tick < clip.start || tick >= clip.start + clip.length {
 				continue;
@@ -435,7 +484,7 @@ pub fn detect_audio_notes(
 	args: DetectAudioNotesArgs,
 ) -> Result<DetectAudioNotesOutput, McpError> {
 	let project = session.document().project();
-	let vocal = VocalClip::find(project, args.clip_id)?;
+	let vocal = VocalClip::editable(project, args.clip_id)?;
 	let previous = vocal.notes.cloned();
 	let sensitivity = sensitivity(args.sensitivity, previous.as_ref())?;
 	let analysis = analyze_file(vocal.file, &default_cache_dir())?;
@@ -553,7 +602,7 @@ fn decision(
 	t: &Target,
 	offset: f64,
 ) -> Vec<String> {
-	let at = vocal.beat(project, n.start);
+	let at = vocal.beat(project, n.output_span().0.max(vocal.region.0));
 	let mut out = Vec::new();
 	if t.ambiguous {
 		out.push(format!(
@@ -577,7 +626,7 @@ fn decision(
 			AudioNoteFlag::MaybeTwoNotes { at: s, cents } => out.push(format!(
 				"note {number} (beat {at:.2}): may hold two notes {cents:.0} c apart; \
 				 split_audio_note at beat {:.2} if it does",
-				vocal.beat(project, *s)
+				vocal.beat(project, n.output_at(*s))
 			)),
 			AudioNoteFlag::ShortCore | AudioNoteFlag::WeakVoicing if n.confidence < 0.6 => out
 				.push(format!(
@@ -720,6 +769,8 @@ pub struct AudioNoteRow {
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct GetAudioNotesOutput {
+	/// Pass this back to move_audio_notes to reject stale note numbers.
+	pub notes_version: String,
 	pub targets_from: String,
 	pub offset_cents: f64,
 	pub total: usize,
@@ -775,8 +826,9 @@ pub fn get_audio_notes(
 	let mut rows = Vec::new();
 	let mut total = 0;
 	for (i, (n, t)) in edits.notes.iter().zip(&plan.targets).enumerate() {
-		let beat = vocal.beat(project, n.start);
-		let end = vocal.beat(project, n.end);
+		let (start, stop) = n.output_span();
+		let beat = vocal.beat(project, start.max(vocal.region.0));
+		let end = vocal.beat(project, stop.min(vocal.region.1));
 		if !vocal.plays(n) || end <= from || beat >= to {
 			continue;
 		}
@@ -802,7 +854,7 @@ pub fn get_audio_notes(
 				.map(|f| match f {
 					AudioNoteFlag::MaybeTwoNotes { at, cents } => format!(
 						"maybe two notes {cents:.0} c apart, split at beat {:.2}",
-						vocal.beat(project, *at)
+						vocal.beat(project, n.output_at(*at))
 					),
 					AudioNoteFlag::ShortCore => "short core".into(),
 					AudioNoteFlag::WeakVoicing => "weak voicing".into(),
@@ -811,6 +863,7 @@ pub fn get_audio_notes(
 		});
 	}
 	Ok(GetAudioNotesOutput {
+		notes_version: vocal.notes_version(),
 		targets_from: plan.source,
 		offset_cents: plan
 			.fit
@@ -879,7 +932,7 @@ pub fn tune_audio_notes(
 	args: TuneAudioNotesArgs,
 ) -> Result<TuneAudioNotesOutput, McpError> {
 	let project = session.document().project();
-	let vocal = VocalClip::find(project, args.clip_id)?;
+	let vocal = VocalClip::editable(project, args.clip_id)?;
 	let edits = vocal.edits()?;
 	let plan = plan_targets(
 		project,
@@ -891,13 +944,13 @@ pub fn tune_audio_notes(
 	)?;
 	let mut tones: Vec<f64> = plan.targets.iter().map(|t| t.pitch).collect();
 	for o in &args.overrides {
-		numbered(edits, o.note)?;
+		vocal.audible(edits, o.note)?;
 		tones[o.note - 1] = f64::from(o.pitch.0);
 	}
 	let ids: BTreeSet<AudioNoteId> = match &args.notes {
-		Some(list) if !list.is_empty() => list
+		Some(list) => list
 			.iter()
-			.map(|&k| numbered(edits, k).map(|n| n.id))
+			.map(|&k| vocal.audible(edits, k).map(|n| n.id))
 			.collect::<Result<_, _>>()?,
 		_ => edits
 			.notes
@@ -906,6 +959,11 @@ pub fn tune_audio_notes(
 			.map(|n| n.id)
 			.collect(),
 	};
+	if ids.is_empty() {
+		return Err(McpError::Invalid(
+			"no notes to tune, check get_audio_notes".into(),
+		));
+	}
 	let c = Correction {
 		center: percent("center_pct", args.center_pct.unwrap_or(100.0), 0.0, 100.0)?,
 		drift: percent("drift_pct", args.drift_pct.unwrap_or(0.0), 0.0, 100.0)?,
@@ -940,7 +998,7 @@ pub fn tune_audio_notes(
 			changes.push(format!(
 				"note {} (beat {:.2}): {} -> {}",
 				i + 1,
-				vocal.beat(project, n.start),
+				vocal.beat(project, n.output_span().0.max(vocal.region.0)),
 				sung(n.result_pitch()),
 				sung(now)
 			));
@@ -1028,11 +1086,11 @@ pub fn edit_audio_notes(
 		));
 	}
 	let project = session.document().project();
-	let vocal = VocalClip::find(project, args.clip_id)?;
+	let vocal = VocalClip::editable(project, args.clip_id)?;
 	let edits = vocal.edits()?;
 	let mut patches = Vec::new();
 	for e in &args.edits {
-		let n = numbered(edits, e.note)?;
+		let n = vocal.audible(edits, e.note)?;
 		let mut p = AudioNotePatch {
 			id: n.id,
 			..Default::default()
@@ -1149,13 +1207,13 @@ fn reshape(
 		.notes
 		.iter()
 		.enumerate()
-		.filter(|(_, n)| n.end > at - 0.6 && n.start < at + 0.6)
+		.filter(|(_, n)| vocal.plays(n) && n.end > at - 0.6 && n.start < at + 0.6)
 		.map(|(i, n)| {
 			format!(
 				"note {} (beat {:.2}): {}",
 				i + 1,
-				vocal.beat(project, n.start),
-				sung(n.center)
+				vocal.beat(project, n.output_span().0),
+				sung(n.result_pitch())
 			)
 		})
 		.collect();
@@ -1176,19 +1234,25 @@ pub fn split_audio_note(
 	args: SplitAudioNoteArgs,
 ) -> Result<ReshapeOutput, McpError> {
 	let project = session.document().project();
-	let vocal = VocalClip::find(project, args.clip_id)?;
-	let n = numbered(vocal.edits()?, args.note)?;
+	let vocal = VocalClip::editable(project, args.clip_id)?;
+	let n = vocal.audible(vocal.edits()?, args.note)?;
 	let id = n.id;
+	let (start, end) = n.output_span();
 	let at = vocal.file_seconds(project, args.at_beat);
-	if !(at > n.start && at < n.end) {
+	if !(args.at_beat.is_finite()
+		&& args.at_beat >= 0.0
+		&& at > start.max(vocal.region.0)
+		&& at < end.min(vocal.region.1))
+	{
 		return Err(McpError::Invalid(format!(
 			"beat {:.2} is not inside note {} (beats {:.2}..{:.2})",
 			args.at_beat,
 			args.note,
-			vocal.beat(project, n.start),
-			vocal.beat(project, n.end)
+			vocal.beat(project, start.max(vocal.region.0)),
+			vocal.beat(project, end.min(vocal.region.1))
 		)));
 	}
+	let at = n.source_at(at);
 	reshape(session, args.clip_id, "Split note", at, |a, e| {
 		cadenza_notes::clip::split(a, e, id, at, &mut AudioNoteId::new)
 	})
@@ -1200,15 +1264,16 @@ pub fn merge_audio_notes(
 	args: MergeAudioNotesArgs,
 ) -> Result<ReshapeOutput, McpError> {
 	let project = session.document().project();
-	let vocal = VocalClip::find(project, args.clip_id)?;
+	let vocal = VocalClip::editable(project, args.clip_id)?;
 	let edits = vocal.edits()?;
-	let n = numbered(edits, args.note)?;
+	let n = vocal.audible(edits, args.note)?;
 	if args.note >= edits.notes.len() {
 		return Err(McpError::Invalid(format!(
 			"note {} is the last note; merge joins a note with the one after it",
 			args.note
 		)));
 	}
+	vocal.audible(edits, args.note + 1)?;
 	let (id, at) = (n.id, n.end);
 	reshape(session, args.clip_id, "Merge notes", at, |a, e| {
 		cadenza_notes::clip::merge_with_next(a, e, id, &mut AudioNoteId::new)

@@ -771,6 +771,10 @@ fn effects_fed_midi_do_not_allocate() {
 	tune.midi_input = Some(melody);
 	p.tracks[1].channel.inserts.push(tune.clone());
 	let mut master_tune = tune;
+	master_tune = master_tune
+		.with_param("live", 1.0)
+		.with_param("tolerance", 12.0)
+		.with_param("formant", 2.0);
 	master_tune.id = cadenza_core::DeviceId::new();
 	p.master.inserts.push(master_tune);
 	let mut graph = compile(&p, 48_000, 1024).unwrap();

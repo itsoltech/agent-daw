@@ -384,3 +384,189 @@ fn overrides_hand_edits_splits_merges_and_a_reference_melody() {
 	assert!(again.edited_kept >= 1);
 	assert_eq!(notes_of(&session, clip).notes[0].gain_db, -3.0);
 }
+
+#[test]
+fn cached_agent_and_fresh_editor_analysis_measure_the_same_cut() {
+	use cadenza_core::AudioNoteId;
+	let dir = tempfile::tempdir().unwrap();
+	let file = write_take(dir.path());
+	let fresh = tuning::analyze_file(&file, dir.path()).unwrap();
+	let cached = tuning::analyze_file(&file, dir.path()).unwrap();
+	let edits = cadenza_notes::clip::detect(&fresh, 1.0, None, &mut AudioNoteId::new);
+	let last = edits.notes.last().unwrap();
+	let id = AudioNoteId::new();
+	let split = |a| {
+		cadenza_notes::clip::split(
+			a,
+			&edits,
+			last.id,
+			(last.start + last.end) * 0.5,
+			&mut || id,
+		)
+		.unwrap()
+	};
+	assert_eq!(split(&fresh), split(&cached));
+}
+
+// Exercise the same JSON boundary used by the app's agent.
+#[tokio::test]
+async fn moving_a_fragment_is_local_atomic_and_invalidates_old_note_numbers() {
+	use serde_json::json;
+	let dir = tempfile::tempdir().unwrap();
+	let (mut s, clip) = setup(dir.path());
+	detect(&mut s, clip);
+	let before = notes_of(&s, clip);
+	let shared = s.into_shared();
+	let server = cadenza_mcp::CadenzaServer::with_shared_session(shared.clone());
+	let list = || server.call_tool_json("get_audio_notes", json!({"clip_id":clip}));
+	let version = list().await.unwrap()["notes_version"].clone();
+	let original = shared.lock().unwrap().change_key();
+	let call = |mut args: serde_json::Value| {
+		args["clip_id"] = json!(clip);
+		server.call_tool_json("move_audio_notes", args)
+	};
+	for args in [
+		json!({"notes":[],"pitch":"A4"}),
+		json!({"notes":[1,1],"steps":1}),
+		json!({"notes":[1,9],"semitones":2}),
+		json!({"notes":[2],"pitch":"C4","steps":1}),
+		json!({"notes":[2],"key":"A minor","semitones":1}),
+		json!({"notes":[3],"time_ms":450}),
+		json!({"notes":[3],"steps":100}),
+		json!({"notes":[8],"from_pct":98.9,"pitch":"C4"}),
+		json!({"notes":[1,2],"from_pct":50,"pitch":"C4"}),
+		json!({"notes":[8],"from_pct":50,"to_pct":49,"pitch":"C4"}),
+		json!({"notes":[8],"from_pct":50,"pitch":"C8"}),
+		json!({"notes":[2],"time_ms":10,"pitcch":"A4"}),
+	] {
+		assert!(call(args.clone()).await.is_err(), "{args}");
+	}
+	let unchanged = call(json!({"notes":[8],"from_pct":50,"semitones":0}))
+		.await
+		.unwrap();
+	assert_eq!(unchanged["changed"], 0);
+	assert_eq!(unchanged["splits"], 0);
+	assert_eq!(shared.lock().unwrap().change_key(), original);
+	let args = json!({"notes":[8],"notes_version":version,"from_pct":25,"to_pct":75,"pitch":"G4","blend_ms":18});
+	let result = call(args.clone()).await.unwrap();
+	assert_eq!(result["changed"], 1);
+	assert_eq!(result["splits"], 2);
+	let after = list().await.unwrap();
+	assert_eq!(result["notes_version"], after["notes_version"]);
+	assert_ne!(version, after["notes_version"]);
+	assert_eq!(after["notes"][8]["now"], "G4 +0 c");
+	assert!(
+		call(args)
+			.await
+			.unwrap_err()
+			.contains("stale notes_version")
+	);
+	let mut guard = shared.lock().unwrap();
+	let current = notes_of(&guard, clip);
+	assert_eq!(current.notes.len(), 10);
+	assert_eq!(current.notes[..7], before.notes[..7]);
+	assert!(current.notes[7].pitch.is_none() && current.notes[9].pitch.is_none());
+	assert_eq!(current.notes[8].blend_ms, 18.0);
+	assert_eq!(guard.document_mut().undo().unwrap(), "Move audio notes");
+	assert_eq!(notes_of(&guard, clip), before);
+	guard.document_mut().redo().unwrap();
+	assert_eq!(notes_of(&guard, clip), current);
+}
+
+#[test]
+fn moving_by_scale_degrees_and_timing_uses_the_current_heard_note() {
+	use serde_json::json;
+	let dir = tempfile::tempdir().unwrap();
+	let (mut s, clip) = setup(dir.path());
+	detect(&mut s, clip);
+	let before = notes_of(&s, clip);
+	let args = |mut payload: serde_json::Value| {
+		payload["clip_id"] = json!(clip);
+		serde_json::from_value(payload).unwrap()
+	};
+	let result = tuning::move_audio_notes(
+		&mut s,
+		args(json!({
+			"notes":[3,1],"steps":1,"key":"C major","time_ms":50
+		})),
+	)
+	.unwrap();
+	assert_eq!(result.changed, 2);
+	let moved = notes_of(&s, clip);
+	assert_eq!(moved.notes[0].pitch, Some(65.0));
+	assert_eq!(moved.notes[1], before.notes[1]);
+	assert_eq!(moved.notes[2].pitch, Some(69.0));
+	let first = &moved.notes[0];
+	let (a, b) = first.output_span();
+	assert!((a - first.start - 0.05).abs() < 1e-8);
+	let project = s.document().project();
+	let vocal = tuning::VocalClip::find(project, clip).unwrap();
+	let mid = vocal.beat(project, 0.5 * (a + b));
+	let listed =
+		tuning::get_audio_notes(&s, serde_json::from_value(json!({"clip_id":clip})).unwrap())
+			.unwrap();
+	assert_eq!(listed.notes[0].beat, vocal.beat(project, a));
+	tuning::split_audio_note(
+		&mut s,
+		tuning::SplitAudioNoteArgs {
+			clip_id: clip,
+			note: 1,
+			at_beat: mid,
+		},
+	)
+	.unwrap();
+	let cut = notes_of(&s, clip);
+	assert!((cut.notes[0].output_span().1 - 0.5 * (a + b)).abs() < 0.005);
+	assert_eq!(cut.notes[1].output_span().1, b);
+	assert_eq!(cut.notes[2..], moved.notes[1..]);
+	tuning::move_audio_notes(&mut s, args(json!({"notes":[4],"semitones":-1.25}))).unwrap();
+	assert_eq!(notes_of(&s, clip).notes[3].pitch, Some(67.75));
+}
+
+#[test]
+fn trimmed_and_frozen_takes_cannot_be_edited_by_invisible_note_number() {
+	use serde_json::json;
+	let dir = tempfile::tempdir().unwrap();
+	let (mut s, clip) = setup(dir.path());
+	detect(&mut s, clip);
+	let before = notes_of(&s, clip);
+	let mut project = s.document().project().clone();
+	let last = &before.notes[7];
+	let offset = last.start + 0.2;
+	if let ClipContent::Audio { offset_seconds, .. } = &mut project.tracks[0].clips[0].content {
+		*offset_seconds = offset;
+	}
+	s.reset(cadenza_model::Document::new(project.clone()), None);
+	let args = |id| {
+		serde_json::from_value(json!({"clip_id":clip,"notes":[id],"pitch":"A4","from_pct":50}))
+			.unwrap()
+	};
+	assert!(tuning::move_audio_notes(&mut s, args(1)).is_err());
+	assert!(
+		tuning::tune_audio_notes(
+			&mut s,
+			tuning::TuneAudioNotesArgs {
+				notes: Some(vec![]),
+				..tune(clip)
+			}
+		)
+		.is_err()
+	);
+	tuning::move_audio_notes(&mut s, args(8)).unwrap();
+	let cut = notes_of(&s, clip);
+	assert!((cut.notes[8].start - (offset + last.end) / 2.0).abs() < 1e-8);
+	assert_eq!(cut.notes[8].pitch, Some(69.0));
+	assert_eq!(cut.notes[0..7], before.notes[..7]);
+	project.tracks[0].freeze = Some(Box::new(cadenza_model::Freeze {
+		file: "frozen.wav".into(),
+		source: None,
+	}));
+	s.reset(cadenza_model::Document::new(project), None);
+	assert!(
+		tuning::move_audio_notes(&mut s, args(8))
+			.unwrap_err()
+			.to_string()
+			.contains("unfreeze")
+	);
+	assert_eq!(notes_of(&s, clip), before);
+}

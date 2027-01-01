@@ -322,6 +322,7 @@ pub fn device_params(
 			.map(|info| {
 				info.params
 					.iter()
+					.filter(|p| info.can_automate(p.id))
 					.map(|p| {
 						let log = p.unit == "Hz" && p.min > 0.0 && p.max / p.min > 50.0;
 						(

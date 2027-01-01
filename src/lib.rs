@@ -11,6 +11,7 @@ mod project;
 mod refs;
 mod store;
 mod update;
+mod vocal;
 
 use anyhow::{Context as _, Result, bail, ensure};
 use args::{Args, Request};
@@ -94,9 +95,10 @@ async fn dispatch(ctx: &mut Context, args: &[String]) -> Result<Value> {
             edit::run(ctx, args).await
         }
         ("mix", "suggest" | "apply") | ("analyze" | "master", _) => analysis::run(ctx, args).await,
-        ("track" | "mix" | "fx" | "automation" | "plugin" | "inspect", _) => {
+        ("vocal", "tune") | ("track" | "mix" | "fx" | "automation" | "plugin" | "inspect", _) => {
             mixer::run(ctx, args).await
         }
+        ("vocal", _) => vocal::run(ctx, args).await,
         ("devices" | "play" | "record", _) => live::run(ctx, args).await,
         ("tool" | "tools", _) => advanced::run(ctx, args).await,
         _ => bail!("unknown command {cmd} {sub}. See agent-daw help"),
@@ -117,7 +119,7 @@ async fn apply(ctx: &mut Context, args: &[String]) -> Result<Value> {
             let mut words = shell_words::split(op)?;
             let cmd = words.first().context("empty operation")?.as_str();
             let sub = words.get(1).map_or("", String::as_str);
-            // Never run external writers, cache-producing analysis or session replacement
+            // Never run external writers, saved mix analysis or session replacement
             // inside an atomic edit. Undo can only reverse document mutations.
             match (cmd, sub) {
                 ("gain" | "pan" | "send" | "mute" | "solo" | "route", _) => {
@@ -132,6 +134,7 @@ async fn apply(ctx: &mut Context, args: &[String]) -> Result<Value> {
                     _,
                 )
                 | ("project", "tempo" | "meter")
+                | ("vocal", _)
                 | ("humanize", "apply")
                 | ("audio", "import" | "info") => {}
                 _ => bail!("{cmd} {sub} cannot be batched"),

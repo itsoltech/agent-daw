@@ -174,6 +174,72 @@ fn delegated_engine_edits_share_history() {
 }
 
 #[test]
+fn vocal_tune_inserts_first_and_updates_the_same_effect_in_one_step() {
+    let s = Studio::new();
+    s.start();
+    s.ok(&["track", "add", "Vocal"]);
+    s.ok(&["fx", "add", "@t1", "builtin:compressor"]);
+    let tune = [
+        "vocal",
+        "tune",
+        "@t1",
+        "--style",
+        "Modern Pop",
+        "--key",
+        "A",
+        "--scale",
+        "minor",
+        "--live",
+        "on",
+    ];
+    let first = s.ok(&tune);
+    assert_eq!(first["rev"], 3);
+    assert_eq!(first["data"]["inserted"], true);
+    assert_eq!(first["data"]["device"], "@f2");
+    let params = &first["data"]["params"];
+    assert_eq!(params["key"], 9.0);
+    assert_eq!(params["scale"], 2.0);
+    assert_eq!(params["live"], 1.0);
+    assert_eq!(params["retune"], 15.0);
+    assert_eq!(params["humanize"], 20.0);
+    let chain = s.ok(&["inspect", "@t1", "--fx"]);
+    let inserts = chain["data"]["inserts"].as_array().unwrap();
+    assert_eq!(inserts[0]["kind"], "builtin:pitch_correct");
+    assert_eq!(inserts[1]["ref"], "@f1");
+    assert_eq!(s.ok(&tune)["changed"], false);
+    let bad = s.expect(
+        &["vocal", "tune", "@t1", "--key", "D", "--tolerance", "51"],
+        2,
+    );
+    assert_eq!(bad["rev"], 3);
+    assert_eq!(s.ok(&["vocal", "tune", "@t1"])["data"]["params"], *params);
+
+    let edit = s.ok(&[
+        "vocal",
+        "tune",
+        "@t1",
+        "--tolerance",
+        "12",
+        "--formant",
+        "-2",
+        "--humanize",
+        "32",
+    ]);
+    assert_eq!(edit["rev"], 4);
+    assert_eq!(edit["data"]["device"], "@f2");
+    let mut expected = params.clone();
+    expected["tolerance"] = json!(12.0);
+    expected["formant"] = json!(-2.0);
+    expected["humanize"] = json!(32.0);
+    assert_eq!(edit["data"]["params"], expected);
+    assert_eq!(s.ok(&["inspect", "@t1", "--fx"])["data"], chain["data"]);
+    s.ok(&["undo"]);
+    assert_eq!(s.ok(&["vocal", "tune", "@t1"])["data"]["params"], *params);
+    s.ok(&["undo"]);
+    s.expect(&["inspect", "@f2"], 11);
+}
+
+#[test]
 fn stdio_mcp_shares_state_with_cli() {
     let s = Studio::new();
     let mut child = s
@@ -255,6 +321,18 @@ fn stdio_mcp_shares_state_with_cli() {
                 .contains("Piano")
         );
         s.ok(&["undo", "--rev", "2"]);
+        let tuned = rpc(
+            7,
+            "tools/call",
+            json!({"name":"daw_command","arguments":{"argv":["vocal","tune","@t1"],"rev":3,"epoch":1}}),
+        );
+        let data = &tuned["structuredContent"]["data"];
+        assert_eq!(data["params"]["retune"], 50.0, "{tuned}");
+        assert_eq!(data["params"]["humanize"], 40.0);
+        assert_eq!(
+            s.ok(&["inspect", "@f1"])["data"]["key"],
+            "builtin:pitch_correct"
+        );
     }
     drop(writer);
     assert!(child.wait().unwrap().success());

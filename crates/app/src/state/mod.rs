@@ -889,7 +889,13 @@ impl AppState {
 				.collect(),
 			playhead_beats: beats(self.position()),
 			loop_beats,
-			open_clip: self.view.piano.clip.and_then(describe_clip),
+			open_clip: self
+				.view
+				.piano
+				.clip
+				.filter(|_| !self.view.audio_editor)
+				.and_then(describe_clip),
+			open_audio_notes: self.audio_notes_context(),
 			transport_mode: Some(self.view.transport.mode.name().to_lowercase()),
 			recording: self.recording_context(),
 			reference_file: self
@@ -3207,6 +3213,8 @@ impl AppState {
 		self.release_previews();
 		if self.view.audio.clip != Some(clip) {
 			self.view.audio.selection = None;
+			self.view.audio.notes.selection.clear();
+			self.view.audio.notes.range = None;
 			self.view.audio.framed = None;
 		}
 		self.view.audio.clip = Some(clip);

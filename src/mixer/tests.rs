@@ -69,6 +69,131 @@ async fn catalog_and_parameter_ids_survive_paging_and_filtering() -> Result<()> 
 }
 
 #[tokio::test]
+async fn vocal_tune_edits_only_the_first_pitch_corrector_and_keeps_midi() -> Result<()> {
+    let (_dir, mut ctx) = context();
+    for line in [
+        "track add Vocal",
+        "track add Melody --type midi",
+        "fx add @t1 builtin:gain",
+        "fx add @t1 builtin:pitch_correct --preset 'MIDI Melody'",
+        "fx add @t1 builtin:pitch_correct",
+        "fx bypass @f2 on",
+        "fx set @f2 reference 442Hz",
+        "automation set @f2 amount --point 0,95",
+    ] {
+        command(&mut ctx, line).await?;
+    }
+    let melody = ctx.refs.track("@t2")?;
+    tracks::set_midi_input(
+        &mut ctx.session,
+        tracks::SetMidiInputArgs {
+            track_id: Some(ctx.refs.track("@t1")?),
+            device_id: ctx.refs.device("@f2")?,
+            source_track_id: Some(melody),
+        },
+    )?;
+    let before = ctx.project().clone();
+    let edit = command(
+        &mut ctx,
+        "vocal tune @t1 --retune 0.02s --amount 75% --style 'trap tune' --key Bb --scale 'harmonic minor'",
+    ).await?;
+    assert_eq!(edit["device"], "@f2");
+    let inserts = &ctx.project().tracks[0].channel.inserts;
+    assert_eq!(inserts.len(), 3);
+    assert_eq!(inserts[2], before.tracks[0].channel.inserts[2]);
+    let fx = &inserts[1];
+    assert!(fx.bypass);
+    assert_eq!(fx.midi_input, Some(melody));
+    assert_eq!(fx.params["midi"], 2.0);
+    assert_eq!(fx.params["reference"], 442.0);
+    assert_eq!(fx.params["retune"], 20.0);
+    assert_eq!(fx.params["amount"], 75.0);
+    assert_eq!(fx.params["humanize"], 5.0);
+    assert_eq!(fx.params["key"], 10.0);
+    assert_eq!(fx.params["scale"], 3.0);
+    assert_eq!(ctx.project().automation, before.automation);
+    ctx.session.document_mut().undo()?;
+    assert_eq!(ctx.project(), &before);
+    Ok(())
+}
+
+#[tokio::test]
+async fn vocal_tune_rejects_invalid_settings_and_non_editable_tracks() -> Result<()> {
+    let (dir, mut ctx) = context();
+    command(&mut ctx, "track add Vocal").await?;
+    command(&mut ctx, "track add Synth --type midi").await?;
+    command(&mut ctx, "track add Bus --type bus").await?;
+    command(&mut ctx, "track add Group --type folder").await?;
+    let before = ctx.session.change_key();
+    for bad in [
+        "master",
+        "@t2",
+        "@b1",
+        "@t3",
+        "@t1 --style 'Octave Up'",
+        "@t1 --key A4",
+        "@t1 --scale nonsense",
+        "@t1 --live 0.5",
+        "@t1 --formant -4.1",
+        "@t1 --tolerance 51",
+        "@t1 --retune -1",
+        "@t1 --humanize NaN",
+        "@t1 --amount 101",
+        "@t1 --key C --key D",
+    ] {
+        assert!(
+            command(&mut ctx, &format!("vocal tune {bad}"))
+                .await
+                .is_err(),
+            "{bad}"
+        );
+    }
+    assert_eq!(ctx.session.change_key(), before);
+    ctx.session
+        .document_mut()
+        .execute(Command::SetTrackFreeze {
+            track: ctx.refs.track("@t1")?,
+            freeze: Some(cadenza_model::Freeze {
+                file: dir.path().join("frozen.wav"),
+                source: None,
+            }),
+        })?;
+    let frozen = ctx.session.change_key();
+    assert!(command(&mut ctx, "vocal tune @t1").await.is_err());
+    assert_eq!(ctx.session.change_key(), frozen);
+    Ok(())
+}
+
+#[tokio::test]
+async fn live_mode_is_static_but_old_automation_can_be_cleared() -> Result<()> {
+    let (_dir, mut ctx) = context();
+    command(&mut ctx, "track add Vocal").await?;
+    command(&mut ctx, "vocal tune @t1 --live on").await?;
+    let info = command(&mut ctx, "inspect @f1 --params live --all").await?;
+    assert_eq!(info["params"][0]["value"], 1.0);
+    assert_eq!(info["params"][0]["automatable"], false);
+    assert!(
+        command(&mut ctx, "automation set @f1 live --point 0,0")
+            .await
+            .is_err()
+    );
+    ctx.session.document_mut().execute(Command::SetAutomation {
+        address: cadenza_core::ParamAddress::device(
+            Some(ctx.refs.track("@t1")?),
+            ctx.refs.device("@f1")?,
+            "live",
+        ),
+        points: vec![cadenza_model::AutomationPoint::new(
+            cadenza_core::Tick(0),
+            0.0,
+        )],
+    })?;
+    command(&mut ctx, "automation clear @f1 live").await?;
+    assert!(ctx.project().automation.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
 async fn routing_and_send_automation_follow_ids() -> Result<()> {
     let (_dir, mut ctx) = context();
     let created = command(&mut ctx, "track add Bass --type midi").await?;

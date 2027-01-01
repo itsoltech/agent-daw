@@ -360,6 +360,7 @@ pub fn get_device_info(
 		DeviceRef::Builtin(info) => info
 			.params
 			.iter()
+			.filter(|p| info.can_automate(p.id) || args.include_non_automatable)
 			.map(|p| ParamDetail {
 				id: p.id.to_owned(),
 				name: p.name.to_owned(),
@@ -368,7 +369,7 @@ pub fn get_device_info(
 				max: p.max.into(),
 				default: p.default.into(),
 				stepped: false,
-				automatable: true,
+				automatable: info.can_automate(p.id),
 				bypass: false,
 				unit: p.unit.to_owned(),
 				description: p.description.to_owned(),

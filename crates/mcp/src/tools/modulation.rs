@@ -81,6 +81,12 @@ pub fn set_modulators(
 	let mut modulators = Vec::with_capacity(args.modulators.len());
 	for (i, m) in args.modulators.into_iter().enumerate() {
 		for t in &m.targets {
+			if !info.can_automate(&t.param) {
+				return Err(McpError::Invalid(format!(
+					"{} changes processing latency and cannot be modulated",
+					t.param
+				)));
+			}
 			if info.param_index(&t.param).is_none() {
 				return Err(McpError::UnknownParam {
 					device: format!("{} (modulator {i})", device.name),

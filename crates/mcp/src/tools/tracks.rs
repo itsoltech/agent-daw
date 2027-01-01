@@ -354,6 +354,20 @@ pub struct SetAutomationArgs {
 pub fn set_automation(session: &mut Session, args: SetAutomationArgs) -> Result<(), McpError> {
 	let values: Vec<f32> = args.points.iter().map(|p| p.value).collect();
 	let address = resolve_address(session, args.address, &values)?;
+	if !args.points.is_empty()
+		&& let cadenza_core::ParamTarget::Device { device, param } = &address.target
+		&& let Some(info) = session
+			.document()
+			.project()
+			.device(address.track, *device)
+			.and_then(|d| d.builtin_id())
+			.and_then(cadenza_dsp::device_info)
+		&& !info.can_automate(param)
+	{
+		return Err(McpError::Invalid(format!(
+			"{param} changes processing latency and cannot be automated"
+		)));
+	}
 	let points = args
 		.points
 		.into_iter()

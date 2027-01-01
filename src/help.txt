@@ -37,6 +37,33 @@ Humanize MIDI
   Compare renders original.wav, a.wav and b.wav when --out is set. Use --json for
   per-note changes (--offset N --limit N) and revision-guarded apply requests.
 
+Vocal tuning
+  vocal tune @t1 --style "Modern Pop" --key A --scale minor --live on
+  vocal tune @t1 --tolerance 12 --formant -2
+  Inserts Pitch Correct first on an audio track or updates the existing effect.
+  Choose Natural (new insert), Modern Pop, Trap Tune, Hard Tune or Gentle.
+  --retune 0..400ms  --amount 0..100%  --humanize 0..100%
+  --tolerance 0..50cents  --formant -4..4st  --live on|off
+
+Vocal notes on a monophonic audio clip
+  vocal detect @c1
+  vocal analyze @c1 '{"key":"auto"}'
+  vocal notes @c1
+  vocal correct @c1 '{"key":"A minor","center_pct":85,"drift_pct":20}'
+  vocal edit @c1 '{"edits":[{"note":2,"pitch":"C4","cents":-5}]}'
+  vocal split @c1 '{"note":2,"at_beat":3.5}'
+  vocal merge @c1 '{"note":2}'
+  vocal move @c1 '{"notes":[2],"semitones":2,"from_pct":50,"blend_ms":40}'
+  Detect first. The notes list gives note numbers (from 1) and song beats.
+  Split inside a note. Merge joins it to the next note. Check numbers again after
+  splits, merges or partial moves. Pass notes_version from vocal notes to vocal move
+  to reject stale numbers. To follow a MIDI guide, add {"reference_clip_id":"@c2"}
+  to the JSON for analyze, notes or correct.
+  Pass JSON as one argument and omit clip_id. Use tools NAME for the full schema.
+  Tool names in example order
+    detect_audio_notes, analyze_vocal, get_audio_notes, tune_audio_notes,
+    edit_audio_notes, split_audio_note, merge_audio_notes, move_audio_notes
+
 Mix
   plugin relink [--apply]                           preview or fix moved CLAP/VST3 paths
   plugin scan [--path DIR]                          plugin list --format clap

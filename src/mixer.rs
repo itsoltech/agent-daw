@@ -5,6 +5,7 @@ mod catalog;
 mod params;
 #[cfg(test)]
 mod tests;
+mod vocal;
 
 use anyhow::{Context as _, Result, bail, ensure};
 use cadenza_core::{DeviceId, TrackId};
@@ -31,6 +32,8 @@ pub async fn run(ctx: &mut Context, args: &[String]) -> Result<Value> {
         "track" => track(ctx, action, &Args::parse(rest, &[])?),
         "mix" => mix(ctx, action, &Args::parse(rest, &["--pre", "--post"])?),
         "fx" => fx(ctx, action, &Args::parse(rest, &["--pre"])?),
+        "vocal" if action == "tune" => vocal::tune(ctx, &Args::parse(rest, &[])?),
+        "vocal" => bail!("expected vocal tune TRACK"),
         "automation" => params::automation(ctx, action, &Args::parse(rest, &[])?),
         _ => bail!("unknown command {group}"),
     }

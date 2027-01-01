@@ -27,6 +27,35 @@ const NOTES: &[(u8, f64, f64)] = &[
 ];
 
 #[test]
+fn vocal_modes_compensate_parallel_paths_and_reject_latency_automation() {
+	for (live, delay) in [(0.0, 964), (1.0, 388)] {
+		let mut wet = synth_track("wet", NOTES, 4.0);
+		let tune = Device::builtin("pitch_correct", "Pitch Correct")
+			.with_param("amount", 0.0)
+			.with_param("live", live);
+		let id = tune.id;
+		wet.channel.inserts.push(tune);
+		let mut dry = synth_track("dry", NOTES, 4.0);
+		dry.channel.inserts.push(inverter());
+		let mut p = project(vec![wet, dry]);
+		p.automation.push(cadenza_model::AutomationLane::new(
+			cadenza_core::ParamAddress::device(Some(p.tracks[0].id), id, "live"),
+			vec![cadenza_model::AutomationPoint::new(beats(1.0), 1.0 - live)],
+		));
+		let mut graph = compile(&p, 48_000, 512).unwrap();
+		assert_eq!(graph.latency_samples(), delay);
+		let index = cadenza_dsp::device_info("pitch_correct")
+			.unwrap()
+			.param_index("live")
+			.unwrap();
+		assert!(!graph.set_device_param(id, index, 1.0 - live));
+		let sum = render_offline(&p, &opts(4.0)).unwrap();
+		assert!(graph.warnings().iter().any(|w| w.contains("latency")));
+		assert!(peak(&sum.left).max(peak(&sum.right)) < 1e-5);
+	}
+}
+
+#[test]
 fn latent_path_nulls_against_inverted_dry_path() {
 	let mut wet = synth_track("wet", NOTES, 4.0);
 	wet.channel.inserts.push(transparent_limiter());

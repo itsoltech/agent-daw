@@ -561,6 +561,43 @@ fn a_count_in_at_the_song_start_shows_its_bars_and_survives_a_reload() {
 }
 
 #[test]
+fn live_vocal_tuning_corrects_the_monitor_and_records_the_original() {
+	let dir = tempfile::tempdir().unwrap();
+	let (mut p, track) = vox_project(MonitorMode::On);
+	p.tracks[0].channel.inserts.push(
+		Device::builtin("pitch_correct", "Pitch Correct")
+			.with_param("live", 1.0)
+			.with_param("retune", 0.0),
+	);
+	let (mut player, mut dev) = Player::virtual_device(SR, 2);
+	player.load(&p).unwrap();
+	player.set_armed(track, true).unwrap();
+	player
+		.start_recording(&audio_setup(dir.path(), track, 0))
+		.unwrap();
+	let mut stream = 0;
+	let output = run(&mut dev, &mut stream, 200, &|j| {
+		(std::f32::consts::TAU * 448.0 * j as f32 / SR as f32).sin() * 0.35
+	});
+	player.request_stop_recording().unwrap();
+	run(&mut dev, &mut stream, 1, &|_| 0.0);
+	let rec = player
+		.finish_recording(std::time::Duration::from_secs(5))
+		.unwrap();
+	assert_eq!(rec.dropouts, 0);
+	let doc = apply(&p, &rec, &RecordOptions::default());
+	let ClipContent::Audio { file, .. } = &doc.project().tracks[0].clips[0].content else {
+		panic!("expected audio")
+	};
+	let pitch =
+		|x: &[f32]| cadenza_dsp::util::pitch::detect_pitch(&x[16_000..40_000], SR as f32).unwrap();
+	let monitor = pitch(&output.iter().step_by(2).copied().collect::<Vec<_>>());
+	let dry = pitch(&read_wav(file));
+	assert!((monitor - 440.0).abs() < 0.3, "monitor {monitor} Hz");
+	assert!((dry - 448.0).abs() < 0.3, "recording {dry} Hz");
+}
+
+#[test]
 fn input_monitoring_follows_the_mode() {
 	let level = |mode: MonitorMode, armed: bool, playing: bool| {
 		let (p, track) = vox_project(mode);

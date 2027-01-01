@@ -49,6 +49,24 @@ bufora i czasu reakcji sterownika. Aby usłyszeć wybrzmienie po ostatnim
 klipie, podaj odpowiednio dłuższy czas. Silnik kompensuje zmierzone opóźnienie
 wejścia i może zapisać do sekundy dodatkowych próbek po końcu ujęcia.
 
+## Nagrywanie z korekcją wokalu
+
+W pustym projekcie utwórz ścieżkę i ustaw tonację podkładu. Poniższy przykład
+zakłada a-moll i pierwszą ścieżkę `@t1`. Załóż słuchawki i wyłącz bezpośredni
+odsłuch w interfejsie audio, jeśli słyszysz jednocześnie dwa głosy.
+
+```sh
+agent-daw track add Wokal --type audio
+agent-daw vocal tune @t1 --style "Modern Pop" --key A --scale minor --live on
+agent-daw record @t1 --seconds 8 --monitor
+agent-daw vocal tune @t1 --live off
+agent-daw play
+```
+
+`--monitor` kieruje głos przez efekty ścieżki. W pliku WAV pozostaje
+oryginalne wykonanie. Ostatnie polecenie `vocal tune` przełącza korekcję
+na tryb Studio do miksu. Możesz później [zmienić styl lub wyłączyć efekt](mixer.md#korekcja-wokalu-w-czasie-rzeczywistym).
+
 ## Wybór systemu audio
 
 `agent-daw devices --hosts` pokazuje systemy audio (hosty) obsługiwane przez

@@ -8,7 +8,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use cadenza_core::{AudioNoteId, ClipId};
+use cadenza_core::{AudioNoteId, ClipId, TrackId};
 use cadenza_model::{
 	AudioNote, AudioNotePatch, ClipContent, Command, NoteEdits, NoteSpan, Project,
 };
@@ -56,7 +56,7 @@ impl NoteTool {
 
 	pub fn label(self) -> &'static str {
 		match self {
-			NoteTool::Main => mark("Main"),
+			NoteTool::Main => mark("Pitch"),
 			NoteTool::Modulation => mark("Vibrato"),
 			NoteTool::Drift => mark("Drift"),
 			NoteTool::Formant => mark("Formant"),
@@ -397,9 +397,59 @@ pub fn moved_pitches(
 				Some(key) => snap(key, p),
 				None => p,
 			};
-			(n.id, p)
+			(n.id, bounded_pitch(n, p, snap_to))
 		})
 		.collect()
+}
+
+// Audition, drag preview and the final patch must agree at the MIDI and
+// two-octave limits. Stay on a scale tone even at a fractional limit.
+fn bounded_pitch(n: &AudioNote, pitch: f64, snap_to: Option<Option<&Scale>>) -> f64 {
+	let limit = cadenza_model::audio_notes::MAX_SHIFT;
+	let low = (n.center - limit).max(0.0);
+	let high = (n.center + limit).min(127.0);
+	let bounded = pitch.clamp(low, high);
+	if let Some(key) = snap_to
+		&& (bounded != pitch || key.is_some_and(|k| !k.contains(pitch as u8)))
+	{
+		return (low.ceil() as u8..=high.floor() as u8)
+			.filter(|&p| key.is_none_or(|k| k.contains(p)))
+			.map(f64::from)
+			.min_by(|a, b| (a - bounded).abs().total_cmp(&(b - bounded).abs()))
+			.unwrap_or(n.result_pitch());
+	}
+	bounded
+}
+
+/// Arrow keys move by scale degrees. Snapping a one-semitone delta can get
+/// stuck on the starting pitch between two whole steps, e.g. C to D.
+pub fn step_pitch(
+	clip: ClipId,
+	edits: &NoteEdits,
+	view: &NoteEditorView,
+	direction: i32,
+) -> Option<Command> {
+	let key = view.scale(edits);
+	let snap_to = view.snap.then_some(key.as_ref());
+	let patches = selected(edits, &view.selection)
+		.filter_map(|n| {
+			let p = n.result_pitch();
+			let pitch = match snap_to {
+				Some(Some(scale)) => {
+					f64::from(scale.transpose(snap(Some(scale), p) as u8, direction))
+				}
+				Some(None) => p.round() + f64::from(direction),
+				None => p + f64::from(direction),
+			};
+			let pitch = bounded_pitch(n, pitch, snap_to);
+			((pitch - p).abs() > 1e-9).then(|| pitch_patch(n, pitch))
+		})
+		.collect();
+	command(
+		clip,
+		"Retune notes",
+		with_blend(edits, patches, view.blend_ms),
+	)
 }
 
 /// Retunes `ids` by `delta` semitones (see [`moved_pitches`]).
@@ -491,7 +541,12 @@ pub fn tool_edit(
 
 /// Where a note sits in the output: its time edit, else where it was sung.
 pub fn note_span(n: &AudioNote) -> (f64, f64) {
-	n.time.map_or((n.start, n.end), |t| (t.start, t.end))
+	n.output_span()
+}
+
+/// Map the drawn position back to the file before splitting a moved note.
+pub fn source_time(n: &AudioNote, at: f64) -> f64 {
+	n.source_at(at)
 }
 
 /// Moves `ids` by `delta` seconds; refuses moves that would cross a neighbour.
@@ -738,7 +793,12 @@ pub fn boundary_at(edits: &NoteEdits, s: f64, tolerance: f64) -> Option<AudioNot
 		.notes
 		.windows(2)
 		.filter(|w| w[1].start - w[0].end <= 0.03)
-		.map(|w| (w[0].id, (0.5 * (w[0].end + w[1].start) - s).abs()))
+		.map(|w| {
+			(
+				w[0].id,
+				(0.5 * (note_span(&w[0]).1 + note_span(&w[1]).0) - s).abs(),
+			)
+		})
 		.filter(|(_, d)| *d <= tolerance)
 		.min_by(|a, b| a.1.total_cmp(&b.1))
 		.map(|(id, _)| id)
@@ -928,6 +988,112 @@ pub fn edited_curve(analysis: &Analysis, edits: &NoteEdits) -> Vec<Option<f64>> 
 }
 
 impl super::AppState {
+	/// Resolve the editor's stable IDs against the current clip, in the same
+	/// one-based order used by get_audio_notes, including after a split.
+	pub(super) fn audio_notes_context(&self) -> Option<String> {
+		use cadenza_mcp::tools::{notes::scale_name, tuning::VocalClip};
+		let audio = &self.view.audio;
+		if !self.view.audio_editor
+			|| self.view.device_editor
+			|| !self.view.panels.visible(super::PanelKind::PianoRoll)
+			|| audio.mode != EditorMode::Notes
+		{
+			return None;
+		}
+		let clip = audio.clip?;
+		let project = self.project();
+		let vocal = VocalClip::find(project, clip).ok()?;
+		let (track, _) = project.find_clip(clip)?;
+		let mut out = format!("clip_id={clip}, track_id={}", track.id);
+		if track.freeze.is_some() || self.poly_layers.polyphonic(vocal.file) == Some(true) {
+			return Some(format!(
+				"{out}, read only (frozen track or polyphonic recording)"
+			));
+		}
+		let Some(edits) = vocal.notes else {
+			return Some(format!("{out}, no detected notes yet"));
+		};
+		let view = &audio.notes;
+		let scale = view
+			.scale(edits)
+			.as_ref()
+			.map(scale_name)
+			.unwrap_or_else(|| "nearest".into());
+		out.push_str(&format!(
+			", key={scale}, snap={}, blend_ms={}, notes_version={}, {} notes",
+			view.snap,
+			view.blend_ms,
+			vocal.notes_version(),
+			edits.notes.len()
+		));
+		let selected: Vec<_> = edits
+			.notes
+			.iter()
+			.enumerate()
+			.filter(|(_, n)| view.selection.contains(&n.id))
+			.map(|(i, _)| i + 1)
+			.collect();
+		if selected.len() > 200 {
+			// A ruler selection can span thousands of notes. Keep the exact
+			// numbers available to the agent without listing each one.
+			let groups = selected.chunk_by(|a, b| *b == *a + 1);
+			let ranges = groups
+				.map(|g| match g {
+					[n] => n.to_string(),
+					_ => format!("{}-{}", g[0], g[g.len() - 1]),
+				})
+				.collect::<Vec<_>>();
+			out.push_str(&format!(
+				", selected note numbers (inclusive)={}",
+				ranges.join(", ")
+			));
+		} else {
+			out.push_str(&format!(", selected notes={selected:?}"));
+			for &i in selected.iter().take(12) {
+				let note = &edits.notes[i - 1];
+				let (a, b) = note.output_span();
+				out.push_str(&format!(
+					", #{i} {} beats {:.2}–{:.2}",
+					super::pitch_correct_editor::pitch_text(note.result_pitch() as f32),
+					vocal.beat(project, a.max(vocal.region.0)),
+					vocal.beat(project, b.min(vocal.region.1))
+				));
+			}
+		}
+		if let Some((a, b)) = view.shown_range(edits) {
+			out.push_str(&format!(
+				", ruler selection beats {:.2}–{:.2}",
+				vocal.beat(project, a),
+				vocal.beat(project, b)
+			));
+		}
+		Some(out)
+	}
+
+	/// An explicit selection takes priority. A track with just one take can
+	/// open it directly, but never guess between several takes.
+	pub fn note_editor_target(&self, track: TrackId) -> Option<ClipId> {
+		let track = self.project().track(track)?;
+		if track.freeze.is_some() {
+			return None;
+		}
+		let clip = if self.selection.clips.is_empty() {
+			let [clip] = track.clips.as_slice() else {
+				return None;
+			};
+			clip
+		} else {
+			if self.selection.clips.len() != 1 {
+				return None;
+			}
+			track
+				.clips
+				.iter()
+				.find(|c| self.selection.clips.contains(&c.id))?
+		};
+		(!clip.is_midi()).then_some(clip.id)
+	}
+
 	fn note_cache(&self) -> PathBuf {
 		self.analysis_cache
 			.clone()
@@ -1165,14 +1331,17 @@ impl super::AppState {
 			KeyChoice::Chromatic => Some("nearest".to_owned()),
 			KeyChoice::Scale(s) => Some(cadenza_mcp::tools::notes::scale_name(s)),
 		};
+		let context = self.ai_context();
+		let selection = self.view.audio.clip == Some(clip)
+			&& context.open_audio_notes.is_some()
+			&& !self.view.audio.notes.selection.is_empty();
 		let brief = cadenza_agent::TuningBrief {
 			clip: described,
 			key,
 			reference: None,
-			notes: None,
+			notes: selection.then(|| "Tune only the selected audio notes in the editor. Pass their current numbers explicitly in tune_audio_notes.notes. Keep the boundaries and the rest of the clip intact".into()),
 		};
 		let label = crate::i18n::trf("Tune '{clip}' with AI", &[("clip", &r.clip.name)]);
-		let context = self.ai_context();
 		let session = self.session.clone();
 		self.begin_ai_changes(cadenza_agent::TUNING_UNDO_LABEL);
 		let sent = self.ai.send_tuning_pass(&label, brief, context, &session);
@@ -1280,6 +1449,29 @@ mod tests {
 		let cmd = move_pitch(clip, &after, &ids(&after, &[0]), -0.7, None, 0.0).unwrap();
 		let back = run(&mut p, cmd);
 		assert_eq!(back.notes[0].pitch, None);
+		// Dragging beyond two octaves still previews the pitch the model accepts.
+		let extreme = moved_pitches(&e, &ids(&e, &[0]), -40.0, Some(Some(&c_major)));
+		assert_eq!(extreme[0].1, 38.0);
+		let free = moved_pitches(&e, &ids(&e, &[0]), 40.0, None);
+		assert_eq!(free[0].1, 84.3);
+	}
+
+	#[test]
+	fn arrows_move_each_selected_note_by_one_scale_degree() {
+		let e = edits();
+		let (mut p, clip) = project(&e);
+		let v = NoteEditorView {
+			selection: ids(&e, &[0, 1]),
+			key: KeyChoice::Scale(Scale::parse("C major").unwrap()),
+			..Default::default()
+		};
+		let up = run(&mut p, step_pitch(clip, &e, &v, 1).unwrap());
+		assert_eq!(up.notes[0].pitch, Some(62.0));
+		assert_eq!(up.notes[1].pitch, Some(65.0));
+		assert_eq!(up.notes[2], e.notes[2]);
+		let down = run(&mut p, step_pitch(clip, &up, &v, -1).unwrap());
+		assert_eq!(down.notes[0].pitch, Some(60.0));
+		assert_eq!(down.notes[1].pitch, Some(64.0));
 	}
 
 	#[test]
@@ -1466,11 +1658,8 @@ mod tests {
 		assert_eq!(NoteEditorView::default().scale(&e), None);
 	}
 
-	#[test]
-	fn detect_split_merge_and_remove_are_undo_steps() {
+	fn write_take(wav: &Path) {
 		use cadenza_notes::eval::synth::{Phrase, SynthNote, Vowel, render};
-		let dir = tempfile::tempdir().unwrap();
-		let wav = dir.path().join("vox.wav");
 		let r = render(&Phrase {
 			notes: vec![
 				SynthNote::new(57.0, 0.6),
@@ -1485,10 +1674,130 @@ mod tests {
 		let buf = cadenza_audio_io::AudioBuffer::from_planar(22_050, vec![r.samples]).unwrap();
 		cadenza_audio_io::export(
 			&buf,
-			&wav,
+			wav,
 			&cadenza_audio_io::ExportOptions::wav(cadenza_audio_io::WavSampleFormat::Float32),
 		)
 		.unwrap();
+	}
+
+	#[test]
+	fn chat_moves_only_the_selected_vocal_tail_and_sets_the_track_style() {
+		use crate::state::tests::ai_chat::{chat_state, wait};
+		use cadenza_agent::scripted::ScriptedTurn;
+		use cadenza_core::Tick;
+		use serde_json::json;
+		let dir = tempfile::tempdir().unwrap();
+		let wav = dir.path().join("vox.wav");
+		write_take(&wav);
+		let clip = Clip::audio("Lead", Tick::ZERO, Tick::from_beats(4.0), &wav);
+		let id = clip.id;
+		let track = Track::new("Vocal", TrackKind::Audio);
+		let track_id = track.id;
+		let mut chat = chat_state(
+			vec![
+				ScriptedTurn::tools(
+					None,
+					&[(
+						"move_audio_notes",
+						&json!({
+							"clip_id":id, "notes":[2], "from_pct":50, "pitch":"G4", "blend_ms":25
+						})
+						.to_string(),
+					)],
+				),
+				ScriptedTurn::text("Zmieniona końcówka."),
+				ScriptedTurn::tools(
+					None,
+					&[(
+						"set_vocal_tune",
+						&json!({
+							"track_id":track_id, "style":"Modern Pop", "key":"A", "scale":"minor"
+						})
+						.to_string(),
+					)],
+				),
+				ScriptedTurn::text("Modern Pop w a-moll."),
+			],
+			0,
+			true,
+		);
+		let s = &mut chat.state;
+		assert!(s.apply(Command::AddTrack { track, index: None }));
+		assert!(s.apply(Command::AddClip {
+			track: track_id,
+			clip
+		}));
+		let analysis = analyze_file(&wav, &dir.path().join("cache")).unwrap();
+		s.note_analyses.insert(wav, analysis);
+		assert!(s.detect_notes(id, None));
+		assert!(s.open_note_editor(id));
+		let notes = |s: &crate::state::AppState| clip_notes(s.project(), id).unwrap().0;
+		let original = notes(s);
+		s.view.audio.notes.selection.insert(original.notes[1].id);
+		s.view.audio.notes.key = KeyChoice::Scale(Scale::parse("A minor").unwrap());
+		s.view.audio.notes.blend_ms = 25.0;
+		let context = s.ai_context().render();
+		for expected in [
+			format!("clip_id={id}"),
+			format!("track_id={track_id}"),
+			"selected notes=[2]".into(),
+			"key=A natural minor".into(),
+			"snap=true".into(),
+			"blend_ms=25".into(),
+			"notes_version=".into(),
+			"#2 D4".into(),
+		] {
+			assert!(
+				context.contains(&expected),
+				"{expected} missing in {context}"
+			);
+		}
+		let depth = s.document().history_labels().len();
+		assert!(s.send_ai("Przenieś drugą połowę zaznaczonej nuty na G4."));
+		wait(s);
+		assert_eq!(s.document().history_labels().len(), depth + 1);
+		let moved = notes(s);
+		assert_eq!(moved.notes.len(), 3);
+		assert_eq!(moved.notes[0], original.notes[0]);
+		assert!(moved.notes[1].pitch.is_none());
+		assert_eq!(moved.notes[2].pitch, Some(67.0));
+		assert_eq!(moved.notes[2].blend_ms, 25.0);
+		assert!(
+			s.project()
+				.track(track_id)
+				.unwrap()
+				.channel
+				.inserts
+				.is_empty()
+		);
+		s.close_piano_roll();
+		assert!(s.ai_context().open_audio_notes.is_none());
+		assert!(s.send_ai("Ustaw na wokalu Modern Pop w a-moll."));
+		wait(s);
+		let fx = &s.project().track(track_id).unwrap().channel.inserts;
+		assert_eq!(fx.len(), 1);
+		assert_eq!(fx[0].builtin_id(), Some("pitch_correct"));
+		assert_eq!(fx[0].params["retune"], 15.0);
+		assert_eq!(notes(s), moved);
+		s.undo();
+		assert!(
+			s.project()
+				.track(track_id)
+				.unwrap()
+				.channel
+				.inserts
+				.is_empty()
+		);
+		assert_eq!(notes(s), moved);
+		s.undo();
+		assert_eq!(notes(s), original);
+	}
+
+	#[test]
+	fn detect_split_merge_and_remove_are_undo_steps() {
+		let dir = tempfile::tempdir().unwrap();
+		let wav = dir.path().join("vox.wav");
+		write_take(&wav);
 		let mut s = crate::state::AppState::headless();
 		s.import_audio(&wav);
 		let clip = s.project().tracks.last().unwrap().clips[0].id;

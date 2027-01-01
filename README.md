@@ -108,6 +108,21 @@ Poniższy przykład tworzy nowy projekt bez dodatkowych wtyczek. Nuty zapisano j
 
 `master --dry-run` mierzy proponowane ustawienia na kopii. Pomiń `--dry-run`, żeby zastosować wynik spełniający zadany poziom głośności i pułap true peak. W przykładzie eksport zachowuje oryginalny miks. Przy eksporcie końcowym korzystaj z `render` i `export stems` w CLI lub MCP. Natywne okno ma własny mechanizm eksportu Cadenzy, który może pominąć niedostępną wtyczkę.
 
+## Strojenie wokalu
+
+Zaznacz ścieżkę audio z jednym głosem i wybierz **Track → Vocal Tune…**. To samo polecenie znajdziesz pod prawym przyciskiem myszy na klipie. Otwiera wbudowany efekt **Pitch Correct** dla całej ścieżki. Przy pierwszym użyciu dodaje go na początku łańcucha. Jeśli efekt już istnieje, zachowuje jego ustawienia i stan włączenia.
+
+![Wokal w a-moll z korekcją Modern Pop w trybie Live. Szara linia pokazuje oryginalną wysokość dźwięku, niebieska po korekcji.](docs/vocal-tune.png)
+
+1. Ustaw **Key** i **Scale** zgodnie z utworem, np. **A** i **Minor** dla a-moll. Jeśli nie znasz tonacji, zacznij od **Chromatic**. Możesz też wskazać ścieżkę MIDI jako źródło melodii.
+2. Wypróbuj **Natural** i **Hard Tune** na tej samej frazie. Zmiana stylu zachowuje tonację. Zwiększ **Tolerance**, żeby zostawić drobne odchylenia, a **Humanize**, żeby zachować wibrato na długich nutach. **Formant** zmienia barwę głosu.
+3. Przed nagraniem załóż słuchawki i wybierz **Live**. W menu **No input** wybierz kanał mikrofonu, uzbrój ścieżkę do nagrania i pod prawym przyciskiem myszy na ikonie głośnika wybierz **Auto**. Słyszysz korekcję, a plik WAV zachowuje oryginalny głos. Przy 48 kHz sam efekt dodaje 8,1 ms w trybie **Live** (od 80 Hz) i 20,1 ms w **Studio** (od 50 Hz). Do niskich głosów i miksu wybierz **Studio**. Przy odtwarzaniu silnik kompensuje opóźnienie.
+4. Żeby zmienić melodię nagrania, zaznacz klip i wybierz **Track → Edit notes…**. Narzędziem **Pitch** przeciągnij nutę w górę lub w dół. Aby zmienić samą końcówkę, kliknij dwukrotnie w miejscu podziału i przesuń drugą część. Edytor działa również bez efektu **Vocal Tune**.
+
+W otwartym edytorze **Notes** zaznacz nutę i napisz w czacie „Przenieś drugą połowę zaznaczonej nuty na C4, zachowaj wibrato”. Agent widzi zaznaczenie, tonację i ustawienia **Snap** oraz **Blend**. Żeby włączyć automatyczną korekcję całej ścieżki, napisz „Ustaw na wokalu Modern Pop w a-moll w trybie Studio”.
+
+[Ręczna edycja wokalu](docs/edit.md#ręczna-edycja-wokalu) · [Polecenia dla agenta](docs/edit.md#edycja-wokalu-przez-agenta) · [Nagrywanie z odsłuchem](docs/live.md#nagrywanie-z-korekcją-wokalu) · [Sterowanie przez CLI i MCP](docs/mixer.md#korekcja-wokalu-w-czasie-rzeczywistym)
+
 ## Porównanie wykonań MIDI
 
 W piano roll kliknij **Humanize** obok **Quantize**. Przełączaj **Original**, **A** i **B** podczas gry. Każdy wariant ma własny profil, parametry i ziarno. **Apply** zapisuje wybrany wariant w jednym kroku. W [przykładzie „Kalka”](docs/humanize.md) możesz usłyszeć wpływ swingu, opóźnienia werbla i zmiennych akcentów na tle tej samej partii basu.

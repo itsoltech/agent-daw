@@ -156,7 +156,10 @@ impl AudioEditorUi {
 		);
 		let ui = &mut bar;
 		ui.spacing_mut().item_spacing.x = 5.0;
-		super::widgets::panel_title(ui, tr("Audio editor"), Some("F7"));
+		let notes = state.view.audio.mode == EditorMode::Notes && r.is_some();
+		if !notes || rect.width() >= 1080.0 {
+			super::widgets::panel_title(ui, tr("Audio editor"), Some("F7"));
+		}
 		let Some(r) = r else {
 			return;
 		};
@@ -166,18 +169,30 @@ impl AudioEditorUi {
 			.map_or(theme::ACCENT, |t| theme::track_color(t.color.as_deref()));
 		let (dot, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
 		ui.painter().rect_filled(dot, CornerRadius::same(2), color);
-		ui.label(RichText::new(&r.clip.name).strong().color(theme::TEXT));
-		ui.label(
-			RichText::new(
-				r.file
-					.file_name()
-					.map(|f| f.to_string_lossy().into_owned())
-					.unwrap_or_default(),
+		if notes {
+			// Keep the scale and the audition controls reachable on laptops
+			// and when recording files have long names.
+			let name = super::mixer::elide(ui, &r.clip.name, &theme::semibold(12.0), 104.0);
+			ui.label(
+				RichText::new(name)
+					.font(theme::semibold(12.0))
+					.color(theme::TEXT),
 			)
-			.font(theme::small())
-			.color(theme::TEXT_DIM),
-		)
-		.on_hover_text(r.file.display().to_string());
+			.on_hover_text(r.file.display().to_string());
+		} else {
+			ui.label(RichText::new(&r.clip.name).strong().color(theme::TEXT));
+			ui.label(
+				RichText::new(
+					r.file
+						.file_name()
+						.map(|f| f.to_string_lossy().into_owned())
+						.unwrap_or_default(),
+				)
+				.font(theme::small())
+				.color(theme::TEXT_DIM),
+			)
+			.on_hover_text(r.file.display().to_string());
+		}
 		ui.separator();
 		let modes = [tr("Waveform"), tr("Notes")];
 		let mode = state.view.audio.mode;
@@ -188,8 +203,10 @@ impl AudioEditorUi {
 			150.0,
 		) {
 			if i == 1 {
+				state.view.audio.framed = None;
 				state.open_note_editor(r.clip.id);
 			} else {
+				state.view.audio.framed = None;
 				state.view.audio.mode = EditorMode::Waveform;
 			}
 		}

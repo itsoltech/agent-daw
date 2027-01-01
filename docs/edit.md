@@ -165,6 +165,81 @@ agent-daw audio stretch @c3 --ratio 1.25 --semitones -2
   `redo`. Limit wynosi 100 mln próbek łącznie dla wszystkich kanałów dłuższego
   z obu fragmentów. Przed rozciąganiem trzeba usunąć edycje nut audio.
 
+## Ręczna edycja wokalu
+
+Zaznacz klip z nagraniem jednego głosu i wybierz **Track → Edit notes…**.
+Możesz też kliknąć klip prawym przyciskiem i wybrać **Edit notes…**.
+Po analizie w zakładce **Notes** zobaczysz nuty i linię pokazującą, jak zmienia
+się wysokość głosu. Edycje zapisują się w projekcie. Plik źródłowy pozostaje
+bez zmian. W nagraniach wielogłosowych nuty akordów są tylko do odczytu.
+
+![Przeciąganie E4 na G4 w skali a-moll. Obrys pokazuje pierwotne położenie nuty, a niebieski wiersz wskazuje cel.](vocal-notes.png)
+
+1. Wybierz **Pitch** (`1`). W wąskim oknie znajdziesz to narzędzie na liście
+   obok **Snap**. Zatrzymaj odtwarzanie i włącz **Hear**, żeby słyszeć
+   przeciąganą nutę.
+2. Przeciągnij nutę pionowo. Podpowiedź pokazuje wysokość przed zmianą i po niej
+   oraz różnicę w centach. **Snap** przyciąga do dźwięków wybranej skali.
+   Możesz użyć wykrytej tonacji, wybrać własną lub ustawić **Chromatic**,
+   żeby mieć dostęp do każdego półtonu. Przytrzymanie `Alt` odwraca działanie
+   **Snap** na czas przeciągania.
+3. Aby zmienić tylko końcówkę długiej nuty, kliknij ją dwukrotnie w miejscu
+   podziału, ponad 20 ms od obu końców. Przeciągnij drugą część, np. z A3 na C4.
+   Dwuklik na wspólnej granicy połączy części z zachowaniem ustawień lewej
+   części, w tym jej przesunięcia wysokości.
+
+Przy włączonym **Snap** klawisze `↑` i `↓` przesuwają zaznaczone nuty
+o stopień skali, a z `Shift` o oktawę. `Esc` anuluje przeciąganie.
+Każdy zakończony ruch można cofnąć osobno (`Ctrl+Z` lub `⌘Z`).
+
+Do ręcznej edycji wystarczy **Notes**. Jeśli chcesz też korygować ścieżkę
+automatycznie, **Use key in Vocal Tune** przenosi tonację do efektu,
+o ile obsługuje on wybraną skalę. Ręczne poprawki pozostają w klipie.
+
+## Edycja wokalu przez agenta
+
+Zostaw **Notes** otwarte i zaznacz jedną nutę lub kilka. Czat odczytuje
+bieżące zaznaczenie przy każdej prośbie. Możesz napisać na przykład
+„Podnieś zaznaczone nuty o jeden stopień skali”, „Przesuń drugą nutę
+o 20 ms w lewo” albo „Zmień tylko ostatnią ćwiartkę zaznaczonej nuty na G4”.
+Każdą prośbę można cofnąć jednym krokiem. Zmiana melodii nie wymaga
+włączenia efektu na ścieżce ani wysyłania nagrania do modelu.
+
+Zewnętrzny agent korzysta z tych samych operacji przez `daw_command`.
+Odczytaj identyfikator klipu z `daw_snapshot`. Jeśli nuty nie zostały
+jeszcze wykryte, wywołaj `vocal detect`. Przykład dla klipu `@c1`
+zmienia drugą połowę ósmej nuty i odczytuje wynik.
+
+```sh
+agent-daw vocal detect @c1
+agent-daw vocal notes @c1
+agent-daw vocal move @c1 '{"notes":[8],"from_pct":50,"pitch":"C4","blend_ms":40}'
+agent-daw vocal notes @c1
+```
+
+W MCP przekaż JSON jako pojedynczy element `argv`. Do edycji dołącz
+aktualne `epoch` i `rev`. Możesz też przekazać w obiekcie operacji
+`notes_version` z ostatniego odczytu, aby odrzucić ruch po zmianie nut.
+Po cięciu, scaleniu lub ponownej analizie odczytaj numery ponownie.
+
+| Operacja CLI | Narzędzie wbudowanego agenta | Zastosowanie |
+|---|---|---|
+| `vocal detect` | `detect_audio_notes` | Wykrywa nuty i zachowuje rozpoznane wcześniejsze edycje. |
+| `vocal analyze` | `analyze_vocal` | Ocenia tonację i odchylenia intonacji. |
+| `vocal notes` | `get_audio_notes` | Pokazuje numery od 1, pozycje w utworze i aktualne wysokości. |
+| `vocal move` | `move_audio_notes` | Przesuwa nuty lub wydzieloną część jednej nuty. |
+| `vocal edit` | `edit_audio_notes` | Zmienia wysokość w centach, wibrato, dryf, formant, głośność i przejścia. |
+| `vocal split` i `vocal merge` | `split_audio_note` i `merge_audio_notes` | Dzieli nutę na wskazanym bicie utworu lub łączy ją z następną. |
+| `vocal correct` | `tune_audio_notes` | Koryguje wybrane nuty lub cały klip według tonacji albo melodii MIDI. |
+| `vocal tune` | `set_vocal_tune` | Ustawia [automatyczną korekcję ścieżki](mixer.md#korekcja-wokalu-w-czasie-rzeczywistym). |
+
+W `vocal move` podaj numery w `notes` i wybierz `pitch` dla konkretnego
+dźwięku, `semitones` dla dokładnego przesunięcia o podaną liczbę półtonów
+lub `steps` z `key` dla stopni skali. Dodatnie `time_ms` opóźnia nuty,
+ujemne je przyspiesza. `from_pct` i `to_pct` odnoszą się do słyszalnej
+części jednej nuty. Jeśli cięcie pozostawiłoby fragment o długości do 20 ms
+lub zmiana czasu naruszałaby kolejność nut, cała operacja zostanie odrzucona.
+
 ## Pliki MIDI
 
 ```text

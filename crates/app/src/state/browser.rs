@@ -31,6 +31,8 @@ impl BrowserItem {
 				self.name.to_lowercase().contains(word)
 					|| self.detail.to_lowercase().contains(word)
 					|| self.id.to_lowercase().contains(word)
+					|| self.id == "pitch_correct"
+						&& "vocal tune auto tune autotune auto-tune pitch correction".contains(word)
 			})
 	}
 }
@@ -85,5 +87,11 @@ mod tests {
 		assert_eq!(found.len(), 1);
 		assert!(all.iter().all(|i| i.matches("  ")));
 		assert!(!all.iter().any(|i| i.matches("zzz")));
+		for query in ["auto tune", "Auto-Tune", "autotune", "vocal tune"] {
+			assert!(
+				all.iter()
+					.any(|i| i.id == "pitch_correct" && i.matches(query))
+			);
+		}
 	}
 }

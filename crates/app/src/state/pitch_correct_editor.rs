@@ -5,11 +5,16 @@
 
 use std::collections::VecDeque;
 
-use cadenza_dsp::effects::pitch_correct::{SCALE_MASKS, SCALE_NAMES};
+use cadenza_core::TrackId;
+use cadenza_dsp::effects::pitch_correct::{SCALE_MASKS, SCALE_NAMES, VOCAL_STYLES, vocal_style};
 use cadenza_dsp::{DeviceInfo, ParamInfo};
+use cadenza_model::{Command, Device, TrackKind};
+use cadenza_theory::Scale;
 
 use crate::i18n::mark;
+use crate::state::AppState;
 use crate::state::poly_synth_editor::note_name;
+use crate::state::selection::DeviceRef;
 
 pub const KEY: &str = "key";
 pub const SCALE: &str = "scale";
@@ -19,6 +24,9 @@ pub const AMOUNT: &str = "amount";
 pub const TRANSPOSE: &str = "transpose";
 pub const REFERENCE: &str = "reference";
 pub const MIDI: &str = "midi";
+pub const TOLERANCE: &str = "tolerance";
+pub const FORMANT: &str = "formant";
+pub const LIVE: &str = "live";
 
 /// The `midi` param's modes, by value.
 pub const MIDI_MODES: [&str; 3] = [
@@ -60,6 +68,70 @@ pub fn info() -> &'static DeviceInfo {
 	cadenza_dsp::device_info("pitch_correct").expect("pitch correct is a built-in")
 }
 
+/// Match actual pitch classes, since the note editor and the effect order their
+/// scales differently. Never silently substitute a different mode.
+pub fn scale_params(scale: Scale) -> Option<[(&'static str, f32); 2]> {
+	let mask = scale
+		.kind
+		.intervals()
+		.iter()
+		.fold(0u16, |m, i| m | (1 << i));
+	let index = SCALE_MASKS.iter().position(|m| *m == mask)?;
+	Some([(KEY, f32::from(scale.root.0)), (SCALE, index as f32)])
+}
+
+impl AppState {
+	/// Reopen an existing insert as-is. On first use place it before compression,
+	/// delay and reverb. An explicit key transfer is a single undoable edit.
+	pub fn open_vocal_tune(&mut self, track: TrackId, key: Option<Scale>) -> bool {
+		let Some(t) = self.project().track(track) else {
+			return false;
+		};
+		if t.kind != TrackKind::Audio || t.freeze.is_some() {
+			return false;
+		}
+		let tuning = key.and_then(scale_params);
+		if key.is_some() && tuning.is_none() {
+			return false;
+		}
+		let owner = Some(track);
+		let device = if let Some(d) = t
+			.channel
+			.inserts
+			.iter()
+			.find(|d| d.builtin_id() == Some(info().id))
+		{
+			let id = d.id;
+			if let Some(params) = tuning {
+				self.commit_params(owner, id, &params, "Set vocal key");
+			}
+			id
+		} else {
+			let mut d = Device::builtin(info().id, info().name);
+			for (id, value) in vocal_style("Natural")
+				.expect("factory style")
+				.into_iter()
+				.chain(tuning.into_iter().flatten())
+			{
+				d.params.insert(id.to_owned(), value);
+			}
+			let id = d.id;
+			if !self.apply(Command::InsertDevice {
+				track: owner,
+				device: d,
+				index: Some(0),
+			}) {
+				return false;
+			}
+			id
+		};
+		self.open_device_in_dock(DeviceRef {
+			track: owner,
+			device,
+		})
+	}
+}
+
 fn param(id: &str) -> &'static ParamInfo {
 	info().param(id).expect("a pitch_correct param")
 }
@@ -74,6 +146,8 @@ pub struct PcValues {
 	pub transpose: f32,
 	pub reference: f32,
 	pub midi: u8,
+	pub tolerance: f32,
+	pub live: bool,
 }
 
 impl Default for PcValues {
@@ -93,7 +167,17 @@ impl PcValues {
 			transpose: f(param(TRANSPOSE)),
 			reference: f(param(REFERENCE)),
 			midi: (f(param(MIDI)).round() as u8).min(2),
+			tolerance: f(param(TOLERANCE)),
+			live: f(param(LIVE)) >= 0.5,
 		}
+	}
+
+	pub fn style(&self) -> Option<usize> {
+		VOCAL_STYLES.iter().position(|name| {
+			vocal_style(name).is_some_and(|p| {
+				p.map(|(_, v)| v) == [self.retune, self.humanize, self.amount, self.tolerance]
+			})
+		})
 	}
 
 	/// Whether pitch class `pc` (0 = C) is a target of this key and scale.

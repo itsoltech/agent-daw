@@ -124,6 +124,9 @@ impl MidiMapTable {
 						continue;
 					};
 					let info = d.builtin_id().and_then(cadenza_dsp::device_info);
+					if info.is_some_and(|i| !i.can_automate(param)) {
+						continue;
+					}
 					let index = resolver
 						.and_then(|r| r.param_index(*device, param))
 						.or_else(|| info.and_then(|i| i.param_index(param)));

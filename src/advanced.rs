@@ -56,6 +56,8 @@ fn available(name: &str) -> bool {
             | "set_clip_fades"
             | "audio_to_midi"
             | "detect_audio_notes"
+            | "set_vocal_tune"
+            | "move_audio_notes"
             | "analyze_vocal"
             | "get_audio_notes"
             | "tune_audio_notes"

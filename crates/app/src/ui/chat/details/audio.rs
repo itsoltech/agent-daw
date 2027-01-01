@@ -76,6 +76,24 @@ pub(super) fn fill(c: &mut Card, name: &str, a: &Value, r: &Value) -> bool {
 			fades(c, a, r, &r["clip_length_seconds"]);
 		}
 		"audio_to_midi" => to_midi(c, a, r),
+		"set_vocal_tune" => {
+			c.text(tr("Style"), &a["style"]);
+			c.text(tr("Key"), &a["key"]);
+			c.text(tr("Scale"), &a["scale"]);
+			if let Some(live) = a["live"].as_bool() {
+				c.field(tr("Mode"), if live { tr("Live") } else { tr("Studio") });
+			}
+			for (input, param, label, unit) in [
+				("retune_ms", "retune", tr("Retune"), " ms"),
+				("amount_pct", "amount", tr("Amount"), "%"),
+				("humanize_pct", "humanize", tr("Humanize"), "%"),
+				("tolerance_cents", "tolerance", tr("Tolerance"), " c"),
+				("formant_semitones", "formant", tr("Formant"), " st"),
+			] {
+				c.number(label, prefer(&r["params"][param], &a[input]), unit);
+			}
+			c.toggle(tr("Bypass"), &r["bypass"]);
+		}
 		"detect_audio_notes" => {
 			metric(c, tr("Notes"), &r["notes"], "");
 			metric(c, tr("Issues"), &r["flagged"], "");
@@ -134,6 +152,41 @@ pub(super) fn fill(c: &mut Card, name: &str, a: &Value, r: &Value) -> bool {
 				})
 				.collect();
 			c.chips(&overrides);
+		}
+		"move_audio_notes" => {
+			metric(c, tr("AI changed"), &r["changed"], "");
+			if r["splits"].as_u64().unwrap_or(0) > 0 {
+				metric(c, tr("Split"), &r["splits"], "");
+			}
+			if let Some(p) = pitch(&a["pitch"]) {
+				c.stat(tr("Target"), p);
+			}
+			if a["from_pct"].is_number() || a["to_pct"].is_number() {
+				let from = num(a["from_pct"].as_f64().unwrap_or(0.0));
+				let to = num(a["to_pct"].as_f64().unwrap_or(100.0));
+				c.field(tr("Range"), format!("{from}–{to}%"));
+			}
+			c.number(tr("Pitch"), &a["semitones"], " st");
+			c.number(tr("Steps"), &a["steps"], "");
+			c.text(tr("Scale"), prefer(&r["scale"], &a["key"]));
+			c.number(tr("Timing"), &a["time_ms"], " ms");
+			c.number(tr("blend"), &a["blend_ms"], " ms");
+			for row in rows(&r["changes"]).iter().take(6) {
+				if let (Some(n), Some(before), Some(now)) = (
+					row["note"].as_u64(),
+					row["before"].as_str(),
+					row["now"].as_str(),
+				) {
+					let mut parts = vec![format!("{before} → {now}")];
+					if row["previous_beat"] != row["beat"]
+						&& let (Some(a), Some(b)) =
+							(decimal(&row["previous_beat"]), decimal(&row["beat"]))
+					{
+						parts.push(format!("{a} → {b}{}", tr(" beats")));
+					}
+					c.parts(&format!("#{n}"), parts);
+				}
+			}
 		}
 		"edit_audio_notes" => {
 			metric(c, tr("AI changed"), &r["changed"], "");
@@ -757,6 +810,29 @@ mod tests {
 			Value::Null,
 		);
 		assert!(edit.contains("F#4") && edit.contains("+12 c") && edit.contains("40 ms"));
+	}
+
+	#[test]
+	fn vocal_moves_and_track_settings_show_the_actual_changes() {
+		let moved = details(
+			"move_audio_notes",
+			json!({"from_pct":50,"pitch":"C4","notes_version":"not-for-display"}),
+			json!({"changed":1,"splits":1,"changes":[{"note":9,"before":"A3 +9 c","now":"C4 +0 c","previous_beat":3,"beat":3.2}]}),
+		);
+		assert!(moved.contains("50–100%") && moved.contains("A3 +9 c → C4 +0 c"));
+		assert!(
+			moved.contains("#9")
+				&& moved.contains("3 → 3.2 beats")
+				&& !moved.contains("not-for-display")
+		);
+		let fx = details(
+			"set_vocal_tune",
+			json!({"style":"Modern Pop","key":"A","scale":"Minor","live":true}),
+			json!({"params":{"retune":15,"humanize":20},"bypass":true}),
+		);
+		for s in ["Modern Pop", "Minor", "Live", "15 ms", "20%", "Bypass"] {
+			assert!(fx.contains(s), "{s} missing in {fx}");
+		}
 	}
 
 	#[test]

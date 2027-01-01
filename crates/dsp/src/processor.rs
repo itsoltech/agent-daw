@@ -64,6 +64,13 @@ pub struct DeviceInfo {
 }
 
 impl DeviceInfo {
+	/// Whether an existing parameter can be driven by automation, modulation or
+	/// MIDI. Changing the vocal analysis mode resets its rings and requires new
+	/// delay compensation. Preserve support for existing limiter automation.
+	pub fn can_automate(&self, id: &str) -> bool {
+		!matches!((self.id, id), ("pitch_correct", "live"))
+	}
+
 	/// Index of the parameter with the given stable id.
 	pub fn param_index(&self, id: &str) -> Option<usize> {
 		self.params.iter().position(|p| p.id == id)
