@@ -22,6 +22,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 mod progress;
+mod team;
+use team::Team;
+pub use team::{BackendFactory, MAX_SUBAGENTS, RUN_SUBAGENTS};
 pub(crate) mod suggestions;
 use progress::Progress;
 pub use suggestions::Suggestions;
@@ -187,6 +190,8 @@ pub(crate) struct SessionTools<'a> {
 	pub read_only: bool,
 	pub observer: &'a dyn AgentObserver,
 	progress: &'a Mutex<Progress>,
+	team: &'a Team<'a>,
+	actor: usize,
 }
 
 impl SessionTools<'_> {
@@ -194,17 +199,34 @@ impl SessionTools<'_> {
 		self.bridge.server().shared_session()
 	}
 
+	pub(crate) async fn enter(&self) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+		tokio::select! {
+			biased;
+			_ = self.team.cancel.cancelled() => None,
+			guard = self.team.gate.lock() => Some(guard),
+		}
+	}
+
 	pub fn specs(&self) -> impl Iterator<Item = &ToolSpec> {
 		self.bridge
 			.specs()
 			.iter()
 			.filter(|s| !self.read_only || EXPLAIN_TOOLS.contains(&s.name.as_str()))
+			.filter(|s| self.actor == 0 || !matches!(s.name.as_str(), "undo" | "redo"))
 	}
 
 	pub async fn call(&self, call: &ToolCall) -> ToolOutcome {
 		if call.name == progress::PLAN && self.specs().any(|s| s.name == call.name) {
 			return self.update_plan(&call.arguments);
 		}
+		if call.name == RUN_SUBAGENTS && !self.read_only && self.team.factory.is_some() {
+			// A batch itself never holds the document gate or a pending ledger
+			// entry. Each member's individual tool calls do.
+			return Box::pin(self.team.delegate(self, &call.arguments)).await;
+		}
+		let Some(_guard) = self.enter().await else {
+			return self.bridge.refusal(prompt::NOT_EXECUTED_STOPPED.into());
+		};
 		self.observer.on_event(&AgentEvent::ToolCall {
 			name: &call.name,
 			args: &call.arguments,
@@ -215,6 +237,8 @@ impl SessionTools<'_> {
 				"`{}` is not available: this is a read-only explain request. Do not change the project; answer from what get_project / get_device_info show, and describe any suggestion in words instead of applying it.",
 				call.name
 			))
+		} else if self.actor != 0 && matches!(call.name.as_str(), "undo" | "redo") {
+			refusal("Shared history belongs to the lead producer. Correct only your own edits directly.".into())
 		} else if !self.specs().any(|s| s.name == call.name) {
 			refusal(format!(
 				"Tool '{}' is not available in this session.",
@@ -239,11 +263,10 @@ struct TurnResult {
 	status: RequestStatus,
 	error: Option<ProviderError>,
 	final_message: Option<String>,
-	turns: u32,
-	budget: Budget,
 }
 
 pub struct SessionAgent {
+	factory: Option<BackendFactory>,
 	config: SessionConfig,
 	provider: SessionBackend,
 	tools: ToolBridge,
@@ -264,7 +287,11 @@ impl SessionAgent {
 	/// An agent over `session`, with the provider described by `config`.
 	pub fn new(config: SessionConfig, session: SharedSession) -> Result<Self, AgentError> {
 		let provider = SessionBackend::build(&config.provider)?;
-		Self::with_backend(config, provider, session)
+		let mut agent = Self::with_backend(config, provider, session)?;
+		agent.enable_subagents(std::sync::Arc::new(|config| {
+			SessionBackend::build(config).map_err(|e| e.to_string())
+		}));
+		Ok(agent)
 	}
 
 	/// An agent over a given provider (embedding, tests).
@@ -283,6 +310,7 @@ impl SessionAgent {
 	) -> Result<Self, AgentError> {
 		let tools = Self::bridge(&config, &session, provider.isolated())?;
 		Ok(Self {
+			factory: None,
 			total: Budget::new(f64::INFINITY),
 			config,
 			provider,
@@ -338,6 +366,9 @@ impl SessionAgent {
 			|| config.max_tool_result_chars != self.config.max_tool_result_chars
 		{
 			self.tools = Self::bridge(&config, &self.session, provider.isolated())?;
+			if self.factory.is_some() {
+				self.tools.add_session_tool(team::spec());
+			}
 		}
 		if switched {
 			// Never forward a hosted agent's conversation to a different backend.
@@ -393,6 +424,18 @@ impl SessionAgent {
 			(true, false) => &CODEX,
 			(true, true) => &CODEX_BUTTONS,
 		}
+	}
+
+	/// Hosts injecting a backend also supply the factory for independent
+	/// conversations. Never silently fall back to a real provider in tests.
+	pub fn enable_subagents(&mut self, factory: BackendFactory) {
+		if self.factory.is_none()
+			&& let SessionBackend::Codex(c) = &mut self.provider
+		{
+			c.clear(); // the dynamic tool catalogue is fixed at thread creation
+		}
+		self.factory = Some(factory);
+		self.tools.add_session_tool(team::spec());
 	}
 
 	/// Enable structured progress only in hosts that present it to the user.
@@ -632,74 +675,14 @@ impl SessionAgent {
 			.document_mut()
 			.begin_group(undo_label.clone());
 
-		let instructions = self.system_prompt();
+		let team = Team::new(self, request, context, observer, cancel, transcript);
 		let TurnResult {
 			status,
 			error,
 			mut final_message,
-			turns,
-			budget,
-		} = match &mut self.provider {
-			SessionBackend::Codex(runtime) => {
-				let summary = self.tools.dispatch("get_project", json!({})).await.content;
-				let progress = Mutex::default();
-				let tools = SessionTools {
-					bridge: &self.tools,
-					read_only,
-					observer: &tee,
-					progress: &progress,
-				};
-				let mut turns = 0;
-				let (status, final_message) = loop {
-					turns += 1;
-					tee.on_event(&AgentEvent::TurnStarted { turn: turns });
-					match runtime
-						.run(request, context, &summary, instructions, tools, cancel)
-						.await
-					{
-						Ok(text) => break (RequestStatus::Completed, text),
-						// A dead local pipe may be reconnected once. After any tool
-						// (even a consent request), only the user can resume.
-						Err(RequestStatus::Failed(reason))
-							if turns == 1
-								&& progress
-									.lock()
-									.unwrap_or_else(|e| e.into_inner())
-									.untouched() && [
-								"Codex exited.",
-								"Broken pipe",
-								"Connection reset by peer",
-								"Timed out waiting for Codex.",
-							]
-							.iter()
-							.any(|e| reason.starts_with(&format!("Codex app-server: {e}"))) =>
-						{
-							tee.on_event(&AgentEvent::Retry {
-								attempt: 1,
-								wait_ms: 500,
-								reason: &reason,
-							});
-							tokio::select! {
-								_ = cancel.cancelled() => break (RequestStatus::Cancelled,None),
-								_ = tokio::time::sleep(std::time::Duration::from_millis(500)) => (),
-							}
-						}
-						Err(status) => break (status, None),
-					}
-				};
-				TurnResult {
-					status,
-					final_message,
-					turns,
-					error: None,
-					budget: Budget::default(),
-				}
-			}
-			SessionBackend::Chat(_) => {
-				self.run_completions(request, read_only, context, &tee, cancel)
-					.await
-			}
-		};
+		} = self.run_turns(request, read_only, &tee, &team, 0).await;
+		let turns = team.turns.into_inner();
+		let budget = team.budget.into_inner().unwrap_or_else(|e| e.into_inner());
 
 		let edited = {
 			let mut session = lock(&self.session);
@@ -763,29 +746,127 @@ impl SessionAgent {
 		}
 	}
 
+	/// Both the lead and its delegates run the same model loop. Only the
+	/// outer request owns the undo group, final reply and spending totals.
+	async fn run_turns(
+		&mut self,
+		request: &str,
+		read_only: bool,
+		tee: &TeeObserver<'_>,
+		team: &Team<'_>,
+		actor: usize,
+	) -> TurnResult {
+		let context = team.context;
+		let cancel = team.cancel;
+		let instructions = self.system_prompt();
+		match &mut self.provider {
+			SessionBackend::Codex(runtime) => {
+				let summary = self.tools.dispatch("get_project", json!({})).await.content;
+				let progress = Mutex::default();
+				let tools = SessionTools {
+					bridge: &self.tools,
+					read_only,
+					observer: tee,
+					team,
+					actor,
+					progress: &progress,
+				};
+				let mut turns = 0;
+				let (status, final_message) = loop {
+					turns += 1;
+					team.turns
+						.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+					tee.on_event(&AgentEvent::TurnStarted { turn: turns });
+					match runtime
+						.run(request, context, &summary, instructions, tools, cancel)
+						.await
+					{
+						Ok(text) => break (RequestStatus::Completed, text),
+						// A dead local pipe may be reconnected once. After any tool
+						// (even a consent request), only the user can resume.
+						Err(RequestStatus::Failed(reason))
+							if turns == 1
+								&& progress
+									.lock()
+									.unwrap_or_else(|e| e.into_inner())
+									.untouched() && [
+								"Codex exited.",
+								"Broken pipe",
+								"Connection reset by peer",
+								"Timed out waiting for Codex.",
+							]
+							.iter()
+							.any(|e| reason.starts_with(&format!("Codex app-server: {e}"))) =>
+						{
+							tee.on_event(&AgentEvent::Retry {
+								attempt: 1,
+								wait_ms: 500,
+								reason: &reason,
+							});
+							tokio::select! {
+								_ = cancel.cancelled() => break (RequestStatus::Cancelled,None),
+								_ = tokio::time::sleep(std::time::Duration::from_millis(500)) => (),
+							}
+						}
+						Err(status) => break (status, None),
+					}
+				};
+				TurnResult {
+					status,
+					final_message,
+					error: None,
+				}
+			}
+			SessionBackend::Chat(_) => {
+				self.run_completions(request, read_only, tee, team, actor)
+					.await
+			}
+		}
+	}
+
 	/// In Chat Completions the editor drives each tool round and accounts for its cost.
 	async fn run_completions(
 		&mut self,
 		request: &str,
 		read_only: bool,
-		context: &AppContext,
 		tee: &TeeObserver<'_>,
-		cancel: &CancelToken,
+		team: &Team<'_>,
+		actor: usize,
 	) -> TurnResult {
 		let transcript = tee.transcript;
 		let mut final_message = None;
-		let mut budget = Budget::new(self.config.max_cost_usd);
-		budget.price = self.config.price;
-		let mut turn = 0u32;
+		let context = team.context;
+		let cancel = team.cancel;
+		// In particular Explain must not advertise delegation, even on a
+		// Chat Completions backend that shares the editing conversation.
+		let progress = Mutex::default();
+		let tools = SessionTools {
+			bridge: &self.tools,
+			read_only,
+			observer: tee,
+			progress: &progress,
+			team,
+			actor,
+		};
+		let filtered =
+			(read_only || actor != 0).then(|| tools.specs().cloned().collect::<Vec<_>>());
+		let specs = filtered.as_deref();
+
 		let mut error = None;
 
 		// Condense between requests when the last one was already long.
 		if self.compact_due() && !self.history.is_empty() {
-			turn += 1;
-			if let Err(err) = self
-				.condense(None, turn, &mut budget, tee, transcript, cancel)
-				.await
-			{
+			let turn = match team.next_turn() {
+				Ok(n) => n,
+				Err(status) => {
+					return TurnResult {
+						status,
+						error: None,
+						final_message: None,
+					};
+				}
+			};
+			if let Err(err) = self.condense(None, turn, team, tee, specs).await {
 				tee.on_event(&AgentEvent::Notice(&format!(
 					"could not condense the conversation ({err}); continuing with it as is"
 				)));
@@ -809,7 +890,6 @@ impl SessionAgent {
 		close_dangling(&mut self.history);
 		self.history.push(Message::User { content: message });
 
-		let progress = Mutex::default();
 		let mut wrap_up_sent = false;
 		let mut length_streak = 0u32;
 
@@ -817,33 +897,26 @@ impl SessionAgent {
 			if cancel.is_cancelled() {
 				break RequestStatus::Cancelled;
 			}
-			if turn >= self.config.max_turns {
-				break RequestStatus::MaxTurns;
-			}
-			if budget.exhausted() {
-				break RequestStatus::BudgetExhausted;
-			}
+			let turn = match team.next_turn() {
+				Ok(n) => n,
+				Err(status) => break status,
+			};
 			if self.compact_due()
 				&& matches!(self.history.last(), Some(Message::ToolResults { .. }))
 			{
-				turn += 1;
-				if let Err(err) = self
-					.condense(Some(request), turn, &mut budget, tee, transcript, cancel)
-					.await
-				{
+				if let Err(err) = self.condense(Some(request), turn, team, tee, specs).await {
 					error = Some(err.clone());
 					break RequestStatus::Failed(err.to_string());
 				}
 				continue;
 			}
-			if !wrap_up_sent && budget.fraction_used() >= 0.8 {
+			if !wrap_up_sent && team.spending().fraction_used() >= 0.8 {
 				wrap_up_sent = true;
-				let note = prompt::session_wrap_up_note(budget.fraction_used());
+				let note = prompt::session_wrap_up_note(team.spending().fraction_used());
 				tee.on_event(&AgentEvent::Notice(&note));
 				append_note(&mut self.history, note);
 			}
 
-			turn += 1;
 			tee.on_event(&AgentEvent::TurnStarted { turn });
 			let SessionBackend::Chat(provider) = &self.provider else {
 				unreachable!("only chat backends use the completion loop")
@@ -853,8 +926,8 @@ impl SessionAgent {
 					provider.as_ref(),
 					self.system_prompt(),
 					&self.history,
-					self.tools.specs(),
-					&mut budget,
+					specs.unwrap_or_else(|| self.tools.specs()),
+					|model, usage| team.spending().charge(model, usage),
 					turn,
 					tee,
 					transcript,
@@ -945,6 +1018,8 @@ impl SessionAgent {
 				read_only,
 				observer: tee,
 				progress: &progress,
+				team,
+				actor,
 			};
 			for call in &calls {
 				if !stopped && let Err(status) = tools.check_loop(&call.name, &call.arguments) {
@@ -978,8 +1053,6 @@ impl SessionAgent {
 			status,
 			error,
 			final_message,
-			turns: turn,
-			budget,
 		}
 	}
 
@@ -996,11 +1069,12 @@ impl SessionAgent {
 		&mut self,
 		current: Option<&str>,
 		turn: u32,
-		budget: &mut Budget,
-		observer: &dyn AgentObserver,
-		transcript: &Transcript,
-		cancel: &CancelToken,
+		team: &Team<'_>,
+		observer: &TeeObserver<'_>,
+		specs: Option<&[ToolSpec]>,
 	) -> Result<(), ProviderError> {
+		let transcript = observer.transcript;
+		let cancel = team.cancel;
 		observer.on_event(&AgentEvent::Notice(
 			"condensing the conversation to keep requests small",
 		));
@@ -1014,8 +1088,8 @@ impl SessionAgent {
 				provider.as_ref(),
 				SESSION_SYSTEM_PROMPT,
 				&self.history,
-				self.tools.specs(),
-				budget,
+				specs.unwrap_or_else(|| self.tools.specs()),
+				|model, usage| team.spending().charge(model, usage),
 				turn,
 				observer,
 				transcript,

@@ -75,6 +75,7 @@ fn long_chat_keeps_the_reading_position_and_resumes_following_at_the_bottom() {
 				"Add bass part {i} and keep the original drum track in sync."
 			)),
 			ChatItem::Tool {
+				agent: None,
 				result: None,
 				targets: vec![],
 				name: "create_track".into(),

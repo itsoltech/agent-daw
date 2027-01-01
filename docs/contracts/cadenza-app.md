@@ -799,6 +799,13 @@ the CLI so the CLI stays free of GPU/windowing deps). egui 0.36 / eframe with th
   always use the current document. With animations disabled edits appear immediately
   with a static highlight. Neither visualization
   affects input, selection, undo or the completed request's parameter rings.
+  **Delegation**. The host tool `run_subagents` joins parallel model sessions within
+  the request. The lead and all descendants share one cancellation token, project,
+  tool gate, ledger, consent gate and completion budget. Only the lead owns the undo
+  group. For a team, the worker compares successive checkpoint snapshots and sends
+  target sets labelled with the actor ID before the next tool can run. The editor
+  shows the live project immediately and retains a separate short-lived cursor
+  and highlight for each actor. Chat tool rows preserve the same names and colors.
   Plugin-editor values and finished background edits go through `apply_or_queue` and are
   applied after the request. Each request is one undo step "AI: <request>" (document undo
   group opened/closed by the agent however the request ends); Stop (`CancelToken`) ends at

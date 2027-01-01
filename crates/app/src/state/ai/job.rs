@@ -5,6 +5,8 @@ mod tests;
 
 use super::{ChatItem, archive, checkpoint};
 use crate::i18n::tr;
+use crate::state::activity::Activity;
+use cadenza_agent::observer::Subagent;
 use cadenza_agent::{observer::clip, session::EXPLAIN_TOOLS, types::ToolCall};
 use cadenza_mcp::SharedSession;
 use serde::{Deserialize, Serialize};
@@ -14,6 +16,8 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct Receipt {
 	seq: u64,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	agent: Option<Subagent>,
 	call_id: String,
 	revision: (u64, u64),
 	name: String,
@@ -73,6 +77,7 @@ impl Ledger {
 			.filter(|r| r.seq > self.since)
 		{
 			let item = ChatItem::Tool {
+				agent: r.agent.clone(),
 				name: r.name.clone(),
 				args: r.args.clone(),
 				targets: vec![],
@@ -80,10 +85,9 @@ impl Ledger {
 				summary: r.result.clone().unwrap_or_default(),
 				result: None,
 			};
-			if let Some(i) = items[cursor..]
-				.iter()
-				.position(|row| matches!(row,ChatItem::Tool{name,..} if name == &r.name))
-			{
+			if let Some(i) = items[cursor..].iter().position(
+				|row| matches!(row,ChatItem::Tool{name,agent,..} if name == &r.name && agent == &r.agent),
+			) {
 				cursor += i;
 				if matches!(&items[cursor], ChatItem::Tool { ok: None, .. }) {
 					items[cursor] = item;
@@ -129,6 +133,9 @@ pub struct Job {
 	revision: Option<(u64, u64)>,
 	rolling: Option<checkpoint::Checkpoint>,
 	pub(super) error: Option<String>,
+	// Retain the already-cloned checkpoint for precise per-tool attribution,
+	// even if several calls finish before the next editor frame.
+	snapshot: Option<cadenza_model::Project>,
 }
 
 impl Job {
@@ -144,6 +151,7 @@ impl Job {
 			revision: None,
 			rolling: None,
 			error: None,
+			snapshot: None,
 		}
 	}
 
@@ -212,6 +220,7 @@ impl Job {
 			checkpoint::save(root, &project, &clip(label, 140))?;
 		}
 		self.ledger.fingerprint = fingerprint;
+		self.snapshot = Some(project);
 		self.revision = Some(key);
 		Ok(())
 	}
@@ -222,14 +231,14 @@ impl Job {
 		&mut self,
 		session: &SharedSession,
 		name: &str,
-	) -> Result<(), String> {
+	) -> Result<Option<Activity>, String> {
 		if self.ledger.pending.is_none() {
-			return Ok(());
+			return Ok(None);
 		}
 		let (key, project) = {
 			let guard = session.lock().unwrap_or_else(|e| e.into_inner());
 			if Some(guard.change_key()) == self.revision {
-				return Ok(());
+				return Ok(None);
 			}
 			(guard.change_key(), guard.document().project().clone())
 		};
@@ -249,7 +258,12 @@ impl Job {
 			self.ledger.fingerprint = checkpoint::fingerprint(&project);
 		}
 		self.revision = Some(key);
-		Ok(())
+		let edit = self
+			.snapshot
+			.as_ref()
+			.and_then(|before| Activity::between(before, &project, std::time::Instant::now()));
+		self.snapshot = Some(project);
+		Ok(edit)
 	}
 
 	pub(super) fn plan(
@@ -273,6 +287,7 @@ impl Job {
 		&mut self,
 		session: &SharedSession,
 		call: &ToolCall,
+		agent: Option<&Subagent>,
 	) -> Result<(), String> {
 		if let Some(e) = &self.error {
 			return Err(e.clone());
@@ -301,6 +316,7 @@ impl Job {
 		self.ledger.sequence += 1;
 		self.ledger.pending = Some(Receipt {
 			seq: self.ledger.sequence,
+			agent: agent.cloned(),
 			revision: session
 				.lock()
 				.unwrap_or_else(|e| e.into_inner())

@@ -79,14 +79,14 @@ fn lead(song: &Project) -> &Track {
 	song.tracks.iter().find(|t| t.name == "Lead").unwrap()
 }
 
-fn workspace(root: &Path, next: Arc<Notify>) -> CadenzaApp {
+fn workspace(root: &Path, next: Arc<Notify>, team: bool) -> CadenzaApp {
 	let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/first_light.cdz");
 	let song = Project::load_json(example).unwrap();
 	let path = root.join("First Light.cdz");
 	song.save_json(&path).unwrap();
 	let synth = lead(&song);
 	let producer = Producer {
-		next,
+		next: next.clone(),
 		script: ScriptedProvider::new([
 			ScriptedTurn::tools(
 				Some("I’ll roll off the lows below 100 Hz before the chorus effect."),
@@ -126,9 +126,45 @@ fn workspace(root: &Path, next: Arc<Notify>) -> CadenzaApp {
 			),
 		]),
 	};
+	let factory: cadenza_app::state::ai::worker::ProviderFactory = if team {
+		let insert = |track: &str, device: &str| {
+			let track = song.tracks.iter().find(|t| t.name == track).unwrap();
+			json!({"track_id":track.id, "device":device,"index":0}).to_string()
+		};
+		let batch = json!({"agents":[
+			{"name":"Groove","task":"Compress the Drums gently."},
+			{"name":"Low end","task":"Shape the Bass with EQ."},
+			{"name":"Space","task":"Add chorus to the Pad."},
+		]});
+		let scripts = std::sync::Mutex::new(
+			[
+				ScriptedTurn::tools(
+					Some("I’ll handle the Lead and split the other three tracks across the team."),
+					&[
+						("insert_device", &insert("Lead", "delay")),
+						("run_subagents", &batch.to_string()),
+					],
+				),
+				ScriptedTurn::tools(None, &[("insert_device", &insert("Drums", "compressor"))]),
+				ScriptedTurn::tools(None, &[("insert_device", &insert("Bass", "eq"))]),
+				ScriptedTurn::tools(None, &[("insert_device", &insert("Pad", "chorus"))]),
+			]
+			.into_iter(),
+		);
+		Arc::new(move |_| {
+			let turn = scripts.lock().unwrap().next().unwrap();
+			let producer = Producer {
+				next: next.clone(),
+				script: ScriptedProvider::new([turn]),
+			};
+			Ok(SessionBackend::Chat(Box::new(producer)))
+		})
+	} else {
+		Arc::new(move |_| Ok(SessionBackend::Chat(Box::new(producer.clone()))))
+	};
 	let mut state = AppState::headless();
 	state.ai = AiChat::with_parts(
-		Arc::new(move |_| Ok(SessionBackend::Chat(Box::new(producer.clone())))),
+		factory,
 		Arc::new(MemorySecretStore::default()),
 		root.join("session"),
 		root.to_owned(),
@@ -185,7 +221,7 @@ fn render_agent_activity() {
 				app.logic(ui.ctx());
 				app.ui(ui);
 			},
-			workspace(temp.path(), next.clone()),
+			workspace(temp.path(), next.clone(), false),
 		);
 	// Kittest suppresses animation by default. Capture the cursor just after arrival.
 	h.ctx
@@ -249,4 +285,87 @@ fn render_agent_activity() {
 	let state = &h.state().state;
 	assert!(!state.ai.work.paused && !state.session().document().in_group());
 	assert_eq!(state.document().history_labels().len(), 1);
+}
+
+#[test]
+fn team_has_independent_labeled_pointers_and_one_undo_group() {
+	let output = std::env::var_os("CADENZA_SCREENSHOT_DIR").map(PathBuf::from);
+	let temp = tempfile::tempdir().unwrap();
+	let next = Arc::new(Notify::new());
+	let app = workspace(temp.path(), next.clone(), true);
+	let before = app.state.project().clone();
+	let builder = Harness::builder()
+		.with_size(vec2(1440., 992.))
+		.with_step_dt(1. / 30.);
+	let builder = if output.is_some() {
+		builder.wgpu()
+	} else {
+		builder
+	};
+	let mut h = builder.build_ui_state(
+		|ui, app: &mut CadenzaApp| {
+			app.logic(ui.ctx());
+			app.ui(ui);
+		},
+		app,
+	);
+	h.ctx
+		.all_styles_mut(|s| s.animation_time = egui::Style::default().animation_time);
+	h.run_steps(3);
+	h.key_press(Key::F10);
+	h.run_steps(3);
+	assert!(h.state_mut().state.send_ai(
+		"In parallel, add delay to the Lead, compression to Drums, EQ to Bass and chorus to the Pad."
+	));
+	h.remove_cursor();
+	wait_for(&mut h, |state| {
+		state
+			.ai
+			.items
+			.iter()
+			.filter(|row| matches!(row, ChatItem::Tool { ok: Some(true), .. }))
+			.count() == 4
+	});
+	h.run_steps(21);
+	assert!(h.state().state.ai.busy());
+	let mut flags = Vec::new();
+	for name in ["AI", "Groove", "Low end", "Space"] {
+		let flag = h
+			.output()
+			.shapes
+			.iter()
+			.find_map(|s| match &s.shape {
+				egui::Shape::Text(t)
+					if t.galley.text() == name
+						&& t.galley.job.sections[0].format.font_id.size == 11. =>
+				{
+					Some(t.visual_bounding_rect())
+				}
+				_ => None,
+			})
+			.unwrap_or_else(|| panic!("missing pointer {name}"));
+		assert!(flags.iter().all(|other| !flag.intersects(*other)));
+		flags.push(flag);
+	}
+	if let Some(dir) = output {
+		std::fs::create_dir_all(&dir).unwrap();
+		h.render().unwrap().save(dir.join("team.png")).unwrap();
+	}
+	next.notify_waiters();
+	wait_for(&mut h, |state| {
+		state
+			.ai
+			.items
+			.iter()
+			.filter(
+				|row| matches!(row, ChatItem::Tool { ok: Some(true), name, .. } if name == "run_subagents"),
+			)
+			.count() == 3
+	});
+	next.notify_one();
+	wait_for(&mut h, |state| !state.ai.busy());
+	let state = &mut h.state_mut().state;
+	assert_eq!(state.document().history_labels().len(), 1);
+	state.undo();
+	assert_eq!(state.project(), &before);
 }

@@ -375,7 +375,7 @@ impl Agent {
 			SYSTEM_PROMPT,
 			&self.history,
 			self.tools.specs(),
-			&mut self.budget,
+			|model, usage| self.budget.charge(model, usage),
 			turn,
 			observer,
 			transcript,
@@ -449,7 +449,7 @@ pub(crate) async fn send_request(
 	system: &str,
 	history: &[Message],
 	tools: &[ToolSpec],
-	budget: &mut Budget,
+	charge: impl FnOnce(&str, &crate::provider::Usage) -> (f64, bool, f64),
 	turn: u32,
 	observer: &dyn AgentObserver,
 	transcript: &Transcript,
@@ -485,12 +485,12 @@ pub(crate) async fn send_request(
 		.model
 		.clone()
 		.unwrap_or_else(|| provider.model().to_owned());
-	let (cost, estimated) = budget.record(&model, &response.usage);
+	let (cost, estimated, total_cost_usd) = charge(&model, &response.usage);
 	observer.on_event(&AgentEvent::Usage {
 		turn,
 		usage: &response.usage,
 		turn_cost_usd: cost,
-		total_cost_usd: budget.spent_usd,
+		total_cost_usd,
 		estimated,
 	});
 	transcript.record(
@@ -504,7 +504,7 @@ pub(crate) async fn send_request(
 			"usage": response.usage,
 			"cost_usd": cost,
 			"cost_estimated": estimated,
-			"total_cost_usd": budget.spent_usd,
+			"total_cost_usd": total_cost_usd,
 			"text_chars": response.turn.text.as_ref().map_or(0, String::len),
 			"tool_calls": response.turn.tool_calls.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
 		}),

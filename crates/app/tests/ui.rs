@@ -2951,6 +2951,7 @@ fn expanded_mix_report_uses_the_captured_result() {
 		.set_language(LanguageChoice::Fixed(Language::English));
 	a.state.view.panels.set(PanelKind::Chat, true);
 	a.state.ai.items.push(ChatItem::Tool {
+		agent: None,
 		name: "analyze_mix".into(),
 		args: "{}".into(),
 		targets: Vec::new(),
@@ -3058,6 +3059,7 @@ fn render_producer_states() {
 		ai.items
 			.push(ChatItem::User("Add a bass part to the verse.".into()));
 		ai.items.push(ChatItem::Tool {
+			agent: None,
 			name: "create_track".into(),
 			args: r#"{"name":"Bass","kind":"instrument","instrument":{"device":"poly_synth"}}"#
 				.into(),
@@ -3067,6 +3069,7 @@ fn render_producer_states() {
 			result: None,
 		});
 		ai.items.push(ChatItem::Tool {
+			agent: None,
 			name: "add_midi_clip".into(),
 			args: r#"{"name":"Verse","start_beat":0,"length_beats":16}"#.into(),
 			ok: None,
@@ -3116,6 +3119,7 @@ fn render_tool_views() {
 	std::fs::create_dir_all(&dir).unwrap();
 	let complete =
 		|name: &str, args: Value, targets: &[(&str, &str)], result: Value| ChatItem::Tool {
+			agent: None,
 			name: name.into(),
 			args: args.to_string(),
 			targets: targets.iter().map(|&(k, v)| (k.into(), v.into())).collect(),
@@ -3263,6 +3267,7 @@ fn render_tool_views() {
 			["Compare mix to reference", "Render mix"],
 			[
 				ChatItem::Tool {
+					agent: None,
 					name: "compare_to_reference".into(),
 					args: json!({"file":"Daybreak.wav","reference_seconds":30}).to_string(),
 					targets: Vec::new(),
@@ -3271,6 +3276,7 @@ fn render_tool_views() {
 					result: None,
 				},
 				ChatItem::Tool {
+					agent: None,
 					name: "render".into(),
 					args: json!({
 						"path":"First Light.wav","bit_depth":24,"output_sample_rate":48000,
@@ -3332,6 +3338,7 @@ fn chat_tool_rows_open_from_the_right_edge_and_keyboard() {
 	let mut a = app();
 	a.state.view.panels.set(PanelKind::Chat, true);
 	a.state.ai.items.push(ChatItem::Tool {
+		agent: None,
 		name: "create_track".into(),
 		args: r#"{"name":"Bass","kind":"instrument","instrument":{"device":"poly_synth"}}"#.into(),
 		ok: Some(true),

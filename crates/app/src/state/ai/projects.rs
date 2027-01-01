@@ -27,6 +27,7 @@ fn dialogue() -> Vec<ChatItem> {
 	vec![
 		ChatItem::User("Measure the vocal".into()),
 		ChatItem::Tool {
+			agent: None,
 			name: "analyze_mix".into(),
 			args: "{}".into(),
 			targets: vec![("Track".into(), "Vocal".into())],

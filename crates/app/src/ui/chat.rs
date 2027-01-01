@@ -973,6 +973,7 @@ fn item_ui(ui: &mut Ui, item: &ChatItem, after_user: bool) -> bool {
 			});
 		}
 		ChatItem::Tool {
+			agent,
 			name,
 			args,
 			ok,
@@ -985,6 +986,7 @@ fn item_ui(ui: &mut Ui, item: &ChatItem, after_user: bool) -> bool {
 			}
 			tool_row(
 				ui,
+				agent.as_ref(),
 				details::Call {
 					name,
 					args,
@@ -1109,34 +1111,66 @@ pub(super) fn running_action(state: &AppState) -> Option<&'static str> {
 	})
 }
 
-fn tool_row(ui: &mut Ui, call: details::Call<'_>) {
+fn tool_row(
+	ui: &mut Ui,
+	agent: Option<&cadenza_agent::observer::Subagent>,
+	call: details::Call<'_>,
+) {
+	let status = match call.ok {
+		Some(true) => ("✔", tr("Done"), theme::PLAYING),
+		Some(false) => ("✖", tr("Failed"), theme::ERROR),
+		None => (
+			"○",
+			tr("In progress…"),
+			super::activity::color(agent.map_or(0, |a| a.id)),
+		),
+	};
+	let mut caption = LayoutJob::default();
+	if let Some(agent) = agent {
+		let color = super::activity::color(agent.id);
+		caption.append(
+			&agent.name,
+			0.,
+			TextFormat::simple(theme::semibold(12.5), color),
+		);
+		caption.append("  ", 0., TextFormat::simple(theme::small(), color));
+	}
+	if agent.is_some() && call.name == cadenza_agent::session::RUN_SUBAGENTS {
+		// Keep the full assignment, latest plan and report behind one disclosure.
+		let task = cadenza_agent::observer::clip(call.args, 96);
+		caption.append(
+			&task,
+			0.,
+			TextFormat::simple(theme::medium(12.5), theme::TEXT_DIM),
+		);
+		disclosure_row(ui, "ai-delegate", caption, Some(status), |ui, _| {
+			ui.label(call.args);
+			if let Some(plan) = call.result {
+				ui.label(RichText::new(plan).color(theme::TEXT_DIM));
+			}
+			if !call.summary.is_empty() {
+				markdown_ui(ui, call.summary, false);
+			}
+		});
+		return;
+	}
 	let headline = ui.memory_mut(|mem| {
 		mem.caches
 			.cache::<FrameCache<tool_label::Headline, ChatDisplay>>()
 			.get((call.name, call.args, crate::i18n::current()))
 			.clone()
 	});
-	let status = match call.ok {
-		Some(true) => ("✔", tr("Done"), theme::PLAYING),
-		Some(false) => ("✖", tr("Failed"), theme::ERROR),
-		None => ("○", tr("In progress…"), theme::ACCENT),
-	};
-	disclosure_row(
-		ui,
-		"ai-tool",
-		headline.caption(),
-		Some(status),
-		|ui, elided| {
-			// Only omit duplicate fields when their full value is visible in the header.
-			call.show(
-				ui,
-				headline
-					.context
-					.as_deref()
-					.filter(|v| !elided && !v.ends_with('…')),
-			)
-		},
-	);
+	headline.append(&mut caption);
+	disclosure_row(ui, "ai-tool", caption, Some(status), |ui, elided| {
+		// Only omit duplicate fields when their full value is visible in the header.
+		call.show(
+			ui,
+			headline
+				.context
+				.as_deref()
+				.filter(|v| !elided && !v.ends_with('…')),
+		)
+	});
 }
 
 /// One keyboard focus target and one click target across the entire row, including

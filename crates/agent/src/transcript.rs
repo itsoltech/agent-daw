@@ -5,7 +5,7 @@
 use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
@@ -16,7 +16,8 @@ use crate::session::suggestions;
 
 pub struct Transcript {
 	path: PathBuf,
-	file: Mutex<File>,
+	file: Arc<Mutex<File>>,
+	agent: Option<usize>,
 }
 
 impl Transcript {
@@ -25,12 +26,22 @@ impl Transcript {
 		let file = File::create(path).map_err(|e| AgentError::io(path, e))?;
 		Ok(Self {
 			path: path.to_path_buf(),
-			file: Mutex::new(file),
+			file: Arc::new(Mutex::new(file)),
+			agent: None,
 		})
 	}
 
 	pub fn path(&self) -> &Path {
 		&self.path
+	}
+
+	/// One append stream per conversation, including concurrent model calls.
+	pub(crate) fn for_agent(&self, id: usize) -> Self {
+		Self {
+			path: self.path.clone(),
+			file: self.file.clone(),
+			agent: Some(id),
+		}
 	}
 
 	fn record_tool_result(&self, name: &str, ok: bool, summary: &str) {
@@ -50,6 +61,9 @@ impl Transcript {
 		if let Value::Object(map) = &mut data {
 			map.insert("ts".into(), json!(ts));
 			map.insert("kind".into(), json!(kind));
+			if let Some(id) = self.agent {
+				map.insert("agent".into(), json!(id));
+			}
 		} else {
 			data = json!({ "ts": ts, "kind": kind, "data": data });
 		}

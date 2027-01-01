@@ -481,7 +481,7 @@ impl ToolBridge {
 		}
 	}
 
-	fn truncate(&self, text: String) -> String {
+	pub(crate) fn truncate(&self, text: String) -> String {
 		let total = text.chars().count();
 		if total <= self.max_result_chars {
 			return text;

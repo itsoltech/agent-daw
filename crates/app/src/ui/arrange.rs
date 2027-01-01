@@ -1749,7 +1749,7 @@ impl ArrangeUi {
 		}
 		self.crossfades(ui, state, &painter, area);
 		// Use the original visible clips, excluding drag and copy previews.
-		if state.activity.is_some() {
+		if activity::edits(state).next().is_some() {
 			for &(id, rect) in &self.clip_rects {
 				activity::item(&painter, state, Target::Clip(id), rect);
 			}

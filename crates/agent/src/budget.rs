@@ -157,6 +157,11 @@ impl Budget {
 		self.spent_usd / self.max_cost_usd
 	}
 
+	pub(crate) fn charge(&mut self, model: &str, usage: &Usage) -> (f64, bool, f64) {
+		let (cost, estimated) = self.record(model, usage);
+		(cost, estimated, self.spent_usd)
+	}
+
 	pub fn exhausted(&self) -> bool {
 		self.spent_usd >= self.max_cost_usd
 	}

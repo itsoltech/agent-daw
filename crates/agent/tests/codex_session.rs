@@ -936,3 +936,48 @@ async fn repeated_audio_requests_count_toward_the_same_loop_guard() {
 		"audio-model\nmodel/list\nturn\n"
 	);
 }
+
+#[tokio::test]
+async fn isolated_subagents_overlap_and_share_consent_history_and_undo() {
+	if !in_fixture("isolated_subagents_overlap_and_share_consent_history_and_undo").await {
+		return;
+	}
+	let access = AudioAccess::default();
+	let (mut agent, session, ctx) = fixture_with_access("audio-model", Some(&access));
+	let before = session.lock().unwrap().document().project().clone();
+	agent.enable_planning();
+	agent.enable_subagents(std::sync::Arc::new(|cfg| {
+		SessionBackend::build(cfg).map_err(|e| e.to_string())
+	}));
+	let stream = Stream::default();
+	let cancel = CancelToken::new();
+	let decide = async {
+		let first = pending_audio(&access).await;
+		tokio::time::sleep(Duration::from_millis(50)).await;
+		assert!(access.answer(first.id, false));
+		let second = pending_audio(&access).await;
+		assert_ne!(first.id, second.id);
+		assert!(!access.answer(first.id, true));
+		assert!(access.answer(second.id, false));
+	};
+	let (outcome, ()) = tokio::join!(
+		agent.run_request("Parallel arrangement", &ctx, &stream, &cancel),
+		decide
+	);
+	let outcome = outcome.unwrap();
+	assert_eq!(outcome.status, RequestStatus::Completed);
+	assert_eq!(outcome.turns, 3);
+	assert_eq!(*stream.text.lock().unwrap(), "Combined.");
+	assert!(access.pending().is_none());
+	let transcript = fs::read_to_string("transcript.jsonl").unwrap();
+	assert_eq!(transcript.matches("subagent_start").count(), 2);
+	assert_eq!(transcript.matches("subagent_end").count(), 2);
+	assert!(!transcript.contains("data:audio"));
+	let mut guard = session.lock().unwrap();
+	let doc = guard.document_mut();
+	assert_eq!(doc.history_labels(), [outcome.undo_label]);
+	assert_eq!(doc.project().tracks.len(), 3);
+	assert_eq!(doc.project().markers.len(), 1);
+	doc.undo().unwrap();
+	assert_eq!(*doc.project(), before);
+}

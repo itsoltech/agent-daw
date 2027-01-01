@@ -20,10 +20,9 @@ pub(super) fn headline(name: &str, args: &str) -> Headline {
 }
 
 impl Headline {
-	pub fn caption(&self) -> egui::text::LayoutJob {
+	pub fn append(&self, job: &mut egui::text::LayoutJob) {
 		use crate::theme;
 		use egui::{FontId, TextFormat};
-		let mut job = egui::text::LayoutJob::default();
 		job.append(
 			self.action,
 			0.,
@@ -37,11 +36,11 @@ impl Headline {
 				TextFormat::simple(FontId::proportional(12.5), theme::TEXT_DIM),
 			);
 		}
-		job
 	}
 }
 pub(super) fn action(name: &str) -> &'static str {
 	match name {
+		cadenza_agent::session::RUN_SUBAGENTS => tr("Producer working"),
 		listen::NAME => tr("Listen to mix"),
 		listen::TRACK => tr("Listen to track"),
 		listen::CLIP => tr("Listen to clip"),
@@ -292,7 +291,9 @@ mod tests {
 	use crate::i18n::{Language, set_thread};
 
 	fn headline(name: &str, args: &str) -> String {
-		super::headline(name, args).caption().text
+		let mut job = egui::text::LayoutJob::default();
+		super::headline(name, args).append(&mut job);
+		job.text
 	}
 
 	#[test]

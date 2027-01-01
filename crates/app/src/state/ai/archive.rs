@@ -526,6 +526,7 @@ fn scrub_rows(rows: &mut [ChatItem]) -> io::Result<()> {
 			| ChatItem::Notice(text)
 			| ChatItem::Error { text, .. } => scrub(text),
 			ChatItem::Tool {
+				agent,
 				name,
 				args,
 				targets,
@@ -533,6 +534,9 @@ fn scrub_rows(rows: &mut [ChatItem]) -> io::Result<()> {
 				result,
 				..
 			} => {
+				if let Some(agent) = agent {
+					scrub(&mut agent.name);
+				}
 				scrub(name);
 				scrub(args);
 				for (label, target) in targets {
@@ -701,6 +705,7 @@ mod tests {
 
 	fn measurement() -> ChatItem {
 		ChatItem::Tool {
+			agent: None,
 			name: "analyze_mix".into(),
 			targets: vec![("Track".into(), "Vocal".into())],
 			args: r#"{"id":"private-argument"}"#.into(),

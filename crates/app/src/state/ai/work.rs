@@ -165,6 +165,7 @@ impl AiChat {
 	}
 
 	fn set_conversation(&mut self, c: Conversation) {
+		self.team = Default::default();
 		self.conversation_id = next_conversation_id();
 		if let Some(worker) = &self.worker {
 			worker.send(worker::Command::Clear);

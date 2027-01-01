@@ -599,3 +599,62 @@ fn cancelling_a_paused_task_and_switching_chats_does_not_discard_the_mix() {
 	s.undo();
 	assert_eq!(s.project(), &edited);
 }
+
+#[test]
+fn same_control_keeps_both_authors_even_if_the_frame_diff_is_empty() {
+	use crate::state::activity::Target;
+	let dir = tempfile::tempdir().unwrap();
+	let (mut s, _) = editor(dir.path(), []);
+	let before = s.project().clone();
+	let scripts = Mutex::new([
+		vec![
+			ScriptedTurn::tools(None, &[
+				("update_plan", r#"{"steps":["Check master"],"completed":0}"#),
+				("run_subagents", r#"{"agents":[{"name":"First","task":"Lower master"},{"name":"Second","task":"Reset master"}]}"#)
+			]),
+			ScriptedTurn::text("Checked both."),
+		],
+		vec![
+			ScriptedTurn::tools(None, &[
+				("update_plan", r#"{"steps":["Adjust"],"completed":0}"#),
+				("set_channel", r#"{"volume_db":-3}"#)
+			]),
+			ScriptedTurn::text("Lowered."),
+		],
+		vec![
+			ScriptedTurn::tools(None, &[("set_channel", r#"{"volume_db":0}"#)]),
+			ScriptedTurn::text("Reset."),
+		],
+	].into_iter());
+	s.ai.factory = Arc::new(move |_| {
+		let script = scripts.lock().unwrap().next().unwrap();
+		Ok(SessionBackend::Chat(Box::new(ScriptedProvider::new(
+			script,
+		))))
+	});
+	assert!(s.submit_producer("Check levels", "", false));
+	finish(&mut s);
+	assert_eq!(s.project(), &before);
+	assert_eq!(s.ai.work.plan, ["Check master"]);
+	assert!(s.activity.is_none());
+	assert!(s.ai.team.active);
+	assert_eq!(s.ai.team.edits.len(), 2);
+	for (id, name, report) in [(1, "First", "Lowered."), (2, "Second", "Reset.")] {
+		let edit = &s.ai.team.edits[&id];
+		assert!(edit.targets.contains(&Target::Gain(None)));
+		assert_eq!(edit.agent.as_ref().unwrap().name, name);
+		assert!(s.ai.items.iter().any(|row| matches!(row, ChatItem::Tool {
+			agent: Some(a), name: tool, ok: Some(true), summary, ..
+		} if a.id == id && tool == "run_subagents" && summary == report)));
+	}
+	let rows = s.ai.items.clone();
+	let chat = s.ai.work.id.clone();
+	s.ai.clear();
+	assert!(s.ai.team.edits.is_empty());
+	assert!(s.switch_producer(&chat));
+	assert_eq!(s.ai.items, rows);
+	assert!(
+		s.ai.team.edits.is_empty(),
+		"reopening the chat cannot replay clicks"
+	);
+}

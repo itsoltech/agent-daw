@@ -53,6 +53,8 @@ pub enum ChatItem {
 		streaming: bool,
 	},
 	Tool {
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		agent: Option<cadenza_agent::observer::Subagent>,
 		name: String,
 		args: String,
 		/// Target labels and names before the tool edited the project.
@@ -93,6 +95,7 @@ pub struct Running {
 }
 
 pub struct AiChat {
+	pub(crate) team: super::activity::TeamActivity,
 	pub work: work::Work,
 	storage: work::Storage,
 	pub settings: AiSettings,
@@ -159,6 +162,7 @@ impl AiChat {
 		waker: Option<Waker>,
 	) -> Self {
 		Self {
+			team: Default::default(),
 			work: work::Work::new(),
 			storage: work::Storage::default(),
 			settings: AiSettings::default(),
@@ -289,6 +293,7 @@ impl AiChat {
 		};
 		self.cancel.reset();
 		self.items.push(ChatItem::User(request.clone()));
+		self.team = Default::default();
 		self.running = Some(Running {
 			provider: self.settings.provider,
 			request: request.clone(),
@@ -429,13 +434,26 @@ impl AiChat {
 			},
 			Event::Thinking(full) => self.finish_streamed(full, true),
 			Event::Text(full) => self.finish_streamed(full, false),
+			Event::Edit(edit) => self.team.record(*edit),
+			Event::MemberPlan(agent, plan) => {
+				if let Some(ChatItem::Tool { result, .. }) = self.current_request_rev().find(|row|
+					matches!(row, ChatItem::Tool { agent: Some(a), name, .. } if a == &agent && name == cadenza_agent::session::RUN_SUBAGENTS)
+				) {
+					*result = Some(plan);
+				}
+			}
 			Event::ToolCall {
+				agent,
 				name,
 				args,
 				targets,
 			} => {
 				self.close_streams();
+				if name == cadenza_agent::session::RUN_SUBAGENTS && agent.is_some() {
+					self.team.active = true;
+				}
 				self.items.push(ChatItem::Tool {
+					agent,
 					name,
 					args,
 					targets,
@@ -445,6 +463,7 @@ impl AiChat {
 				});
 			}
 			Event::ToolResult {
+				agent,
 				name,
 				ok,
 				summary,
@@ -452,21 +471,25 @@ impl AiChat {
 			} => {
 				let slot = self.current_request_rev().find_map(|item| match item {
 					ChatItem::Tool {
+						agent: a,
 						name: n,
 						ok: o @ None,
 						summary: s,
 						result: r,
 						..
-					} if *n == name => Some((o, s, r)),
+					} if *n == name && *a == agent => Some((o, s, r)),
 					_ => None,
 				});
 				match slot {
 					Some((o, s, r)) => {
 						*o = Some(ok);
 						*s = summary;
-						*r = result;
+						if result.is_some() {
+							*r = result;
+						}
 					}
 					None => self.items.push(ChatItem::Tool {
+						agent,
 						name,
 						args: String::new(),
 						targets: Vec::new(),
@@ -625,6 +648,7 @@ mod tests {
 		let mut chat = AiChat::new(None);
 		chat.items.push(ChatItem::User("First".into()));
 		chat.apply(Event::ToolCall {
+			agent: None,
 			name: "get_project".into(),
 			args: "{}".into(),
 			targets: Vec::new(),
@@ -636,6 +660,7 @@ mod tests {
 		chat.items.push(ChatItem::User("Second".into()));
 		chat.apply(Event::Text("Answer".into()));
 		chat.apply(Event::ToolResult {
+			agent: None,
 			name: "get_project".into(),
 			ok: true,
 			summary: "OK".into(),

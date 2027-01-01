@@ -1,4 +1,4 @@
-//! Transient producer feedback. Compare the two views already held by sync_session,
+//! Transient producer feedback. Compare views held by sync_session or the job ledger,
 //! after the session lock is released. Tool arguments can contain references to
 //! untouched tracks, and even a successful tool can be a read or a no-op.
 
@@ -31,7 +31,9 @@ pub(crate) enum Target {
 	Meter,
 }
 
+#[derive(Debug)]
 pub(crate) struct Activity {
+	pub agent: Option<cadenza_agent::observer::Subagent>,
 	pub(crate) start: Instant,
 	pub age: f32,
 	/// The UI may hold the displaced snapshot until the pointer arrives.
@@ -46,7 +48,31 @@ pub(crate) struct Activity {
 	pub added: HashMap<TrackId, DeviceId>,
 }
 
+/// The worker sends compact target sets, never its project snapshots. Keep
+/// the last lead edit too, in case the batch starts in the same frame.
+#[derive(Default)]
+pub(crate) struct TeamActivity {
+	pub active: bool,
+	pub edits: std::collections::BTreeMap<usize, Activity>,
+}
+
+impl TeamActivity {
+	pub fn record(&mut self, mut edit: Activity) {
+		edit.reveal();
+		let id = edit.agent.as_ref().map_or(0, |a| a.id);
+		self.edits.insert(id, edit);
+	}
+
+	pub fn tick(&mut self, now: Instant) {
+		self.edits.retain(|_, edit| edit.tick(now));
+	}
+}
+
 impl Activity {
+	pub fn id(&self) -> usize {
+		self.agent.as_ref().map_or(0, |a| a.id)
+	}
+
 	pub fn prior(&self) -> Option<&Project> {
 		self.earlier
 			.iter()
@@ -91,6 +117,7 @@ impl Activity {
 
 	pub(super) fn between(before: &Project, after: &Project, start: Instant) -> Option<Self> {
 		let mut edit = Self {
+			agent: None,
 			start,
 			age: 0.0,
 			before: None,

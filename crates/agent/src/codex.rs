@@ -495,6 +495,10 @@ impl Server {
 			let arguments = p["arguments"].to_string();
 			tools.check_loop(tool, &arguments)?;
 			if listen::is_listen(tool) && !tools.read_only {
+				// One consent dialog and one stable render at a time.
+				let Some(_guard) = tools.enter().await else {
+					return Ok(());
+				};
 				return self
 					.listen(id, tool, &p["arguments"], tools, audio, cancel)
 					.await;

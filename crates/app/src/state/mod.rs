@@ -772,6 +772,11 @@ impl AppState {
 		// sync as well, but is released before replaying queued user edits.
 		if epoch_changed || self.ai_snapshot.is_none() {
 			self.activity = None;
+			self.ai.team = Default::default();
+		} else if self.ai.team.active {
+			// Each tool's actual diff arrives from the worker. A frame-wide
+			// diff would merge changes from several different producers.
+			self.activity = None;
 		} else if before.project != self.doc.project {
 			let previous = self.activity.take();
 			self.activity = activity::Activity::between(
@@ -4607,9 +4612,13 @@ impl AppState {
 		{
 			self.activity = None;
 		}
+		self.ai.team.tick(now);
 		// Edits made by other owners of the session (the AI agent).
 		self.sync_session(false);
 		self.poll_ai();
+		if self.ai.team.active {
+			self.activity = None;
+		}
 		self.poll_audio();
 		self.sync_editor_probe();
 		if let Some(since) = self.reload_since
@@ -4659,6 +4668,7 @@ impl AppState {
 			|| self.note_audition.busy()
 			|| self.ai.busy()
 			|| self.activity.is_some()
+			|| self.ai.team.active && !self.ai.team.edits.is_empty()
 			|| self.mix.busy()
 			|| self.record_animating()
 			|| self.midi.learning.is_some()

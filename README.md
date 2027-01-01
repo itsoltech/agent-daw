@@ -72,6 +72,8 @@ Pod wiadomością możesz [wyszukać model, zapisać go w ulubionych i zmienić 
 
 Edytor udostępnia Codexowi wbudowane narzędzia DAW. Nie musisz uruchamiać serwera ani edytować plików konfiguracyjnych.
 
+W **F10** możesz też poprosić o [równoległą pracę subagentów](docs/session.md#równoległa-praca-subagentów), np. „Przydziel osobnych subagentów do perkusji, basu i klawiszy, a potem sprawdź wspólny miks”. Kolory kursorów odpowiadają nazwom wykonawców w czacie. **Stop** zatrzymuje całą grupę, a **Ctrl+Z** cofa jej edycje w jednym kroku.
+
 Rozwiń operację, żeby zobaczyć jej parametry, podgląd nut, wykres lub pomiary. Modele z wejściem audio, np. GPT-6.3 Astra, mogą [odsłuchiwać fragmenty miksu](docs/session.md#odsłuch-fragmentów-przez-codex). Domyślnie aplikacja pyta o zgodę na każdy nowy fragment. Zmiana zgody zachowuje rozmowę, więc wcześniej wysłany dźwięk może wrócić do dostawcy z historią.
 
 Sprawdzono z Codex CLI 0.180.0. Wymagana jest obsługa `isolatedDynamicTools`. Obowiązują limity konta Codex. [Zakres dostępu, dane wysyłane do modelu i rozwiązywanie problemów](docs/session.md#czat-w-edytorze).

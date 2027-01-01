@@ -43,6 +43,7 @@ fn marker(id: &str, args: &str) -> ToolCall {
 
 fn marker_row(args: &str, ok: Option<bool>, summary: &str) -> ChatItem {
 	ChatItem::Tool {
+		agent: None,
 		name: "add_marker".into(),
 		args: args.into(),
 		targets: vec![],
@@ -70,7 +71,8 @@ fn intent_is_durable_before_the_edit_and_an_unacknowledged_edit_cannot_resume() 
 		let (state, mut job) = start(dir.path());
 		let mut disk = job.ledger.clone();
 		let before = state.session().change_key();
-		job.before(&state.session, &marker("first", INTRO)).unwrap();
+		job.before(&state.session, &marker("first", INTRO), None)
+			.unwrap();
 		// Read from disk before dispatch, while the worker still owns the project.
 		disk.recover(job.root.as_deref().unwrap(), &job.id).unwrap();
 		assert!(disk.receipts.is_empty());
@@ -109,7 +111,8 @@ fn unreadable_record_cannot_be_mistaken_for_a_clean_pause() {
 	let dir = tempdir().unwrap();
 	let record = {
 		let (state, mut job) = start(dir.path());
-		job.before(&state.session, &marker("first", INTRO)).unwrap();
+		job.before(&state.session, &marker("first", INTRO), None)
+			.unwrap();
 		job.root
 			.as_ref()
 			.unwrap()
@@ -132,12 +135,13 @@ fn receipts_complete_in_flight_rows_and_rebuild_missing_ones_once() {
 	let dir = tempdir().unwrap();
 	{
 		let (mut state, mut job) = start(dir.path());
-		job.before(&state.session, &marker("first", INTRO)).unwrap();
+		job.before(&state.session, &marker("first", INTRO), None)
+			.unwrap();
 		state.ai.items.push(marker_row(INTRO, None, ""));
 		assert!(state.ai.persist());
 		add_intro(&state, &mut job);
 		job.after("add_marker", "Intro added", true).unwrap();
-		job.before(&state.session, &marker("second", VERSE))
+		job.before(&state.session, &marker("second", VERSE), None)
 			.unwrap();
 		job.after("add_marker", "Verse rejected", false).unwrap();
 		// Neither result reached the archived chat. Only the first call did.
@@ -164,9 +168,10 @@ fn resume_requires_a_successful_refresh_then_blocks_only_completed_edits() {
 	{
 		let mut job = Job::new(root.clone(), "chat".into(), recovered.clone(), false);
 		job.start(&session, REQUEST).unwrap();
-		job.before(&session, &marker("first", INTRO)).unwrap();
+		job.before(&session, &marker("first", INTRO), None).unwrap();
 		job.after("add_marker", "Intro added", true).unwrap();
-		job.before(&session, &marker("second", VERSE)).unwrap();
+		job.before(&session, &marker("second", VERSE), None)
+			.unwrap();
 		job.after("add_marker", "Verse rejected", false).unwrap();
 	}
 	recovered.recover(dir.path(), "chat").unwrap();
@@ -177,11 +182,11 @@ fn resume_requires_a_successful_refresh_then_blocks_only_completed_edits() {
 	let retry = marker("retry", VERSE);
 	assert!(
 		resumed
-			.before(&session, &duplicate)
+			.before(&session, &duplicate, None)
 			.unwrap_err()
 			.contains("get_project")
 	);
-	assert!(resumed.before(&session, &retry).is_err());
+	assert!(resumed.before(&session, &retry, None).is_err());
 	for (name, ok) in [
 		("history", true),
 		("knowledge_search", true),
@@ -194,17 +199,17 @@ fn resume_requires_a_successful_refresh_then_blocks_only_completed_edits() {
 			name: name.into(),
 			arguments: "{}".into(),
 		};
-		resumed.before(&session, &read).unwrap();
+		resumed.before(&session, &read, None).unwrap();
 		resumed.after(name, "read", ok).unwrap();
 		if name != "get_project" || !ok {
-			assert!(resumed.before(&session, &retry).is_err());
+			assert!(resumed.before(&session, &retry, None).is_err());
 		}
 	}
-	let denied = resumed.before(&session, &duplicate).unwrap_err();
+	let denied = resumed.before(&session, &duplicate, None).unwrap_err();
 	assert!(denied.contains("Intro added"));
 	assert!(resumed.ledger.pending.is_none());
 	assert_eq!(resumed.ledger.sequence, 2);
-	resumed.before(&session, &retry).unwrap();
+	resumed.before(&session, &retry, None).unwrap();
 	resumed.after("add_marker", "Verse added", true).unwrap();
 	drop(resumed);
 	disk.recover(dir.path(), "chat").unwrap();
@@ -226,7 +231,8 @@ fn plan_progress_survives_without_another_tool_receipt_or_a_clean_finish() {
 	let (root, song) = {
 		let (state, mut job) = start(dir.path());
 		job.plan(&state.session, &steps, 0).unwrap();
-		job.before(&state.session, &marker("first", INTRO)).unwrap();
+		job.before(&state.session, &marker("first", INTRO), None)
+			.unwrap();
 		add_intro(&state, &mut job);
 		job.after("add_marker", "Intro added", true).unwrap();
 		let mut stale = job.ledger.clone();

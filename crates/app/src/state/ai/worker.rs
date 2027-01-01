@@ -10,12 +10,12 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
-use cadenza_agent::observer::{AgentEvent, AgentObserver};
+use cadenza_agent::observer::{AgentEvent, AgentObserver, Subagent, SubagentEvent};
 use cadenza_agent::provider::ProviderError;
+use cadenza_agent::session::RUN_SUBAGENTS;
 use cadenza_agent::session::{RequestStatus, actionable_error};
 use cadenza_agent::{
-	AppContext, CancelToken, EngineerBrief, ProviderConfig, SessionAgent, SessionBackend,
-	TuningBrief,
+	AppContext, CancelToken, EngineerBrief, SessionAgent, SessionBackend, TuningBrief,
 };
 use cadenza_mcp::SharedSession;
 use serde_json::{Value, json};
@@ -25,8 +25,7 @@ use super::settings::AiSettings;
 use crate::audio::Waker;
 
 /// The app builds the selected session backend. Tests inject scripted responses.
-pub type ProviderFactory =
-	Arc<dyn Fn(&ProviderConfig) -> Result<SessionBackend, String> + Send + Sync>;
+pub use cadenza_agent::session::BackendFactory as ProviderFactory;
 
 pub fn default_factory() -> ProviderFactory {
 	Arc::new(|config| SessionBackend::build(config).map_err(|e| e.to_string()))
@@ -82,8 +81,10 @@ pub struct Finished {
 	pub total_usd: f64,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum Event {
+#[derive(Debug)]
+pub(super) enum Event {
+	Edit(Box<crate::state::activity::Activity>),
+	MemberPlan(Subagent, String),
 	Ledger(Box<Ledger>),
 	Plan(Vec<String>, usize),
 	TextDelta(String),
@@ -91,11 +92,13 @@ pub enum Event {
 	Text(String),
 	Thinking(String),
 	ToolCall {
+		agent: Option<Subagent>,
 		name: String,
 		args: String,
 		targets: Vec<(String, String)>,
 	},
 	ToolResult {
+		agent: Option<Subagent>,
 		name: String,
 		ok: bool,
 		summary: String,
@@ -134,25 +137,67 @@ impl Forward {
 		}
 	}
 
+	fn tool(&self, agent: Option<Subagent>, name: &str, args: &str) {
+		self.send(Event::ToolCall {
+			agent,
+			name: name.into(),
+			args: args.into(),
+			targets: super::targets::capture(&self.session, args),
+		});
+	}
+
+	fn result(&self, agent: Option<Subagent>, name: &str, summary: &str, result: Option<&Value>) {
+		self.record(|job| {
+			if let Some(mut edit) = job.capture_edit(&self.session, name)? {
+				edit.agent = agent.clone();
+				self.send(Event::Edit(Box::new(edit)));
+			}
+			job.after(name, summary, result.is_some())
+		});
+		self.send(Event::ToolResult {
+			agent,
+			name: name.to_owned(),
+			ok: result.is_some(),
+			summary: summary.to_owned(),
+			result: result.and_then(|value| chat_result(value, summary)),
+		});
+	}
+
 	fn send(&self, event: Event) {
 		let _ = self.tx.send(event);
 		if let Some(w) = &self.waker {
 			w();
 		}
 	}
-}
 
-impl AgentObserver for Forward {
-	fn before_tool(&self, call: &cadenza_agent::types::ToolCall) -> Result<(), String> {
+	fn check_tool(
+		&self,
+		agent: Option<&Subagent>,
+		call: &cadenza_agent::types::ToolCall,
+	) -> Result<(), String> {
 		if let Some(job) = &self.job {
 			let mut job = job.lock().unwrap_or_else(|e| e.into_inner());
-			let result = job.before(&self.session, call);
+			let result = job.before(&self.session, call, agent);
 			if job.error.is_some() {
 				self.cancel.cancel();
 			}
 			result?;
 		}
 		Ok(())
+	}
+}
+
+impl AgentObserver for Forward {
+	fn before_tool(&self, call: &cadenza_agent::types::ToolCall) -> Result<(), String> {
+		self.check_tool(None, call)
+	}
+
+	fn before_subagent_tool(
+		&self,
+		agent: &Subagent,
+		call: &cadenza_agent::types::ToolCall,
+	) -> Result<(), String> {
+		self.check_tool(Some(agent), call)
 	}
 
 	fn on_plan(&self, steps: &[String], completed: usize) -> Result<(), String> {
@@ -175,16 +220,41 @@ impl AgentObserver for Forward {
 	}
 
 	fn on_tool_result(&self, name: &str, summary: &str, result: Option<&Value>) {
-		self.record(|job| {
-			job.capture_edit(&self.session, name)?;
-			job.after(name, summary, result.is_some())
-		});
-		self.send(Event::ToolResult {
-			name: name.to_owned(),
-			ok: result.is_some(),
-			summary: summary.to_owned(),
-			result: result.and_then(|value| chat_result(value, summary)),
-		});
+		self.result(None, name, summary, result);
+	}
+
+	fn on_subagent(&self, agent: &Subagent, event: SubagentEvent<'_>) {
+		let actor = Some(agent.clone());
+		match event {
+			SubagentEvent::Started { task, .. } => self.send(Event::ToolCall {
+				agent: actor,
+				name: RUN_SUBAGENTS.into(),
+				args: task.into(),
+				targets: Vec::new(),
+			}),
+			SubagentEvent::Plan { steps, completed } => {
+				let plan = steps
+					.iter()
+					.enumerate()
+					.map(|(i, s)| format!("{} {s}", if i < completed { "✔" } else { "○" }))
+					.collect::<Vec<_>>()
+					.join("\n");
+				self.send(Event::MemberPlan(agent.clone(), plan));
+			}
+			SubagentEvent::ToolCall { name, args } => self.tool(actor, name, args),
+			SubagentEvent::ToolResult {
+				name,
+				summary,
+				result,
+			} => self.result(actor, name, summary, result),
+			SubagentEvent::Finished { status, report } => self.send(Event::ToolResult {
+				agent: actor,
+				name: RUN_SUBAGENTS.into(),
+				ok: *status == RequestStatus::Completed,
+				summary: report.into(),
+				result: None,
+			}),
+		}
 	}
 
 	fn on_event(&self, event: &AgentEvent<'_>) {
@@ -193,12 +263,9 @@ impl AgentObserver for Forward {
 			AgentEvent::ThinkingDelta(t) => Event::ThinkingDelta((*t).to_owned()),
 			AgentEvent::Text(t) => Event::Text((*t).to_owned()),
 			AgentEvent::Thinking(t) => Event::Thinking((*t).to_owned()),
-			AgentEvent::ToolCall { name, args } => Event::ToolCall {
-				name: (*name).to_owned(),
-				args: (*args).to_owned(),
-				targets: super::targets::capture(&self.session, args),
-			},
+			AgentEvent::ToolCall { name, args } => return self.tool(None, name, args),
 			AgentEvent::ToolResult { name, ok, summary } => Event::ToolResult {
+				agent: None,
 				name: (*name).to_owned(),
 				ok: *ok,
 				summary: (*summary).to_owned(),
@@ -426,6 +493,7 @@ fn run(setup: WorkerSetup, commands: Receiver<Command>, events: Sender<Event>) {
 				}
 				let a = agent.as_mut().expect("set above");
 				a.enable_planning();
+				a.enable_subagents(setup.factory.clone());
 				if let Err(e) = job.start(&setup.session, tr("Before agent edits")) {
 					forward.send(Event::Finished(failure(e)));
 					continue;

@@ -24,6 +24,7 @@ fn chat_frames() {
 			state.ai.items.extend([
 				ChatItem::User(format!("Add track {i}.{detail}")),
 				ChatItem::Tool {
+					agent: None,
 					result: None,
 					targets: vec![],
 					name: "create_track".into(),

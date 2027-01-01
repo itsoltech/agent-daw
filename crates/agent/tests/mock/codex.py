@@ -202,7 +202,36 @@ def turn(message, thread_id, names):
 
     bass = {"name": "Bass", "kind": "audio"}
     excerpt = {"start_beat": 2, "end_beat": 6}
-    if "Report effort" in text:
+    if "Your assignment (" in text:
+        assert {"run_subagents", "update_plan", "listen_to_mix", "create_track"} <= names
+        assert names.isdisjoint({"undo", "redo", "spawn_agent", "spawn_thread"})
+        role = "Bass" if "Your assignment (Bass)" in text else "Drums"
+        # Neither child can finish startup before the other starts.
+        import time
+        (root / role).touch()
+        for _ in range(500):
+            if (root / "Bass").exists() and (root / "Drums").exists():
+                break
+            time.sleep(.005)
+        else:
+            raise AssertionError("serialized provider calls")
+        tool("update_plan", {"steps": [role], "completed": 0})
+        tool("create_track", {"name": role, "kind": "audio"})
+        tool("undo", {}, success=False)
+        tool("spawn_agent", {}, success=False)
+        tool("listen_to_mix", excerpt, success=False)
+        chunks = [role + " ready."]
+    elif "Parallel arrangement" in text:
+        assert "run_subagents" in names and "spawn_agent" not in names
+        batch = {"agents": [{"name": role, "task": "Add the " + role + " track."}
+                            for role in ["Bass", "Drums"]]}
+        reports = json.loads(tool("run_subagents", batch))["agents"]
+        assert [r["report"] for r in reports] == ["Bass ready.", "Drums ready."]
+        assert all(r["status"] == "completed" for r in reports)
+        assert len(json.loads(tool("get_project", {}))["tracks"]) == 3
+        tool("add_marker", {"name": "Intro", "beat": 0})
+        chunks = ["Combined."]
+    elif "Report effort" in text:
         if "Report effort and play" in text:
             tool("listen_to_mix", excerpt, success="play allowed" in text)
         chunks = [params.get("effort", "omitted")]
@@ -241,7 +270,8 @@ def turn(message, thread_id, names):
         tracks = json.loads(tool("get_project", {}))["tracks"]
         chunks = [track["name"] for track in tracks] or ["No tracks."]
     elif "Explain the mix" in text:
-        assert "create_track" not in names
+        assert "create_track" not in names and "run_subagents" not in names
+        tool("run_subagents", {"agents": [{"name": "Mix", "task": "edit"}]}, success=False)
         hits = json.loads(tool("knowledge_search", dict(query="kick bass sidechain", kind="technique", limit=1)))
         hit, = hits["results"]
         assert hit["id"] == "T001" and hit["review"] and "body" not in hit

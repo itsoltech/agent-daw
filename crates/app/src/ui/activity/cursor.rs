@@ -1,11 +1,11 @@
-//! A second, paint-only pointer for the producer. Keep the route in the UI,
+//! Paint-only pointers, one independent route per producer. Keep the route in the UI,
 //! never in the worker. Delaying a click must not delay an edit or playback.
 
 use std::collections::VecDeque;
 use std::time::Instant;
 
 use egui::emath::easing;
-use egui::{Align2, Color32, Context, Id, LayerId, Painter, Pos2, Rect, Shape, Stroke, pos2, vec2};
+use egui::{Color32, Context, Id, LayerId, Painter, Pos2, Rect, Shape, Stroke, pos2, vec2};
 
 use crate::state::AppState;
 use crate::theme;
@@ -102,11 +102,18 @@ struct Cursor {
 	spots: Vec<Spot>,
 }
 
-fn key() -> Id {
-	Id::new("producer-cursor")
+fn key(actor: usize) -> Id {
+	Id::new(("producer-cursor", actor))
 }
 
-pub(super) fn register(p: &Painter, rect: Rect, id: Id, priority: Priority, changed: bool) {
+pub(super) fn register(
+	actor: usize,
+	p: &Painter,
+	rect: Rect,
+	id: Id,
+	priority: Priority,
+	changed: bool,
+) {
 	let r = rect.intersect(p.clip_rect());
 	if !r.is_positive() || !r.is_finite() || p.opacity() <= 0. || !p.is_visible() {
 		return;
@@ -123,7 +130,7 @@ pub(super) fn register(p: &Painter, rect: Rect, id: Id, priority: Priority, chan
 		);
 	let layer = p.layer_id();
 	p.ctx().data_mut(|data| {
-		let cursor = data.get_temp_mut_or_default::<Cursor>(key());
+		let cursor = data.get_temp_mut_or_default::<Cursor>(key(actor));
 		if changed
 			|| cursor.moving.is_some_and(|m| m.id == id)
 			|| cursor.waiting.iter().any(|&(target, _)| target == id)
@@ -159,7 +166,7 @@ pub(in crate::ui) fn begin(ctx: &Context, state: &mut AppState) {
 		return;
 	}
 	let (batch, moving, waiting) = ctx.data_mut(|d| {
-		let cursor = d.get_temp_mut_or_default::<Cursor>(key());
+		let cursor = d.get_temp_mut_or_default::<Cursor>(key(0));
 		(cursor.batch, cursor.moving, !cursor.waiting.is_empty())
 	});
 	if let Some(m) = moving
@@ -179,25 +186,31 @@ pub(in crate::ui) fn begin(ctx: &Context, state: &mut AppState) {
 
 /// Resolve only after the floating editors and dialogs have been placed.
 pub(in crate::ui) fn finish(ctx: &Context, state: &AppState, chat_left: Option<f32>) {
-	let Some(mut cursor) = ctx.data_mut(|d| d.remove_temp::<Cursor>(key())) else {
-		return;
-	};
-	if !ctx.will_discard() {
-		if let Some(edit) = &state.activity {
-			cursor.show(ctx, edit, chat_left);
-		} else if state.ai.busy() && cursor.last.is_some() {
-			// A slow model can spend several seconds between edits. Resume the
-			// path at the last tip without leaving a pointer on screen meanwhile.
-			cursor = Cursor {
-				last: cursor.last,
-				..Default::default()
-			};
-		} else {
-			return;
+	let mut badges = Vec::new();
+	for actor in 0..=cadenza_agent::session::MAX_SUBAGENTS {
+		let k = key(actor);
+		let Some(mut cursor) = ctx.data_mut(|d| d.remove_temp::<Cursor>(k)) else {
+			continue;
+		};
+		if !ctx.will_discard() {
+			if let Some(edit) = super::edits(state).find(|edit| edit.id() == actor) {
+				cursor.show(ctx, edit, chat_left, &mut badges);
+			} else if state.ai.busy()
+				&& cursor.last.is_some()
+				&& (actor == 0 || state.ai.team.active)
+			{
+				// Return from a long model call at the previous tip.
+				cursor = Cursor {
+					last: cursor.last,
+					..Default::default()
+				};
+			} else {
+				continue;
+			}
 		}
+		cursor.spots.clear();
+		ctx.data_mut(|d| d.insert_temp(k, cursor));
 	}
-	cursor.spots.clear();
-	ctx.data_mut(|d| d.insert_temp(key(), cursor));
 }
 
 impl Cursor {
@@ -206,6 +219,7 @@ impl Cursor {
 		ctx: &Context,
 		edit: &crate::state::activity::Activity,
 		chat_left: Option<f32>,
+		badges: &mut Vec<Rect>,
 	) {
 		let mut bounds = ctx.content_rect();
 		if let Some(x) = chat_left {
@@ -227,7 +241,12 @@ impl Cursor {
 			bounds.contains(s.point) && ctx.layer_id_at(s.point) == Some(s.layer)
 		});
 		let now = ctx.input(|i| i.time);
-		let entry = chat_left.map(|x| pos2(x - 48., bounds.center().y));
+		let offset = match edit.id() {
+			0 => 0.,
+			n if n % 2 == 1 => -(n.div_ceil(2) as f32),
+			n => (n / 2) as f32,
+		};
+		let entry = chat_left.map(|x| pos2(x - 48., bounds.center().y + offset * 40.));
 		if let Some((spot, tip, click)) = self.advance(edit.start, now, entry, bounds) {
 			let local = ctx
 				.layer_transform_from_global(spot.layer)
@@ -235,7 +254,7 @@ impl Cursor {
 			let mut p = ctx.layer_painter(spot.layer).with_clip_rect(local * bounds);
 			let alpha = ((now - self.appeared) as f32 / RELEASE).clamp(0., 1.);
 			p.multiply_opacity(alpha * super::opacity(edit.age));
-			draw(&p, local * tip, click);
+			draw(&p, local * tip, click, edit.agent.as_ref(), badges);
 		}
 	}
 
@@ -312,11 +331,19 @@ impl Cursor {
 	}
 }
 
-fn draw(p: &Painter, tip: Pos2, click: f32) {
+fn draw(
+	p: &Painter,
+	tip: Pos2,
+	click: f32,
+	agent: Option<&cadenza_agent::observer::Subagent>,
+	badges: &mut Vec<Rect>,
+) {
+	let tint = super::color(agent.map_or(0, |a| a.id));
+	let light = theme::mix(tint, theme::TEXT, 0.2);
 	if (0.0..RIPPLE).contains(&click) {
 		let progress = click / RIPPLE;
 		let radius = 4. + 21. * easing::cubic_out(progress);
-		let c = theme::ACCENT_HOVER.gamma_multiply(1. - progress);
+		let c = light.gamma_multiply(1. - progress);
 		p.circle(tip, radius, c.gamma_multiply(0.18), Stroke::new(2., c));
 	}
 	let press = if click < PRESS {
@@ -326,12 +353,38 @@ fn draw(p: &Painter, tip: Pos2, click: f32) {
 	};
 	// Scale about the hot spot so the tip stays exactly on the control.
 	let scale = 1. - 0.05 * press;
-	let right = p.clip_rect().right() - tip.x;
-	let bottom = p.clip_rect().bottom() - tip.y;
-	let direction = vec2(
-		if right < 42. { -1. } else { 1. },
-		if bottom < 35. { -1. } else { 1. },
+	let bounds = p.clip_rect();
+	if bounds.width() < 26. || bounds.height() < 18. {
+		return;
+	}
+	let name = agent.map_or("AI", |a| a.name.as_str());
+	let mut job = egui::text::LayoutJob::simple_singleline(
+		name.into(),
+		theme::semibold(11.),
+		theme::TEXT_ON_ACCENT,
 	);
+	job.wrap = egui::text::TextWrapping::truncate_at_width((bounds.width() - 12.).min(94.));
+	let text = p.layout_job(job);
+	let size = vec2((text.size().x + 12.).max(25.), 17.);
+	// If multiple agents touch one control, fan their flags out while keeping
+	// every pointer tip on the actual control. Stay clear of the chat drawer.
+	let mut direction = vec2(1., 1.);
+	let mut badge = Rect::NOTHING;
+	let mut best = f32::INFINITY;
+	for dy in [0., 20., 40., 60.] {
+		for dir in [vec2(1., 1.), vec2(-1., 1.), vec2(1., -1.), vec2(-1., -1.)] {
+			let center = tip + vec2(15. + size.x / 2., 25. + dy) * dir;
+			let r = Rect::from_center_size(bounds.shrink2(size / 2.).clamp(center), size);
+			let overlaps = badges.iter().filter(|b| b.expand(1.).intersects(r)).count();
+			let score = center.distance(r.center()) + dy + 120. * overlaps as f32;
+			if score < best {
+				best = score;
+				badge = r;
+				direction = dir;
+			}
+		}
+	}
+	badges.push(badge);
 	let points = [
 		tip,
 		tip + vec2(6., 23.) * direction * scale,
@@ -346,7 +399,7 @@ fn draw(p: &Painter, tip: Pos2, click: f32) {
 	// One mesh avoids an antialiased seam across the concave pointer.
 	let mut mesh = egui::Mesh::default();
 	for v in points {
-		mesh.colored_vertex(v, theme::ACCENT);
+		mesh.colored_vertex(v, tint);
 	}
 	mesh.add_triangle(0, 1, 2);
 	mesh.add_triangle(0, 2, 3);
@@ -356,14 +409,11 @@ fn draw(p: &Painter, tip: Pos2, click: f32) {
 		Stroke::new(1.6, Color32::WHITE),
 	));
 
-	let badge = Rect::from_center_size(tip + vec2(27., 24.) * direction, vec2(25., 16.));
 	p.rect_filled(badge.translate(vec2(0., 1.5)).expand(1.), 5, shadow);
-	p.rect_filled(badge, 5, theme::ACCENT_HOVER);
-	p.text(
-		badge.center(),
-		Align2::CENTER_CENTER,
-		"AI",
-		theme::semibold(11.),
+	p.rect_filled(badge, 5, light);
+	p.galley(
+		badge.center() - text.size() / 2.,
+		text,
 		theme::TEXT_ON_ACCENT,
 	);
 }
@@ -509,6 +559,7 @@ mod tests {
 		h.run_steps(3);
 		let selection = h.state().state.selection.clone();
 		let edit = || Activity {
+			agent: None,
 			start: Instant::now(),
 			age: 0.,
 			before: Some(Box::new(before.clone())),
@@ -520,7 +571,7 @@ mod tests {
 			added: Default::default(),
 		};
 		let cursor = |ctx: &Context| {
-			ctx.data(|d| d.get_temp::<Cursor>(key()))
+			ctx.data(|d| d.get_temp::<Cursor>(key(0)))
 				.unwrap_or_default()
 		};
 		h.state_mut().state.activity = Some(edit());

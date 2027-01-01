@@ -45,7 +45,7 @@ SQLite nie obejmuje skutków zewnętrznych. Pliki nagrań, kopie mediów, skany,
 
 Panel **F10** działa na dokumencie otwartym w oknie, również przed pierwszym zapisem. Narzędzia korzystają z tej samej sesji co aranżacja i mikser. Gdy pracujesz na kopii roboczej z `agent-daw gui`, standardowe zasady zapisu i scalania z sesją CLI pozostają takie same.
 
-W trakcie pracy agenta możesz obserwować projekt i sterować odtwarzaniem. Edytor tymczasowo blokuje ręczną edycję. Niebieski obrys wskazuje ostatnio zmienione elementy, np. klip lub suwak w mikserze. Gdy agent dodaje efekt, na ścieżce pojawia się na chwilę jego nazwa.
+W trakcie pracy agenta możesz obserwować projekt i sterować odtwarzaniem. Edytor tymczasowo blokuje ręczną edycję. Kolorowy obrys wskazuje ostatnio zmienione elementy, np. klip lub suwak w mikserze. Gdy agent dodaje efekt, na ścieżce pojawia się na chwilę jego nazwa.
 
 Niebieski kursor **AI** wskazuje miejsca pracy agenta. Gdy dociera do celu, widać kliknięcie, zmianę i krótkie podświetlenie. Dźwięk i praca agenta nie czekają na animację. Przy szybkiej serii operacji kilka zmian może pojawić się razem. Twoja mysz, zaznaczenie i pozycja widoku pozostają bez zmian.
 
@@ -56,6 +56,18 @@ Wiersz operacji pokazuje czynność i jej kontekst, np. **Create track · Celest
 Przewiń w górę, aby czytać wcześniejsze wiadomości. Wróć na dół, żeby znów śledzić odpowiedź na bieżąco. Panel układa tylko widoczne wpisy i niewielki zapas poza ekranem. Pełna historia bieżącej rozmowy pozostaje w pamięci aplikacji.
 
 Po zakończeniu zadania agent może zaproponować do trzech kolejnych kroków, np. „Sprawdź sybilanty w refrenie”. Propozycje powstają w tej samej odpowiedzi i pojawiają się nad polem wiadomości. Kliknięcie wysyła widoczny tekst jako nowe polecenie i zachowuje szkic. Propozycje należą do rozmowy i znikają po rozpoczęciu następnego zadania. Jeśli agent nie proponuje dalszych działań, panel zostawia więcej miejsca na historię.
+
+### Równoległa praca subagentów
+
+W **F10** możesz poprosić producenta o podział pracy. Na przykład „Uruchom trzech subagentów. Niech równolegle dopracują perkusję, bas i klawisze w refrenie. Każdy ma edytować tylko swoją ścieżkę. Na koniec sprawdź cały miks”. Producent może też sam zaproponować i wykonać taki podział.
+
+Agent DAW uruchamia własne sesje przez narzędzie `run_subagents`. W jednym poleceniu można uruchomić do sześciu subagentów, łącznie z zadaniami przekazanymi dalej. Każdy otrzymuje polecenie użytkownika, swój zakres pracy, bieżący stan projektu i kontekst edytora. Korzysta z tych samych ustawień dostawcy i modelu, narzędzi produkcyjnych oraz uprawnień do plików, wtyczek i odsłuchu. Tryb **Explain** nie pozwala na delegowanie.
+
+Każdy subagent ma własny kolor i podpis przy kursorze. Ten sam kolor znajdziesz przy jego operacjach w czacie. Rozwiń przydzielone zadanie, żeby zobaczyć jego treść, ewentualny plan i wynik. Niebieski kursor **AI** należy do głównego producenta. Kursory wskazują widoczne zmiany i znikają po chwili. Przy wyłączonych animacjach pozostaje kolorowe podświetlenie.
+
+Modele pracują równolegle. Edytor wykonuje operacje na wspólnym projekcie pojedynczo, dlatego najlepiej przydzielać niezależne partie. Producent czeka na wyniki grupy przed kolejnym krokiem. Tylko on może cofać i ponawiać operacje ze wspólnej historii. **Pause** i **Stop** obejmują całą grupę. Po zatrzymaniu lub błędzie wykonane edycje pozostają w projekcie. **Ctrl+Z** cofa cały przebieg, łącznie ze zmianami subagentów. Pliki zapisane na dysku pozostają bez zmian.
+
+Każda sesja zużywa limit konta. W OpenRouter i usługach zgodnych z OpenAI wszyscy dzielą budżet oraz limit odpowiedzi jednego polecenia. Po osiągnięciu budżetu edytor nie rozpoczyna kolejnych zapytań. Odpowiedzi na zapytania wysłane wcześniej mogą jeszcze zwiększyć koszt. W Codexie obowiązują limity konta Codex.
 
 ### Model i poziom rozumowania
 

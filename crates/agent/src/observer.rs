@@ -2,6 +2,38 @@
 
 use crate::provider::Usage;
 
+/// Assigned by the DAW, unique for the entire request, including nested work.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Subagent {
+	pub id: usize,
+	pub name: String,
+}
+
+/// Keep delegated work separate from the main conversation and its plan.
+pub enum SubagentEvent<'a> {
+	Started {
+		task: &'a str,
+		parent: usize,
+	},
+	Plan {
+		steps: &'a [String],
+		completed: usize,
+	},
+	ToolCall {
+		name: &'a str,
+		args: &'a str,
+	},
+	ToolResult {
+		name: &'a str,
+		summary: &'a str,
+		result: Option<&'a serde_json::Value>,
+	},
+	Finished {
+		status: &'a crate::RequestStatus,
+		report: &'a str,
+	},
+}
+
 #[derive(Debug, Clone)]
 pub enum AgentEvent<'a> {
 	TurnStarted {
@@ -45,6 +77,38 @@ pub enum AgentEvent<'a> {
 
 pub trait AgentObserver: Send + Sync {
 	fn on_event(&self, event: &AgentEvent<'_>);
+
+	/// Simple hosts can display delegated tools through their existing event
+	/// stream. The desktop uses the structured variant for separate rows.
+	fn on_subagent(&self, agent: &Subagent, event: SubagentEvent<'_>) {
+		match event {
+			SubagentEvent::Started { .. } => {
+				self.on_event(&AgentEvent::Notice(&format!("{} started", agent.name)))
+			}
+			SubagentEvent::ToolCall { name, args } => {
+				self.on_event(&AgentEvent::ToolCall { name, args })
+			}
+			SubagentEvent::ToolResult {
+				name,
+				summary,
+				result,
+			} => self.on_tool_result(name, summary, result),
+			SubagentEvent::Finished { status, .. } => {
+				self.on_event(&AgentEvent::Notice(&format!("{} {status:?}", agent.name)))
+			}
+			SubagentEvent::Plan { .. } => {}
+		}
+	}
+
+	/// All members pass the same pre-dispatch checks. A host writing receipts
+	/// can attach the actor directly, independent of the order of UI events.
+	fn before_subagent_tool(
+		&self,
+		_agent: &Subagent,
+		call: &crate::types::ToolCall,
+	) -> Result<(), String> {
+		self.before_tool(call)
+	}
 
 	/// Desktop work management. A failed intent write must prevent dispatch.
 	fn before_tool(&self, _call: &crate::types::ToolCall) -> Result<(), String> {
