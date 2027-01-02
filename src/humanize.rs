@@ -95,8 +95,8 @@ fn settings(args: &Args, base: Option<Settings>) -> Result<Settings> {
         protect_downbeat
     );
     ensure!(
-        s.profile == Profile::BoomBap || (s.snare_ms == 0.0 && !s.protect_downbeat),
-        "snare-ms and protect-downbeat require profile boom_bap"
+        s.profile.is_drums() || (s.snare_ms == 0.0 && !s.protect_downbeat),
+        "snare-ms and protect-downbeat require profile boom_bap or pocket_drums"
     );
     Ok(s)
 }

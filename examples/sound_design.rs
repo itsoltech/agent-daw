@@ -2,6 +2,9 @@
 //! project format, sample collection and render graph as the desktop.
 //! cargo run --locked --example sound_design -- dist/Sound-Design
 
+#[path = "sound_design/ensemble.rs"]
+mod ensemble;
+
 use std::fs;
 use std::path::Path;
 
@@ -320,6 +323,7 @@ fn main() -> Result<()> {
 	fs::create_dir(&dir)?;
 	let b = song()?;
 	single_kit(&dir, &b)?;
+	ensemble::build(&dir, &b)?;
 	let mut a = b.clone();
 	a.name = "After Hours A".into();
 	a.tracks[0].instrument = Some(Device::builtin("drum_machine", "Drum Machine"));

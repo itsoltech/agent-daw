@@ -1,6 +1,8 @@
 //! A polyphonic hybrid instrument. Each note owns its sources, four envelopes,
 //! fractional string delay and bank of struck modes. Mono reuses the same voice.
 
+mod touch;
+
 use super::voice_readings::{self, HeldNotes, NewestVoices};
 use super::{VoiceSlot, pick_voice};
 use crate::processor::{DeviceInfo, DeviceRole, MidiEvent, ParamInfo, Processor, Transport, cc};
@@ -13,6 +15,7 @@ use crate::util::svf::{Svf, SvfCoeffs};
 use crate::util::{
 	ParamValues, Rng, TAU, db_to_gain, event_spans, flush, midi_to_hz, one_pole_coeff,
 };
+use touch::{Articulation, Keyboard, Strings};
 
 const VOICES: usize = 16;
 const PARTIALS: usize = 8;
@@ -164,6 +167,19 @@ parameters! {
 		"In mono mode, 1 connects overlapping keys without another attack and 0 retriggers them."),
 	Glide => ParamInfo::new("glide", "Glide", 0.0, 2_000.0, 0.0, "ms",
 		"Time to slide between overlapping mono keys. A fresh phrase always starts on pitch."),
+
+	Sympathy => percent("sympathy", "Sympathy", 0.0,
+		"Let held strings resonate with other notes. CC64 lifts the dampers progressively and opens octave strings."),
+	Action => percent("action", "Action", 0.0,
+		"Felt hammer impact and contact time. Soft notes and quick repetitions strike differently. Supports half-pedal."),
+	KeyOff => percent("key_off", "Key Off", 0.0,
+		"Key return and damper noise. With sustain down the dampers land when you lift the pedal."),
+	Pluck => percent("pluck", "Pluck", 0.0,
+		"Finger attack, changing contact point and alternating strokes. Velocity controls the bite."),
+	PalmMute => percent("palm_mute", "Palm Mute", 0.0,
+		"Shorten the vibrating string and soften upper harmonics after the attack. Keeps the sub in phase."),
+	Slide => percent("slide", "Slide", 0.0,
+		"Shape the mono glide and add finger travel between connected notes. Short gaps keep the movement but start on pitch."),
 }
 use Param::*;
 
@@ -174,7 +190,9 @@ pub static INFO: DeviceInfo = DeviceInfo {
 	description: "16-voice synth with three oscillators, phase-controlled sub, two-operator FM, \
 		eight additive partials, a plucked string and a struck resonator bank. Mix the layers \
 		by level. Shape the onset with pitch_env, fm_env and the modulation ADSR. For solo \
-		lines use mono, legato and glide. Supports sustain, bend, vibrato, pressure and per-key expression.",
+		lines use mono, legato and glide. Felt Upright responds to half-pedal and shared \
+		string resonance. Finger Bass adds pluck, palm mute and slide. Supports sustain, \
+		bend, vibrato, pressure and per-key expression.",
 	params: &PARAMS,
 };
 
@@ -184,7 +202,7 @@ struct Controls {
 	raw: ParamValues<N>,
 	smooth: [Smoother; N],
 	value: [f32; N],
-	moving: u64,
+	moving: u128,
 	ratios: [f32; PARTIALS],
 }
 
@@ -196,9 +214,17 @@ impl std::ops::Index<Param> for Controls {
 }
 
 impl Controls {
+	fn piano(&self) -> bool {
+		self[Sympathy] > 0.0 || self[Action] > 0.0 || self[KeyOff] > 0.0
+	}
+
+	fn articulated(&self) -> bool {
+		self[Action] > 0.0 || self[Pluck] > 0.0 || self[PalmMute] > 0.0 || self[Slide] > 0.0
+	}
+
 	fn new() -> Self {
 		const {
-			assert!(N <= 64);
+			assert!(N <= 128);
 		}
 		let raw = ParamValues::new(&INFO);
 		let value = std::array::from_fn(|i| Self::convert(i, raw.get(i)));
@@ -232,7 +258,10 @@ impl Controls {
 			return false;
 		}
 		// Gates, ADSR rates and the glide time are read at event boundaries.
-		if i >= Mono as usize || i == PhaseReset as usize || is_envelope(i) {
+		if (Mono as usize..=Glide as usize).contains(&i)
+			|| i == PhaseReset as usize
+			|| is_envelope(i)
+		{
 			self.value[i] = target;
 			self.smooth[i].set_immediate(target);
 		} else {
@@ -339,8 +368,11 @@ impl PluckedString {
 
 	fn tune(&mut self, inc: f32, p: &Controls, sr: f32) {
 		let period = inc.recip();
-		self.feedback = decay_coeff(p[StringDecay], sr / period);
-		self.loss = p[Damping]
+		// Palm contact dissipates energy on every round trip as well as darkening it.
+		let mute = p[PalmMute];
+		let decay = p[StringDecay] / (1.0 + mute * mute * p[StringDecay] / 180.0);
+		self.feedback = decay_coeff(decay, sr / period);
+		self.loss = (p[Damping] + mute * (1.0 - p[Damping]))
 			* (0.48 * (48_000.0 / sr).powi(2))
 				.min(0.48)
 				.min(0.00025 * period * period);
@@ -423,6 +455,10 @@ struct Voice {
 	note: f32,
 	slide: f32,
 	slide_left: u32,
+	slide_length: u32,
+	touch: Articulation,
+	strings: Strings,
+	damper: f32,
 	velocity: f32,
 	target_velocity: f32,
 	drift_phase: f32,
@@ -466,8 +502,14 @@ impl Voice {
 		self.slide_left = if self.note == note as f32 {
 			0
 		} else {
-			(p[Glide] * 0.001 * sr).round() as u32
+			let time = if p[Glide] == 0.0 {
+				p[Slide] * 80.0
+			} else {
+				p[Glide]
+			};
+			(time * 0.001 * sr).round() as u32
 		};
+		self.slide_length = self.slide_left;
 		self.slide = (note as f32 - self.note) / self.slide_left.max(1) as f32;
 		if self.slide_left == 0 {
 			self.note = note as f32;
@@ -475,8 +517,15 @@ impl Voice {
 		self.clock = 0;
 	}
 
-	fn strike(&mut self, rng: &mut Rng, p: &Controls, sr: f32) {
+	fn strike(&mut self, rng: &mut Rng, p: &Controls, sr: f32, gap: f32) {
 		self.velocity = self.target_velocity;
+		self.damper = 1.0;
+		self.strings = Strings::default();
+		if p.articulated() {
+			self.touch.strike(&self.slot, self.velocity, gap, sr);
+		} else {
+			self.touch = Articulation::default();
+		}
 		self.envelopes(p, sr);
 		for env in [
 			&mut self.amp,
@@ -533,15 +582,33 @@ impl Voice {
 		y * rolloff(inc) * p[FmLevel]
 	}
 
-	fn tick(&mut self, p: &Controls, sr: f32, expr: &Expression, pitch_offset: f32) -> [f32; 2] {
+	fn tick(
+		&mut self,
+		p: &Controls,
+		sr: f32,
+		expr: &Expression,
+		pitch_offset: f32,
+		keyboard: &Keyboard,
+	) -> [f32; 2] {
 		let key = self.slot.note;
 		if self.slide_left != 0 {
 			self.slide_left -= 1;
-			self.note = key as f32 - self.slide * self.slide_left as f32;
+			let mut distance = self.slide_left as f32;
+			if p[Slide] > 0.0 {
+				let t = distance / self.slide_length as f32;
+				distance *= 1.0 + p[Slide] * (t * (3.0 - 2.0 * t) - 1.0);
+			}
+			self.note = key as f32 - self.slide * distance;
 		}
 		self.velocity += (self.target_velocity - self.velocity) * (400.0 / sr);
 		let strength = 1.0 - p[Velocity] * (1.0 - self.velocity);
-		let amp = self.amp.tick() * strength * strength;
+		if self.slot.pedal && (p.piano() || keyboard.pedal < 0.5) {
+			self.damper *= keyboard.pedal_loss;
+			if self.damper < 0.0001 {
+				self.release();
+			}
+		}
+		let amp = self.amp.tick() * strength * strength * self.damper;
 		let env = self.modulation.tick() * strength;
 		let index = self.index.tick() * strength;
 		let pitch = self.note + expr.note_bend(key) + pitch_offset + self.bend.tick() * p[PitchEnv];
@@ -552,7 +619,12 @@ impl Voice {
 		};
 		self.drift_phase = (self.drift_phase + self.drift_step).fract();
 		let inc = midi_to_hz(pitch + drift) / sr;
-		let hardness = p[Hammer] * strength;
+		let touch = if p.articulated() || self.touch.in_motion() {
+			self.touch.tick(p, self.sub, inc)
+		} else {
+			touch::Touch::default()
+		};
+		let hardness = (p[Hammer] * strength + touch.hardness).clamp(0.0, 1.0);
 		let string_inc = inc.clamp(8.0 / sr, 0.48);
 
 		// Once excited, let physical sources decay even while their faders are down.
@@ -560,14 +632,18 @@ impl Voice {
 		self.string_ringing |= p[StringLevel] > 0.0;
 		self.body_ringing |= p[Resonator] > 0.0;
 		if self.clock == 0 {
-			let semis =
+			let mut semis =
 				p[KeyTrack] * (self.note - 60.0) + env * p[ModCutoff] + expr.filter_semitones(key);
+			semis += 16.0 * touch.brightness - 19.0 * touch.mute - 12.0 * (1.0 - self.damper);
 			let cutoff = (p[Cutoff] + semis / 12.0).exp2();
 			self.coeffs = SvfCoeffs::new(cutoff, p[Resonance], sr);
 			self.ratio2 = ((p[Osc2Tune] + p[Osc2Fine] * 0.01 + env * p[ModOsc2]) / 12.0).exp2();
 			self.ratio3 = ((p[Osc3Tune] + p[Osc3Fine] * 0.01) / 12.0).exp2();
 			if self.string_ringing {
 				self.string.tune(string_inc, p, sr);
+			}
+			if p[Sympathy] > 0.0 {
+				self.strings.tune(inc);
 			}
 			if self.body_ringing {
 				for (i, mode) in self.modes.iter_mut().enumerate() {
@@ -592,9 +668,12 @@ impl Voice {
 			mid += s;
 			side -= s * 0.7;
 		}
-		if p[Sub] > 0.0 {
-			mid += (TAU * (self.sub + p[SubPhase])).sin() * p[Sub] * rolloff(inc * 0.5);
-		}
+		let sub = if p[Sub] > 0.0 {
+			(TAU * (self.sub + p[SubPhase])).sin() * p[Sub] * rolloff(inc * 0.5)
+		} else {
+			0.0
+		};
+		mid += sub;
 		self.sub = (self.sub + inc * 0.5).fract();
 		// Asymmetric plucks and FM at a 1:1 ratio can carry a DC component.
 		if p[FmLevel] > 0.0 || self.string_ringing || self.dc != 0.0 {
@@ -603,7 +682,8 @@ impl Voice {
 				x += self.fm(inc, p, index);
 			}
 			if self.string_ringing {
-				x += p[StringLevel] * self.string.tick(string_inc, p[Position], hardness);
+				let position = (p[Position] + touch.point).clamp(0.03, 0.5);
+				x += p[StringLevel] * self.string.tick(string_inc, position, hardness);
 			}
 			self.dc = flush(self.dc + self.dc_coeff * (x - self.dc));
 			mid += x - self.dc;
@@ -630,8 +710,17 @@ impl Voice {
 				}
 			}
 		}
+		mid += touch.impact;
+		if touch.mute > 0.0 {
+			mid -= (mid - sub) * 0.89 * touch.mute;
+			side *= 1.0 - 0.89 * touch.mute;
+		}
 		self.slot.advance(1);
-		self.slot.active = self.amp.is_active();
+		// A silently held key still lifts a damper. Let it receive other strikes
+		// after its own amplitude envelope has finished.
+		self.slot.active = self.amp.is_active()
+			|| (p[Sympathy] > 0.0
+				&& (!self.slot.released || self.slot.elapsed < (sr * 0.13) as u32));
 		let gain = 0.30 * amp * (1.0 - 0.42 * p[Resonance]);
 		let side = side * p[Width];
 		[
@@ -654,6 +743,7 @@ pub struct HybridSynth {
 	keys: [(u64, f32); 128],
 	serial: u64,
 	expr: Expression,
+	keyboard: Keyboard,
 	rng: Rng,
 	dirty: bool,
 }
@@ -676,6 +766,7 @@ impl HybridSynth {
 			keys: [(0, 0.0); 128],
 			serial: 0,
 			expr: Expression::default(),
+			keyboard: Keyboard::new(48_000.0),
 			rng: Rng::new(SEED),
 			dirty: false,
 		}
@@ -715,6 +806,20 @@ impl HybridSynth {
 			&& !old.slot.released
 			&& !old.slot.pedal
 			&& old.slot.note != note;
+		let travel = if connected {
+			Some(note as f32 - old.note)
+		} else if mono {
+			self.keyboard
+				.lifted
+				.filter(|&(previous, frame)| {
+					previous != note
+						&& self.keyboard.frame.saturating_sub(frame) < (0.095 * self.sr) as u64
+				})
+				.map(|(previous, _)| note as f32 - previous as f32)
+		} else {
+			None
+		};
+		self.keyboard.lifted = None;
 		if connected && self.p[Legato] >= 0.5 {
 			self.voices[i].target(note, velocity, stamp, &self.p, self.sr);
 		} else {
@@ -723,11 +828,32 @@ impl HybridSynth {
 			let v = &mut self.voices[i];
 			v.note = from;
 			v.target(note, velocity, stamp, &self.p, self.sr);
-			v.strike(&mut self.rng, &self.p, self.sr);
+			let gap = self.keyboard.since_strike(note, self.sr);
+			v.strike(&mut self.rng, &self.p, self.sr, gap);
+		}
+		if let Some(interval) = travel
+			&& self.p[Slide] > 0.0
+		{
+			let v = &mut self.voices[i];
+			v.touch.move_finger(interval, v.slide_length, self.sr);
 		}
 	}
 
 	fn key_up(&mut self, note: u8) {
+		let sustain = if self.p.piano() {
+			self.keyboard.pedal > 0.0
+		} else {
+			self.expr.sustain
+		};
+		if self.p[KeyOff] > 0.0 {
+			let velocity = self.keys[note as usize].1;
+			self.keyboard.contact(note, velocity, false, self.sr);
+			if sustain {
+				self.keyboard.dampers.press(note);
+			} else {
+				self.keyboard.contact(note, velocity, true, self.sr);
+			}
+		}
 		let slot = &self.voices[0].slot;
 		if self.p[Mono] >= 0.5
 			&& slot.active
@@ -738,12 +864,11 @@ impl HybridSynth {
 			self.play(previous);
 			return;
 		}
+		if self.p[Mono] >= 0.5 && slot.note == note {
+			self.keyboard.lifted = Some((note, self.keyboard.frame));
+		}
 		for v in &mut self.voices[..VOICES] {
-			if v.slot.active
-				&& !v.slot.released
-				&& v.slot.note == note
-				&& v.slot.key_up(self.expr.sustain)
-			{
+			if v.slot.active && !v.slot.released && v.slot.note == note && v.slot.key_up(sustain) {
 				v.release();
 			}
 		}
@@ -764,6 +889,28 @@ impl HybridSynth {
 			other => other,
 		};
 		let action = self.expr.apply(&event);
+		let key_was_down =
+			matches!(event, MidiEvent::NoteOff {pitch, ..} if self.held.is_held(pitch));
+		let mut pedal_up = action == ExpressionAction::PedalUp;
+		let pedal_value = match event {
+			MidiEvent::ControlChange {
+				controller: cc::SUSTAIN,
+				value,
+				..
+			} => Some(value),
+			MidiEvent::ControlChange {
+				controller: cc::RESET_ALL_CONTROLLERS,
+				..
+			} => Some(0.0),
+			_ => None,
+		};
+		if let Some(depth) = pedal_value {
+			let old = self.keyboard.pedal;
+			self.keyboard.set_pedal(depth, self.p[Release], self.sr);
+			if self.p.piano() || old > 0.0 && depth <= 0.0 {
+				pedal_up = old > 0.0 && depth <= 0.0;
+			}
+		}
 		if matches!(event, MidiEvent::AllNotesOff { .. }) || action == ExpressionAction::AllNotesOff
 		{
 			// End the freshness of per-note curves just as individual key-ups would.
@@ -772,6 +919,9 @@ impl HybridSynth {
 			}
 			self.held.clear();
 			self.expr.sustain = false;
+			self.keyboard.pedal = 0.0;
+			self.keyboard.lifted = None;
+			self.keyboard.dampers.clear();
 		} else {
 			self.held.apply(&event);
 		}
@@ -803,9 +953,11 @@ impl HybridSynth {
 				let note = pitch.min(127);
 				self.serial = self.serial.wrapping_add(1);
 				self.keys[note as usize] = (self.serial, velocity.min(1.0));
+				self.keyboard.dampers.release(note);
 				self.play(note);
+				self.keyboard.pressed[note as usize] = Some(self.keyboard.frame);
 			}
-			MidiEvent::NoteOff { pitch, .. } => self.key_up(pitch.min(127)),
+			MidiEvent::NoteOff { pitch, .. } if key_was_down => self.key_up(pitch.min(127)),
 			MidiEvent::ControlChange {
 				controller: cc::ALL_SOUND_OFF,
 				..
@@ -814,6 +966,7 @@ impl HybridSynth {
 					v.slot.active = false;
 				}
 				self.fades.fill(0);
+				self.keyboard = Keyboard::new(self.sr);
 			}
 			MidiEvent::AllNotesOff { .. }
 			| MidiEvent::ControlChange {
@@ -826,7 +979,14 @@ impl HybridSynth {
 					}
 				}
 			}
-			_ if action == ExpressionAction::PedalUp => {
+			_ if pedal_up => {
+				let pending = std::mem::take(&mut self.keyboard.dampers);
+				if self.p[KeyOff] > 0.0 && pending.any() {
+					for note in pending.iter() {
+						self.keyboard
+							.contact(note, self.keys[note as usize].1, true, self.sr);
+					}
+				}
 				for v in &mut self.voices[..VOICES] {
 					if v.slot.pedal_up() {
 						v.release();
@@ -843,11 +1003,13 @@ impl HybridSynth {
 			let pitch = self.expr.pitch_offset(1, self.sr);
 			let mut a = 0.0;
 			let mut b = 0.0;
+			let mut bridge = 0.0;
+			let mut sympathy = 0.0;
 			for (i, v) in self.voices.iter_mut().enumerate() {
 				if !v.slot.active {
 					continue;
 				}
-				let [x, y] = v.tick(&self.p, self.sr, &self.expr, pitch);
+				let [x, y] = v.tick(&self.p, self.sr, &self.expr, pitch, &self.keyboard);
 				let fade = if i < VOICES {
 					1.0
 				} else {
@@ -860,9 +1022,20 @@ impl HybridSynth {
 					}
 					g
 				};
+				if self.p[Sympathy] > 0.0 {
+					let dry = (x + y) * 0.5 * fade;
+					bridge += dry;
+					sympathy += v.strings.tick(&self.keyboard, &v.slot, dry) * fade;
+				}
 				a += x * fade;
 				b += y * fade;
 			}
+			self.keyboard.bridge = bridge;
+			self.keyboard.frame = self.keyboard.frame.saturating_add(1);
+			let mechanical =
+				sympathy * self.p[Sympathy] + self.keyboard.key_noise() * self.p[KeyOff];
+			a += mechanical;
+			b += mechanical;
 			*l = protect(a * self.p[Gain]);
 			*r = protect(b * self.p[Gain]);
 		}
@@ -902,9 +1075,14 @@ impl Processor for HybridSynth {
 			return;
 		}
 		self.dirty |= is_envelope(i);
-		if (i == Resonator as usize || i == StringLevel as usize) && self.p.value[i] == 0.0 {
+		if (i == Resonator as usize || i == StringLevel as usize || i == Sympathy as usize)
+			&& self.p.value[i] == 0.0
+		{
 			for v in &mut self.voices {
 				v.clock = 0;
+				if i == Sympathy as usize {
+					v.strings = Strings::default();
+				}
 			}
 		}
 		if !mono
@@ -930,6 +1108,8 @@ impl Processor for HybridSynth {
 		_transport: &Transport,
 	) {
 		if self.dirty {
+			self.keyboard
+				.set_pedal(self.keyboard.pedal, self.p[Release], self.sr);
 			for v in &mut self.voices {
 				if v.slot.active {
 					v.envelopes(&self.p, self.sr);
@@ -955,13 +1135,16 @@ impl Processor for HybridSynth {
 		self.keys.fill((0, 0.0));
 		self.serial = 0;
 		self.expr = Expression::default();
+		self.keyboard = Keyboard::new(self.sr);
 		self.rng = Rng::new(SEED);
 		self.p.snap();
 		self.dirty = false;
 	}
 
 	fn tail_seconds(&self) -> f32 {
-		(self.p[Release] * 0.0014).max(0.003)
+		let mechanical =
+			self.p.raw.get(KeyOff as usize) > 0.0 || self.p.raw.get(Sympathy as usize) > 0.0;
+		(self.p[Release] * 0.0014).max(if mechanical { 0.14 } else { 0.003 })
 	}
 
 	fn readings(&self, out: &mut [f32]) -> usize {
@@ -1037,6 +1220,41 @@ mod tests {
 			b += c * sample;
 		}
 		a.hypot(b) * 2.0 / x.len() as f32
+	}
+
+	#[test]
+	#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+	fn legacy_hybrid_sound() {
+		// Captured before adding the performance controls. Include fractional pedal,
+		// a repeated note, a bend, connected notes and a damper release.
+		let events = [
+			on(53),
+			on(60).with_offset(924),
+			cc(cc::SUSTAIN, 0.41).with_offset(2112),
+			off(53).with_offset(3498),
+			on(53).with_offset(3999),
+			cc(cc::SUSTAIN, 0.64).with_offset(4578),
+			off(60).with_offset(5014),
+			MidiEvent::NoteBend {
+				offset: 7038,
+				pitch: 53,
+				semitones: -0.3,
+			},
+			off(53).with_offset(9321),
+			cc(cc::SUSTAIN, 0.0).with_offset(15721),
+		];
+		let mut hash = 0xcbf29ce484222325u64;
+		for patch in &factory_presets(INFO.id)[..14] {
+			let mut s = synth(patch.params);
+			let mut l = vec![0.0; 24_000];
+			let mut r = l.clone();
+			s.process(&mut l, &mut r, &events, &Transport::default());
+			for sample in l.iter().chain(&r) {
+				hash ^= u64::from(sample.to_bits());
+				hash = hash.wrapping_mul(0x100000001b3);
+			}
+		}
+		assert_eq!(hash, 0x20d0_357d_d690_be92);
 	}
 
 	#[test]
@@ -1282,6 +1500,208 @@ mod tests {
 		assert!(!s.held.any());
 		let neutral = play(&mut s, 4800, &[on(69)]);
 		assert!(tone(&neutral, 440.0) > 0.17 && tone(&neutral, 220.0) < 0.01);
+	}
+
+	fn strike(pitch: u8, velocity: f32) -> MidiEvent {
+		MidiEvent::NoteOn {
+			offset: 0,
+			pitch,
+			velocity,
+		}
+	}
+
+	#[test]
+	fn quiet_held_string_picks_up_the_matching_partial_of_another_key() {
+		// Hold an almost silent A2. A3 excites its second mode across the bridge.
+		// Stop the driver and measure only what the receiver kept.
+		let ringing = |receiver: u8, sympathy: f32, lift: bool| {
+			let mut s = synth(&[
+				("sympathy", sympathy),
+				("velocity_sensitivity", 100.0),
+				("sustain", 100.0),
+				("release", 10.0),
+			]);
+			let held = play(&mut s, 3000, &[strike(receiver, 0.0001)]);
+			assert!(rms(&held) < 1e-6);
+			play(&mut s, 9600, &[on(57)]);
+			let mut events = vec![off(57)];
+			if lift {
+				events.push(off(receiver));
+			}
+			let tail = play(&mut s, 7200, &events);
+			tone(&tail[2400..], 220.0)
+		};
+		let a = ringing(45, 100.0, false);
+		assert!(a > 0.01, "receiver level {a}");
+		assert!(ringing(45, 0.0, false) < 1e-5);
+		assert!(ringing(46, 100.0, false) < a * 0.2);
+		assert!(ringing(45, 100.0, true) < a * 0.02);
+	}
+
+	#[test]
+	fn pedal_depth_changes_damping_on_both_sides_of_the_midi_switch() {
+		let mut previous = 0.0;
+		for depth in [0.0, 0.25, 0.43, 0.51, 0.7, 1.0] {
+			let mut s = synth(&[("action", 65.0), ("sustain", 100.0), ("release", 120.0)]);
+			play(&mut s, 4800, &[on(57)]);
+			let tail = play(&mut s, 6000, &[cc(cc::SUSTAIN, depth), off(57)]);
+			let level = rms(&tail[4800..]);
+			assert!(level > previous, "CC64 {depth}, {level} after {previous}");
+			previous = level;
+			let end = play(&mut s, 9600, &[cc(cc::RESET_ALL_CONTROLLERS, 0.0)]);
+			assert_eq!(rms(&end[9200..]), 0.0);
+		}
+		assert!(previous > 0.12);
+	}
+
+	#[test]
+	fn key_return_and_damper_land_separately_with_pedal() {
+		// The key and damper still move after the short voice has fallen silent.
+		let mut s = synth(&[
+			("key_off", 100.0),
+			("osc1_level", 0.0),
+			("sustain", 0.0),
+			("decay", 8.0),
+		]);
+		let x = play(
+			&mut s,
+			7200,
+			&[
+				on(60),
+				cc(cc::SUSTAIN, 1.0),
+				strike(60, 0.0).with_offset(1885),
+			],
+		);
+		assert_eq!(rms(&x[..1885]), 0.0);
+		let key = &x[1885..2365];
+		assert!(rms(key) > 0.001);
+		assert_eq!(rms(&x[6500..]), 0.0);
+		let y = play(&mut s, 8400, &[cc(cc::SUSTAIN, 0.0).with_offset(611)]);
+		assert_eq!(rms(&y[..611]), 0.0);
+		let felt = &y[611..1091];
+		assert!(rms(felt) > 0.001);
+		let edge = |x: &[f32]| x.windows(2).map(|p| (p[1] - p[0]).abs()).sum::<f32>() / rms(x);
+		assert!(
+			edge(key) > 1.5 * edge(felt),
+			"key {}, damper {}",
+			edge(key),
+			edge(felt)
+		);
+		assert_eq!(rms(&y[8000..]), 0.0);
+		play(&mut s, 2400, &[on(60)]);
+		let stop = play(
+			&mut s,
+			800,
+			&[off(60), cc(cc::ALL_SOUND_OFF, 0.0).with_offset(105)],
+		);
+		assert!(rms(&stop[..105]) > 0.001);
+		assert_eq!(rms(&stop[105..]), 0.0);
+	}
+
+	#[test]
+	fn hammer_contact_shortens_with_velocity_and_needs_time_to_recover() {
+		let second = |action, velocity, gap| {
+			let mut s = synth(&[
+				("action", action),
+				("osc1_level", 0.0),
+				("velocity_sensitivity", 0.0),
+				("attack", 0.0),
+				("release", 2.0),
+			]);
+			play(&mut s, gap, &[on(60), off(60).with_offset(720)]);
+			play(&mut s, 720, &[strike(60, velocity)])
+		};
+		let hard = second(100.0, 1.0, 24000);
+		let soft = second(100.0, 0.25, 24000);
+		let fast = second(100.0, 1.0, 1840);
+		assert!(
+			rms(&hard[..96]) > rms(&soft[..96]) * 2.0,
+			"hard {}, soft {}",
+			rms(&hard[..96]),
+			rms(&soft[..96])
+		);
+		assert!(rms(&hard[190..270]) < rms(&soft[190..270]) * 0.1);
+		assert!(rms(&fast[145..205]) > rms(&hard[145..205]) + 0.001);
+		assert_eq!(rms(&second(0.0, 1.0, 1840)), 0.0);
+	}
+
+	#[test]
+	fn bass_strokes_alternate_without_moving_the_sub() {
+		let mut s = synth(&[
+			("osc1_level", 0.0),
+			("sub", 76.0),
+			("string", 35.0),
+			("pluck", 85.0),
+			("palm_mute", 30.0),
+			("mono", 1.0),
+			("release", 10.0),
+		]);
+		let mut sub = synth(&[
+			("osc1_level", 0.0),
+			("sub", 76.0),
+			("mono", 1.0),
+			("release", 10.0),
+		]);
+		let line = |s: &mut HybridSynth| {
+			let a = play(s, 4800, &[on(41)]);
+			play(s, 4800, &[off(41)]);
+			let b = play(s, 4800, &[on(41)]);
+			(a, b)
+		};
+		let (a, b) = line(&mut s);
+		let (dry, repeated) = line(&mut sub);
+		assert_eq!(dry, repeated);
+		assert_eq!(s.voices[0].sub, sub.voices[0].sub);
+		let delta = a.iter().zip(&b).map(|(x, y)| x - y).collect::<Vec<_>>();
+		assert!(rms(&delta[..1400]) > 0.006);
+		s.reset();
+		assert_eq!(line(&mut s), (a, b));
+	}
+
+	#[test]
+	fn palm_mute_dissipates_energy_in_the_string_loop() {
+		let ring = |mute| {
+			let mut s = synth(&[
+				("osc1_level", 0.0),
+				("string", 100.0),
+				("string_decay", 3000.0),
+				("palm_mute", mute),
+				("sustain", 100.0),
+			]);
+			let y = play(&mut s, 14400, &[on(41)]);
+			(rms(&y[..1440]), rms(&y[12000..]))
+		};
+		let open = ring(0.0);
+		let medium = ring(48.0);
+		let closed = ring(100.0);
+		assert!(closed.0 > 0.03);
+		assert!(open.1 > medium.1 * 2.0 && medium.1 > closed.1 * 5.0);
+	}
+
+	#[test]
+	fn slide_curves_legato_and_leaves_short_detached_notes_in_tune() {
+		let mut s = synth(&[
+			("mono", 1.0),
+			("glide", 100.0),
+			("slide", 100.0),
+			("osc1_level", 0.0),
+			("sustain", 100.0),
+		]);
+		play(&mut s, 4800, &[on(41)]);
+		let sub = s.voices[0].sub;
+		play(&mut s, 0, &[on(53)]);
+		assert_eq!(s.voices[0].sub, sub);
+		let scrape = play(&mut s, 1200, &[]);
+		assert!((s.voices[0].note - 42.875).abs() < 0.01);
+		assert!(rms(&scrape) > 0.001);
+		play(&mut s, 3600, &[off(41)]);
+		assert_eq!(s.voices[0].note, 53.0);
+		play(&mut s, 900, &[off(53)]);
+		let detached = play(&mut s, 900, &[on(48)]);
+		assert_eq!(s.voices[0].note, 48.0);
+		assert!(rms(&detached) > 0.001);
+		play(&mut s, 9600, &[off(48)]);
+		assert_eq!(rms(&play(&mut s, 900, &[on(41)])), 0.0);
 	}
 
 	#[test]

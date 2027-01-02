@@ -10,7 +10,7 @@ from zipfile import ZipFile
 
 CATALOG = Path(__file__).resolve().parents[2] / "crates/library/knowledge/catalog.json"
 # Change only after reviewing all changed fields, including search-only keywords.
-EDITION_SHA256 = "18748fe814eb0efb13ce16beb6bddb8fbe3e78597abde1e244f80d074f2e88d2"
+EDITION_SHA256 = "b8a012556db8b7a38e2b0059e0537ade13e10192c3f021c510b127fb72a87389"
 EXPORT_SHA256 = "1e75a8de11dd0a43220555f7640c5233b1cfed6fd2aedc1c3226bbdecd9114b8"
 FIELDS = {"id", "kind", "title", "area", "review", "body", "keywords", "source"}
 KINDS = {"T": "technique", "G": "guide", "P": "prompt", "V": "plugin"}

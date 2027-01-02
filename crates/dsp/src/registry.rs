@@ -2,7 +2,7 @@
 
 use crate::effects::{
 	amp_cab, chorus, compressor, delay, eq, gain, limiter, multiband_saturator, pitch_correct,
-	rate_reducer, resonant_saturator, reverb, saturator, transient_shaper, vintage,
+	rate_reducer, resonant_saturator, reverb, saturator, studio_room, transient_shaper, vintage,
 };
 use crate::instruments::{
 	drum_designer, drum_machine, drum_sampler, electric_piano, hybrid_synth, instrument_rack,
@@ -10,7 +10,7 @@ use crate::instruments::{
 };
 use crate::processor::{DeviceInfo, Processor};
 
-static REGISTRY: [&DeviceInfo; 23] = [
+static REGISTRY: [&DeviceInfo; 24] = [
 	&poly_synth::INFO,
 	&instrument_rack::INFO,
 	&hybrid_synth::INFO,
@@ -24,6 +24,7 @@ static REGISTRY: [&DeviceInfo; 23] = [
 	&compressor::INFO,
 	&limiter::INFO,
 	&reverb::INFO,
+	&studio_room::INFO,
 	&delay::INFO,
 	&chorus::INFO,
 	&saturator::INFO,
@@ -77,6 +78,7 @@ pub fn create(id: &str) -> Option<Box<dyn Processor>> {
 		"compressor" => Box::new(compressor::Compressor::new()),
 		"limiter" => Box::new(limiter::Limiter::new()),
 		"reverb" => Box::new(reverb::Reverb::new()),
+		"studio_room" => Box::new(studio_room::StudioRoom::new()),
 		"delay" => Box::new(delay::Delay::new()),
 		"chorus" => Box::new(chorus::Chorus::new()),
 		"saturator" => Box::new(saturator::Saturator::new()),

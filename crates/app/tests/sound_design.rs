@@ -12,11 +12,12 @@ use egui_kittest::{Harness, kittest::Queryable};
 
 type Editor = Harness<'static, CadenzaApp>;
 
-const DEVICES: [&str; 4] = [
+const DEVICES: [&str; 5] = [
 	"hybrid_synth",
 	"drum_designer",
 	"instrument_rack",
 	"vintage",
+	"studio_room",
 ];
 
 fn editor(id: &str, size: Vec2, floating: bool, render: bool) -> (Editor, DeviceRef) {
@@ -105,6 +106,135 @@ fn move_control(h: &mut Editor, label: &str, delta: Vec2) {
 
 fn undo_depth(h: &Editor) -> usize {
 	h.state().state.document().history_labels().len()
+}
+
+fn load_factory(h: &mut Editor, r: DeviceRef, name: &str) {
+	let state = &mut h.state_mut().state;
+	let id = state.device(r).unwrap().builtin_id().unwrap();
+	let preset = cadenza_dsp::factory_presets(id)
+		.iter()
+		.find(|p| p.name == name)
+		.unwrap();
+	state.load_factory_preset(r, preset);
+	h.run_steps(3);
+	assert_eq!(h.state().state.preset_status(r).name.as_deref(), Some(name));
+}
+
+fn edit_once(h: &mut Editor, r: DeviceRef, id: &str, label: &str, delta: Vec2) {
+	let initial = h.state().state.device(r).unwrap().clone();
+	let before = undo_depth(h);
+	move_control(h, label, delta);
+	let value = h.state().state.device(r).unwrap().params.get(id).copied();
+	assert!(value.is_some(), "{id}");
+	assert_ne!(value, initial.params.get(id).copied(), "{id}");
+	assert_eq!(undo_depth(h), before + 1, "{label}");
+	h.state_mut().state.undo();
+	h.run_steps(2);
+	assert_eq!(h.state().state.device(r).unwrap(), &initial);
+}
+
+#[test]
+fn acoustic_touch_is_editable_on_the_instrument_and_in_the_rack() {
+	for (id, prefix, preset) in [
+		("hybrid_synth", "", "Felt Upright"),
+		("instrument_rack", "synth_", "Room Keys"),
+	] {
+		let (mut h, r) = editor(id, vec2(1440., 890.), false, false);
+		load_factory(&mut h, r, preset);
+		if !prefix.is_empty() {
+			click(&mut h, "Hybrid Synth");
+		}
+		click(&mut h, "Acoustic");
+		for (param, label) in [
+			("sympathy", "Sympathy"),
+			("action", "Action"),
+			("key_off", "Key Off"),
+			("pluck", "Pluck"),
+			("palm_mute", "Palm Mute"),
+			("slide", "Slide"),
+		] {
+			if param == "pluck" && prefix.is_empty() {
+				load_factory(&mut h, r, "Finger Bass");
+			}
+			edit_once(
+				&mut h,
+				r,
+				&format!("{prefix}{param}"),
+				label,
+				vec2(0., -16.),
+			);
+		}
+		edit_once(
+			&mut h,
+			r,
+			&format!("{prefix}pluck_position"),
+			"Position",
+			vec2(0., -16.),
+		);
+	}
+}
+
+#[test]
+fn repeated_strikes_are_a_view_option_and_kit_edits_keep_sample_layers() {
+	for (id, prefix, preset) in [
+		("drum_designer", "", "Live Pocket"),
+		("instrument_rack", "drum_", "Organic Drums"),
+	] {
+		let (mut h, r) = editor(id, vec2(1440., 890.), false, false);
+		load_factory(&mut h, r, preset);
+		let zones = h.state().state.device(r).unwrap().zones.clone();
+		if !prefix.is_empty() {
+			assert!(!zones.is_empty());
+			click(&mut h, "Drum Designer");
+		}
+		let before = undo_depth(&h);
+		click(&mut h, "4 hits");
+		assert_eq!(undo_depth(&h), before);
+		assert!(h.state().state.previewing.is_empty());
+		for (param, label) in [
+			("hands", "Hands"),
+			("position", "Position"),
+			("rebound", "Rebound"),
+		] {
+			edit_once(
+				&mut h,
+				r,
+				&format!("{prefix}{param}"),
+				label,
+				vec2(0., -16.),
+			);
+		}
+		assert_eq!(h.state().state.device(r).unwrap().zones, zones);
+	}
+}
+
+#[test]
+fn studio_room_gestures_and_mix_shortcuts_are_individually_undoable() {
+	let (mut h, r) = editor("studio_room", vec2(1440., 900.), true, false);
+	let initial = h.state().state.device(r).unwrap().clone();
+	let before = undo_depth(&h);
+	click(&mut h, "Return · 100%");
+	assert_eq!(h.state().state.device(r).unwrap().params["mix"], 100.);
+	click(&mut h, "Insert · 16%");
+	assert_eq!(h.state().state.device(r).unwrap().params, initial.params);
+	assert_eq!(undo_depth(&h), before + 2);
+	for (param, label) in [
+		("size", "Room length"),
+		("distance", "Move source"),
+		("decay", "Decay time"),
+	] {
+		edit_once(&mut h, r, param, label, vec2(45., 0.));
+	}
+	for (param, label) in [
+		("early", "Early"),
+		("low_cut", "Low cut"),
+		("damping", "Damping"),
+		("width", "Width"),
+	] {
+		edit_once(&mut h, r, param, label, vec2(0., -23.));
+	}
+	let (mut h, r) = editor("studio_room", vec2(530., 770.), false, false);
+	edit_once(&mut h, r, "mix", "Mix", vec2(0., -16.));
 }
 
 #[test]
@@ -327,6 +457,58 @@ fn browser_overlay_separates_device_clicks_from_drops() {
 }
 
 #[test]
+fn browser_filters_by_category_and_finds_factory_patches() {
+	let (mut h, _) = editor("vintage", vec2(1440., 900.), true, false);
+	h.state_mut()
+		.state
+		.view
+		.panels
+		.set(PanelKind::Browser, true);
+	h.run_steps(5);
+	h.get_by_label("Browser Devices").click();
+	h.run_steps(10);
+	h.get_by_label("Device category").click();
+	h.run_steps(4);
+	h.get_by_label("Space & modulation").click();
+	h.run_steps(4);
+	h.get_by_label("Browser Studio Room");
+	h.get_by_label("Browser Reverb");
+	assert!(h.query_by_label("Browser Hybrid Synth").is_none());
+	h.get_by_label("Search devices…").click();
+	h.run_steps(2);
+	h.event(egui::Event::Text("intimate studio".into()));
+	h.run_steps(4);
+	h.get_by_label("Browser Studio Room");
+	assert!(h.query_by_label("Browser Reverb").is_none());
+}
+
+#[test]
+fn new_touch_controls_are_searchable_macro_destinations() {
+	let (mut h, r) = editor("instrument_rack", vec2(1440., 890.), false, false);
+	click(&mut h, "Macros");
+	for (slot, target, param) in [
+		("A", "Synth Sympathy", "macro1_target"),
+		("B", "Drum Rebound", "macro1_target2"),
+	] {
+		click(&mut h, &format!("Macro 1 Target {slot}"));
+		h.get_by_label("Search").click();
+		h.run_steps(2);
+		h.event(egui::Event::Text(target.into()));
+		h.run_steps(4);
+		let pos = h.get_by_label(target).rect().center();
+		click_at(&mut h, pos);
+		let code = cadenza_dsp::instruments::instrument_rack::macro_targets()
+			.find(|(_, p)| p.name == target)
+			.unwrap()
+			.0;
+		assert_eq!(
+			h.state().state.device(r).unwrap().params[param],
+			code as f32
+		);
+	}
+}
+
+#[test]
 fn macro_destinations_use_the_stable_registry_codes() {
 	let (mut h, r) = editor("instrument_rack", vec2(1440., 890.), false, false);
 	click(&mut h, "Macros");
@@ -348,12 +530,7 @@ fn macro_destinations_use_the_stable_registry_codes() {
 #[test]
 fn rack_sample_zones_can_be_edited_and_undone() {
 	let (mut h, r) = editor("instrument_rack", vec2(1520., 960.), false, false);
-	let preset = cadenza_dsp::factory_presets("instrument_rack")
-		.iter()
-		.find(|p| p.name == "Layer Bass")
-		.unwrap();
-	h.state_mut().state.load_factory_preset(r, preset);
-	h.run_steps(3);
+	load_factory(&mut h, r, "Layer Bass");
 	click(&mut h, "Sampler");
 	assert!(h.state().zone_map().is_some());
 	let initial = h.state().state.device(r).unwrap().zones.clone();
@@ -402,16 +579,39 @@ fn render_sound_design_screens() {
 		let (mut h, r) = editor(id, vec2(1440., 900.), true, true);
 		let shot = |h: &mut Editor, name: &str| {
 			h.run_steps(5);
+			// A headless frame can finish before the isolated DSP preview does.
+			let start = std::time::Instant::now();
+			while h.query_by_label("rendering…").is_some() {
+				assert!(start.elapsed().as_secs() < 15, "preview for {name}");
+				std::thread::sleep(std::time::Duration::from_millis(10));
+				h.run_steps(1);
+			}
 			h.render()
 				.unwrap()
 				.save(dir.join(format!("{name}.png")))
 				.unwrap();
 		};
 		shot(&mut h, id);
+		if id == "studio_room" {
+			let (mut dock, _) = editor(id, vec2(530., 820.), false, true);
+			shot(&mut dock, "studio_compact");
+			let state = &mut h.state_mut().state;
+			state.view.panels.set(PanelKind::Browser, true);
+			state.selection.select_device(r);
+			h.run_steps(5);
+			h.get_by_label("Browser Devices").click();
+			h.run_steps(10);
+			h.get_by_label("Device category").click();
+			h.run_steps(4);
+			h.get_by_label("Space & modulation").click();
+			shot(&mut h, "studio_browser");
+		}
 		let pages: &[(&str, &str)] = match id {
+			"drum_designer" => &[("4 hits", "live_pocket")],
 			"hybrid_synth" => &[
 				("Oscillators", "oscillators"),
 				("Acoustic", "physical"),
+				("Acoustic", "finger_bass"),
 				("Additive", "partials"),
 				("FM", "fm"),
 			],
@@ -419,22 +619,25 @@ fn render_sound_design_screens() {
 				("Macros", "rack_macros"),
 				("Sampler", "rack_zones"),
 				("Drum Designer", "rack_drums"),
+				("4 hits", "rack_organic"),
+				("Hybrid Synth", "room_keys"),
+				("Acoustic", "rack_physical"),
 			],
 			"vintage" => &[("Sampler", "vintage_sampler")],
 			_ => &[],
 		};
 		for &(page, name) in pages {
 			if let Some(preset) = match name {
+				"live_pocket" => Some("Live Pocket"),
+				"physical" => Some("Felt Upright"),
+				"finger_bass" => Some("Finger Bass"),
 				"rack_zones" => Some("Layer Bass"),
 				"rack_drums" => Some("Attack and Body"),
+				"rack_organic" => Some("Organic Drums"),
+				"room_keys" => Some("Room Keys"),
 				_ => None,
 			} {
-				let preset = cadenza_dsp::factory_presets(id)
-					.iter()
-					.find(|p| p.name == preset)
-					.unwrap();
-				h.state_mut().state.load_factory_preset(r, preset);
-				h.run_steps(3);
+				load_factory(&mut h, r, preset);
 			}
 			click(&mut h, page);
 			shot(&mut h, name);

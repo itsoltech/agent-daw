@@ -134,7 +134,7 @@ fn filtered_search_leads_to_usable_examples_and_guidance() {
 
 #[test]
 fn sound_design_questions_pair_editable_controls_with_listening_tests() {
-	for (query, guide, exercise, device) in [
+	for (query, guide, exercise, topic) in [
 		("warm piano tape", "G046", "P115", "instrument_rack"),
 		("drum designer ghost notes", "G047", "P116", "drum_designer"),
 		("layer bass sub phase", "G048", "P117", "instrument_rack"),
@@ -152,6 +152,39 @@ fn sound_design_questions_pair_editable_controls_with_listening_tests() {
 			"instrument_rack",
 		),
 		("mono legato glide", "G052", "P121", "hybrid_synth"),
+		("live pocket snare rebound", "G053", "P122", "drum_designer"),
+		(
+			"felt upright sympathetic resonance",
+			"G054",
+			"P123",
+			"hybrid_synth",
+		),
+		(
+			"finger bass palm mute slide",
+			"G055",
+			"P124",
+			"hybrid_synth",
+		),
+		(
+			"organic drums velocity layers",
+			"G056",
+			"P125",
+			"instrument_rack",
+		),
+		(
+			"room keys electric piano",
+			"G057",
+			"P126",
+			"instrument_rack",
+		),
+		("studio room shared return", "G058", "P127", "studio_room"),
+		(
+			"humanize pocket shared seed",
+			"G059",
+			"P128",
+			"humanize_notes",
+		),
+		("virtual instruments live band", "G060", "P129", "G059"),
 	] {
 		for (kind, expected) in [
 			(None, guide),
@@ -165,10 +198,40 @@ fn sound_design_questions_pair_editable_controls_with_listening_tests() {
 				"{query:?} {kind:?}: {hits:?}"
 			);
 		}
-		for (id, field, term) in [(guide, "body", device), (exercise, "review", guide)] {
+		for (id, field, term) in [(guide, "body", topic), (exercise, "review", guide)] {
 			let entry = get(GetArgs { id: id.into() }).unwrap();
 			assert!(entry[field].as_str().unwrap().contains(term), "{id}");
 			assert!(entry.get("round").is_none());
+		}
+	}
+}
+
+#[test]
+fn performance_queries_find_guides_by_symptom_or_control_name() {
+	for (query, guide, exercise) in [
+		("robotic repeated snare hits", "G053", "P122"),
+		("piano key release noise", "G054", "P123"),
+		("muted fingerstyle bass", "G055", "P124"),
+		("drum_rebound", "G056", "P125"),
+		("synth_key_off", "G057", "P126"),
+		("intimate studio early reflections", "G058", "P127"),
+		("pocket_drums", "G059", "P128"),
+		("pocket_keys", "G059", "P128"),
+		("pocket_bass", "G059", "P128"),
+		("pocket_melody", "G059", "P128"),
+		("stiff mechanical ensemble", "G060", "P129"),
+	] {
+		let hits = top_three(query, Some(Kind::Guide));
+		assert!(hits.iter().any(|id| id == guide), "{query:?}: {hits:?}");
+		let card = get(GetArgs { id: guide.into() }).unwrap();
+		let body = card["body"].as_str().unwrap();
+		assert!(
+			body.contains(exercise),
+			"{guide} should point to {exercise}"
+		);
+		if query.contains('_') {
+			// A partial word match can rank well even when the exact control is missing.
+			assert!(body.contains(query), "{guide} should name {query}");
 		}
 	}
 }

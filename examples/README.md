@@ -12,7 +12,7 @@ need no external samples. Double-click a track header to play and edit its instr
   physical model in **Paper Harp**. Leave space between the short answers and the chords.
 
 The optional [Rust example](./sound_design.rs) builds a fresh listening folder. Choose a
-new path. It writes the two alternate projects, six stereo 24-bit A/B files and two
+new path. It writes the two alternate projects, eight stereo 24-bit A/B files and four
 portable projects with samples. Every comparison plays A for ten seconds and B for ten
 seconds at matched integrated loudness. **Layers** separates attack and body and adds
 a layered bass. **One-Clip** routes a single clip across four layers of a Rack.
@@ -20,6 +20,21 @@ Select **Import Rack** on a Rack and choose **Pocket-Rack** to reuse those layer
 in a different project. **Close-Kit** isolates the same drum performance with a
 different strike, wire response and one editable EQ. **Tape-Vinyl** and
 **Vinyl-Sampler** compare the three processing modes on identical layered keys.
+
+**Ensemble** plays the same score with Organic Drums, Room Keys, Finger Bass and Paper
+Harp. Open the keyboard clip to edit the CC64 pedal lane. Mute the Studio Room bus to
+remove the shared acoustics. **Ensemble-performance** compares the source MIDI with
+four Pocket profiles at 88% and seed 71. **Ensemble-room** compares the same performance
+with the return muted and active. **Before-Pocket** has the same instruments, pedal
+and sends with the original MIDI timing, dynamics and lengths. Open its drum clip in
+Humanize, choose Pocket Drums and assign the three remaining roles in
+[Play together](../docs/humanize.md). Compare two amounts with one seed, then apply
+the preferred performance. A single undo restores all four parts.
+
+The recorded drum layer in Ensemble comes from AVL Drumkits Black Pearl by Glen
+MacArthur, [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). See the
+[factory credits](../assets/samples/CREDITS.md) for recording edits. Retain the credits
+and license when sharing these samples or adaptations.
 
 ```sh
 cargo run --locked --example sound_design -- dist/Sound-Design

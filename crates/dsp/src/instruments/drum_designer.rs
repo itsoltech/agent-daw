@@ -1,11 +1,15 @@
 //! Drum Designer models the struck head, the shell and the contact separately.
 //! Hits are one-shots. The MIDI offset is never randomized. Each key advances
 //! its own sequence of strike variations, independent of tempo or block size.
+//! Articulations on one surface share hand alternation and rebound.
 //!
 //! The first eight readings are trigger counters in [`GROUPS`] order. Then
 //! [`NOTE_TRIGGERS_START`] + (key - 35) counts each GM key 35 through 81.
 //! Compare successive readings for changes. They wrap at 2^24 and reset to zero.
 
+mod touch;
+
+use self::touch::{Performance, Touch};
 use super::percussion::{PercParams, Percussion};
 use crate::processor::{
 	DeviceInfo, DeviceRole, MidiEvent, ParamInfo, Processor, Transport, cc, readings,
@@ -174,9 +178,12 @@ params! {
 	Tune: tune("tune", "Kit Tune"),
 	Tone: percent("tone", "Tone", 40.0, "High shelf on the kit and its room. 50% is flat."),
 	Room: percent("room", "Room", 17.0, "Level of the short, damped stereo reflections around the kit."),
-	Variation: percent("variation", "Variation", 28.0, "Vary contact, tuning, decay, noise and strength on successive hits of each key. Zero repeats the same stroke. MIDI timing stays fixed."),
+	Variation: percent("variation", "Variation", 28.0, "Vary contact, tuning, decay, noise and strength on successive hits of each key. Set this, Hands, Position and Rebound to zero for identical repeats."),
 	Seed: ParamInfo::new("seed", "Seed", 0.0, 65_535.0, 71.0, "", "Integer seed of the per-key strike sequences. Change this to audition another take at the same timing."),
 	Gain: ParamInfo::new("gain", "Gain", -60.0, 12.0, 0.0, "dB", "Whole kit level before the peak softener."),
+	Hands: percent("hands", "Hands", 0.0, "Alternate firm and light stick contacts on each drum or cymbal. Snare strokes share a pair of hands, as do closed and open hats. Pedal strokes leave the sticks alone."),
+	Position: percent("position", "Position", 0.0, "Move strikes towards the rim. Trade low snare tone for overtones and a bright hat tip for a broader wash. Seed varies the contact points."),
+	Rebound: percent("rebound", "Rebound", 0.0, "Soften the next strike while the head or plates are still moving. Strong hits leave more motion. Try a ghost note close behind a snare accent."),
 }
 
 pub static INFO: DeviceInfo = DeviceInfo {
@@ -190,7 +197,8 @@ pub static INFO: DeviceInfo = DeviceInfo {
 		bongos 60/61, muted/open/low conga 62/63/64, timbales 65/66, agogo 67/68, cabasa 69, \
 		maracas 70, whistles 71/72, guiro 73/74, claves 75, woodblocks 76/77, cuica 78/79, \
 		muted/open triangle 80/81. Tune the head and shell separately. Velocity changes the attack, \
-		ring and colour. Variation and Seed vary the strikes without moving the notes. Tone, room \
+		ring and colour. Use Hands for sticking, Position for contact point and Rebound for close \
+		repeats. Variation and Seed vary the strikes without moving the notes. Tone, room \
 		and gain follow automation during the tail. Other controls shape the next hit.",
 	params: &PARAMS,
 };
@@ -233,7 +241,7 @@ struct Strike {
 	hardness: f32,
 	time: f32,
 	tune: f32,
-	position: f32,
+	scatter: f32,
 	noise: Noise,
 }
 
@@ -245,13 +253,12 @@ impl Strike {
 		let mut rng = Rng::new(scramble(
 			key ^ (seed << 16) ^ count.wrapping_mul(0x9e37_79b9),
 		));
-		let v = velocity.min(1.0);
 		let mut jitter = || rng.bipolar() * variation;
-		let hardness = (v + 0.14 * jitter()).clamp(0.0, 1.0);
-		let time = (0.58 + 0.42 * v) * (1.0 + 0.18 * jitter());
-		let gain = 1.2 * v * (0.72 + 0.28 * v) * (1.0 + 0.10 * jitter());
+		let hardness = (velocity + 0.14 * jitter()).clamp(0.0, 1.0);
+		let time = (0.58 + 0.42 * velocity) * (1.0 + 0.18 * jitter());
+		let gain = 1.2 * velocity * (0.72 + 0.28 * velocity) * (1.0 + 0.10 * jitter());
 		let tune = p.get(Param::Tune as usize) + jitter() * if note <= 36 { 0.20 } else { 0.48 };
-		let position = 1.0 + 0.22 * jitter();
+		let scatter = 1.0 + 0.22 * jitter();
 		// Blend the fixed and per-strike noise at constant power. At zero
 		// variation even the noise waveform repeats, regardless of the seed.
 		let noise = Noise {
@@ -267,7 +274,7 @@ impl Strike {
 			hardness,
 			time,
 			tune,
-			position,
+			scatter,
 			noise,
 		}
 	}
@@ -417,36 +424,50 @@ impl Voice {
 		}
 	}
 
-	fn strike(h: Strike, group: usize, p: &Parameters) -> Self {
+	fn strike(h: Strike, group: usize, p: &Parameters, touch: Touch) -> Self {
 		use Param::*;
 		let get = |id: Param| p.get(id as usize);
 		let amount = |id| get(id) * 0.01;
 		let pitch = |id| ratio(get(id) + h.tune);
 		let rate = h.rate;
-		let hard = h.hardness;
-		let contact = 0.24 + 0.76 * hard;
+		// Different grips change the contact spectrum and impulse. Leave the
+		// original attack ramp and the start sample of every voice intact.
+		let Touch {
+			hand,
+			edge,
+			rebound,
+		} = touch;
+		let hard = (h.hardness + 0.12 * hand - 0.18 * rebound).clamp(0.0, 1.0);
+		let contact = (0.24 + 0.76 * hard) * (1.0 + 0.12 * hand - 0.17 * rebound);
+		let time = h.time * (1.0 - 0.24 * rebound);
 		let mut v = Self {
 			note: h.note,
 			noise: h.noise,
 			..Self::silent()
 		};
-		let mut onset = 0.09 + 2.1 * (1.0 - hard).powi(2);
+		let mut onset = 0.09 + 2.1 * (1.0 - h.hardness).powi(2);
 		let (level, pan, length) = match group {
 			readings::DRUM_KICK => {
 				let tune = pitch(KickTune);
 				let hz = if h.note == 35 { 45.0 } else { 52.0 } * tune;
 				let damp = amount(KickDamping);
-				let ms = get(KickDecay) * h.time * (1.0 - 0.48 * damp);
+				let ms = get(KickDecay) * time * (1.0 - 0.48 * damp);
 				let bend = amount(KickSweep) * (1.5 + 2.8 * hard);
-				v.head = Head::new(hz, 0.62, ms, bend, 62.0, rate);
+				let [fundamental, low, mid, high] = touch.membrane();
+				v.head = Head::new(hz, 0.62 * fundamental, ms, bend, 62.0, rate);
 				let shell = hz * ratio(get(KickShell));
-				let body = amount(KickBody) * h.position;
+				let body = amount(KickBody) * h.scatter;
 				let ring = ms * (0.70 - 0.57 * damp);
 				let beater = amount(KickBeater) * contact;
 				v.body = [
-					Mode::new(shell * 1.61, 0.24 * body, ring, rate),
-					Mode::new(shell * 2.17, 0.14 * body, ring * 0.72, rate),
-					Mode::new(shell * 3.63, 0.11 * body * contact, ring * 0.42, rate),
+					Mode::new(shell * 1.61, 0.24 * body * low, ring, rate),
+					Mode::new(shell * 2.17, 0.14 * body * mid, ring * 0.72, rate),
+					Mode::new(
+						shell * 3.63,
+						0.11 * body * contact * high,
+						ring * 0.42,
+						rate,
+					),
 					Mode::new(710.0 * tune, 0.145 * beater, 23.0, rate),
 				];
 				v.stick = Band::new(
@@ -463,19 +484,20 @@ impl Voice {
 				let tune = pitch(SnareTune);
 				let hz = if rimshot { 203.0 } else { 181.0 } * tune;
 				let damp = amount(SnareDamping);
-				let ms = get(SnareDecay) * h.time * (1.0 - 0.52 * damp);
+				let ms = get(SnareDecay) * time * (1.0 - 0.52 * damp);
 				// Soft strokes barely load the head. The shorter wire response
 				// becomes more prominent relative to its pitch on ghost notes.
-				let head = 0.12 + 0.20 * hard;
+				let [fundamental, low, mid, high] = touch.membrane();
+				let head = (0.12 + 0.20 * hard) * fundamental;
 				v.head = Head::new(hz, head, ms, 0.32 * contact, 53.0, rate);
 				let shell = hz * ratio(get(SnareShell));
-				let body = amount(SnareBody) * h.position;
+				let body = amount(SnareBody) * h.scatter;
 				let ring = ms * (1.0 - 0.78 * damp);
 				let stick = amount(SnareStick) * contact;
 				v.body = [
-					Mode::new(shell * 1.59, 0.21 * body, ring, rate),
-					Mode::new(shell * 2.14, 0.17 * body * contact, ring * 0.81, rate),
-					Mode::new(shell * 2.87, 0.14 * body * contact, ring * 0.6, rate),
+					Mode::new(shell * 1.59, 0.21 * body * low, ring, rate),
+					Mode::new(shell * 2.14, 0.17 * body * contact * mid, ring * 0.81, rate),
+					Mode::new(shell * 2.87, 0.14 * body * contact * high, ring * 0.6, rate),
 					Mode::new(
 						1_605.0 * tune,
 						if rimshot { 0.35 } else { 0.11 } * stick,
@@ -484,13 +506,15 @@ impl Voice {
 					),
 				];
 				v.stick = Band::new(
-					(1_200.0 + 1_850.0 * hard) * tune,
+					(1_200.0 + 1_850.0 * hard) * tune * (1.0 + 0.25 * edge),
 					1.1,
 					0.69 * stick,
 					31.0,
 					rate,
 				);
-				let wires = amount(SnareWires);
+				// Wires already in motion rattle under a lighter return stroke
+				// even as the head's own sustain shortens.
+				let wires = amount(SnareWires) * (1.0 + 0.18 * rebound);
 				let hz = (1_650.0 + 6_200.0 * amount(SnareBrightness)) * (0.57 + 0.51 * hard);
 				let buzz = get(SnareWireDecay) * h.time * (1.0 - 0.18 * damp);
 				v.wash = Band::new(hz * tune.sqrt(), 0.52, 1.18 * wires, buzz, rate);
@@ -498,10 +522,10 @@ impl Voice {
 			}
 			RIM => {
 				let hz = 1_612.0 * pitch(RimTune);
-				let ms = get(RimDecay) * h.time;
+				let ms = get(RimDecay) * time;
 				let shell = hz * ratio(get(RimShell));
-				let body = amount(RimBody) * h.position;
-				let stick = amount(RimStick) * contact;
+				let body = amount(RimBody) * h.scatter;
+				let stick = amount(RimStick) * contact * (1.0 + 0.17 * edge);
 				v.body = [
 					Mode::new(hz, 0.38 * stick, ms * 0.72, rate),
 					Mode::new(hz * 1.89, 0.16 * stick, ms * 0.41, rate),
@@ -523,14 +547,20 @@ impl Voice {
 				let tune = pitch(TomTune);
 				let hz = base * tune;
 				let damp = amount(TomDamping);
-				let ms = get(TomDecay) * h.time * (1.0 - 0.54 * damp);
-				v.head = Head::new(hz, 0.56, ms, 0.47 * contact, 103.0, rate);
+				let ms = get(TomDecay) * time * (1.0 - 0.54 * damp);
+				let [fundamental, low, mid, high] = touch.membrane();
+				v.head = Head::new(hz, 0.56 * fundamental, ms, 0.47 * contact, 103.0, rate);
 				let shell = hz * ratio(get(TomShell));
-				let body = amount(TomBody) * h.position;
+				let body = amount(TomBody) * h.scatter;
 				let ring = ms * (0.97 - 0.76 * damp);
-				v.body[0] = Mode::new(shell * 1.595, 0.23 * body, ring, rate);
-				v.body[1] = Mode::new(shell * 2.135, 0.16 * body, ring * 0.66, rate);
-				v.body[2] = Mode::new(shell * 2.91, 0.10 * body * contact, ring * 0.44, rate);
+				v.body[0] = Mode::new(shell * 1.595, 0.23 * body * low, ring, rate);
+				v.body[1] = Mode::new(shell * 2.135, 0.16 * body * mid, ring * 0.66, rate);
+				v.body[2] = Mode::new(
+					shell * 2.91,
+					0.10 * body * contact * high,
+					ring * 0.44,
+					rate,
+				);
 				v.stick = Band::new(
 					(1_100.0 + hard * 1_350.0) * tune,
 					0.85,
@@ -544,7 +574,7 @@ impl Voice {
 				let tune = pitch(HatTune);
 				let open = h.note == 46;
 				let pedal = h.note == 44;
-				let ms = h.time
+				let ms = time
 					* if open {
 						get(HatOpenDecay)
 					} else if pedal {
@@ -552,7 +582,9 @@ impl Voice {
 					} else {
 						get(HatDecay)
 					};
-				let metal = amount(HatMetal) * h.position;
+				// At the edge the shoulder of the stick excites a wider patch
+				// of plate. The narrow ping gives way to a broader wash.
+				let metal = amount(HatMetal) * h.scatter * (1.0 - 0.35 * edge);
 				let colour = (0.62 + 0.84 * amount(HatBrightness)) * (0.68 + 0.36 * hard);
 				let hz = if pedal { 2_730.0 } else { 3_120.0 } * tune;
 				let level = if open {
@@ -570,15 +602,21 @@ impl Voice {
 				{
 					*mode = Mode::new(hz * r, g * metal * level, ring / r.sqrt(), rate);
 				}
-				let centre = colour * tune;
+				let centre = colour * tune * (1.0 + 0.10 * hand - 0.22 * edge);
 				v.stick = Band::new(
 					9_200.0 * centre,
-					1.45,
-					0.72 * contact * level,
+					1.45 - 0.42 * edge,
+					0.72 * contact * level * (1.0 - 0.32 * edge),
 					ms.min(48.0),
 					rate,
 				);
-				v.wash = Band::new(7_500.0 * centre, 0.95, 0.82 * level, ms, rate);
+				v.wash = Band::new(
+					7_500.0 * centre,
+					0.95 - 0.25 * edge,
+					0.82 * level * (1.0 + 0.14 * edge),
+					ms,
+					rate,
+				);
 				(HatLevel, -0.23, ms)
 			}
 			readings::DRUM_CYMBALS => {
@@ -595,8 +633,8 @@ impl Voice {
 				};
 				let tune = pitch(CymTune);
 				let hz = base * tune;
-				let bell = ping * amount(CymBell) * h.position;
-				let ms = get(CymDecay) * h.time * length;
+				let bell = ping * amount(CymBell) * h.scatter * (1.0 - 0.4 * edge);
+				let ms = get(CymDecay) * time * length;
 				let ring = ms * (0.19 + 0.43 * ping);
 				for (mode, (r, g)) in
 					v.body
@@ -608,13 +646,13 @@ impl Voice {
 				let colour = (0.61 + 0.9 * amount(CymBrightness)) * (0.68 + 0.38 * hard) * tune;
 				let centre = if h.note == 52 { 3_860.0 } else { 6_420.0 };
 				v.stick = Band::new(9_300.0 * colour, 1.1, 0.78 * contact, 76.0, rate);
-				v.wash = Band::new(centre * colour, 0.82, 0.92 * wash, ms, rate);
+				v.wash = Band::new(centre * colour, 0.82 - 0.18 * edge, 0.92 * wash, ms, rate);
 				(CymLevel, pan, ms)
 			}
 			readings::DRUM_CLAP => {
 				let tune = pitch(ClapTune);
 				let ms = get(ClapDecay) * h.time;
-				let spread = get(ClapSpread) * h.position;
+				let spread = get(ClapSpread) * h.scatter;
 				let hz = (1_060.0 + 420.0 * hard) * tune;
 				v.stick = Band::new(hz, 1.15, 1.45 * contact, 2.4 * spread, rate);
 				v.wash = Band::new(2_425.0 * tune, 0.84, 0.65, ms, rate);
@@ -754,6 +792,7 @@ pub struct DrumDesigner {
 	perc_rng: Rng,
 	perc_left: u32,
 	triggers: [u32; N_READINGS],
+	performance: Performance,
 	room: Room,
 	room_level: Smoother,
 	tone: Smoother,
@@ -796,6 +835,7 @@ impl DrumDesigner {
 			perc_rng: Rng::new(1),
 			perc_left: 0,
 			triggers: [0; N_READINGS],
+			performance: Performance::new(&params),
 			room: Room::default(),
 			room_level: Smoother::new(params.get(Param::Room as usize) * 0.01),
 			tone: Smoother::new(tone_gain(params.get(Param::Tone as usize))),
@@ -808,6 +848,7 @@ impl DrumDesigner {
 
 	fn trigger(&mut self, note: u8, velocity: f32) {
 		let Some(group) = group(note) else { return };
+		let velocity = velocity.min(1.0);
 		let index = NOTE_TRIGGERS_START + usize::from(note - 35);
 		let strike = Strike::new(
 			note,
@@ -881,10 +922,14 @@ impl DrumDesigner {
 				.min_by_key(|(_, v)| v.left)
 				.map_or(0, |(i, _)| i)
 		};
-		self.voices[slot] = Voice::strike(strike, group, &self.params);
+		let touch = self
+			.performance
+			.strike(note, velocity, self.rate, strike.noise.take);
+		self.voices[slot] = Voice::strike(strike, group, &self.params, touch);
 	}
 
 	fn stop(&mut self) {
+		self.performance.clear_hits();
 		for v in &mut self.voices[..self.count] {
 			v.left = v.left.min(self.fade_samples);
 		}
@@ -892,6 +937,7 @@ impl DrumDesigner {
 	}
 
 	fn render(&mut self, left: &mut [f32], right: &mut [f32]) {
+		self.performance.advance(left.len());
 		let fade = 1.0 / self.fade_samples as f32;
 		for (l, r) in left.iter_mut().zip(right) {
 			let (mut a, mut b) = if self.perc_left > 0 {
@@ -935,6 +981,7 @@ impl Processor for DrumDesigner {
 	fn prepare(&mut self, sample_rate: f32, _max_block: usize) {
 		self.rate = sample_rate.max(8_000.0);
 		self.fade_samples = (self.rate * 0.004).round() as u32;
+		self.performance.prepare(self.rate);
 		self.room.prepare(self.rate);
 		self.crossover = 1.0 - (-TAU * 2_500.0 / self.rate).exp();
 		self.room_level.prepare(self.rate, 12.0);
@@ -953,6 +1000,8 @@ impl Processor for DrumDesigner {
 			self.room_level.set_target(value * 0.01);
 		} else if index == Param::Tone as usize {
 			self.tone.set_target(tone_gain(value));
+		} else if (Param::Hands as usize..=Param::Rebound as usize).contains(&index) {
+			self.performance.set_param(index, value);
 		}
 	}
 
@@ -981,6 +1030,7 @@ impl Processor for DrumDesigner {
 					..
 				}) => {
 					self.count = 0;
+					self.performance.clear_hits();
 					self.perc.reset();
 					self.perc_left = 0;
 					self.room.reset();
@@ -997,6 +1047,7 @@ impl Processor for DrumDesigner {
 		self.perc_left = 0;
 		self.perc_rng = Rng::new(1);
 		self.triggers.fill(0);
+		self.performance.reset();
 		self.room.reset();
 		self.room_level.snap();
 		self.low = [0.0; 2];
@@ -1069,6 +1120,38 @@ mod tests {
 
 	fn rms(samples: &[f32]) -> f32 {
 		(samples.iter().map(|x| x * x).sum::<f32>() / samples.len() as f32).sqrt()
+	}
+
+	#[test]
+	fn touch_parameters_follow_the_original_kit_controls() {
+		assert_eq!(INFO.params[54].id, "gain");
+		for (i, id) in ["hands", "position", "rebound"].into_iter().enumerate() {
+			let p = &INFO.params[55 + i];
+			assert_eq!(
+				(p.id, p.unit, p.min, p.max, p.default),
+				(id, "%", 0.0, 100.0, 0.0)
+			);
+		}
+	}
+
+	// Recorded before Hands, Position and Rebound. The exact bits depend on libm.
+	#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+	#[test]
+	fn legacy_strokes_are_bit_identical() {
+		let events = [36, 42, 38, 42, 40, 46, 37, 44, 38, 38, 45, 50, 36, 51, 42]
+			.into_iter()
+			.enumerate()
+			.map(|(i, note)| on(note, if i % 3 == 0 { 0.26 } else { 0.9 }, i as u32 * 1_103))
+			.collect::<Vec<_>>();
+		let mut kit = kit(&[("variation", 61.0), ("room", 24.0)]);
+		let (l, r) = play(&mut kit, 24_000, &events);
+		let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+		for x in l.iter().chain(&r) {
+			for byte in x.to_le_bytes() {
+				hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+			}
+		}
+		assert_eq!(hash, 0xf730_412f_d503_2b8f, "{hash:#x}");
 	}
 
 	#[test]
@@ -1146,6 +1229,134 @@ mod tests {
 	}
 
 	#[test]
+	fn hands_alternate_contact_at_fixed_velocity_and_exact_offsets() {
+		for pitch in [38, 42] {
+			let mut kit = kit(&[
+				("hands", 100.0),
+				("variation", 0.0),
+				("tone", 50.0),
+				("room", 0.0),
+				("snare_decay", 60.0),
+				("snare_wire_decay", 55.0),
+			]);
+			let offsets = [37, 9_637, 19_237, 28_837];
+			let notes = offsets.map(|i| on(pitch, 0.6, i as u32));
+			let (l, _) = play(&mut kit, 36_000, &notes);
+			let levels = offsets.map(|i| {
+				assert_eq!(l[i - 1], 0.0);
+				assert_ne!(l[i], 0.0);
+				rms(&l[i..i + 480])
+			});
+			let [a, b, c, d] = levels;
+			assert!(a.min(c) > b.max(d) * 1.08, "GM {pitch}: {levels:?}");
+		}
+	}
+
+	#[test]
+	fn position_redistributes_head_modes_and_darkens_hat_contact() {
+		for pitch in [38, 45] {
+			let modes = |position| {
+				let mut kit = kit(&[("variation", 0.0), ("position", position)]);
+				kit.trigger(pitch, 0.32);
+				let v = &mut kit.voices[0];
+				(v.head.amp.tick(), v.body[1].x, v.body[2].x, v.head.step)
+			};
+			let centre = modes(0.0);
+			let edge = modes(100.0);
+			assert!(edge.0 < 0.8 * centre.0);
+			assert!(edge.1 > 1.3 * centre.1);
+			assert!(edge.2 < 0.0 && centre.2 > 0.0);
+			assert_eq!(centre.3, edge.3);
+		}
+		let brightness = |position| {
+			let mut kit = kit(&[("variation", 0.0), ("position", position), ("room", 0.0)]);
+			let (l, _) = play(&mut kit, 1_200, &[on(42, 0.85, 0)]);
+			let diff = l.windows(2).map(|p| (p[1] - p[0]).powi(2)).sum::<f32>();
+			diff / l.iter().map(|x| x * x).sum::<f32>()
+		};
+		let tip = brightness(0.0);
+		let edge = brightness(100.0);
+		assert!(edge < 0.9 * tip, "hat edge {edge}, tip {tip}");
+	}
+
+	#[test]
+	fn rebound_tracks_gap_velocity_and_articulation_on_the_same_surface() {
+		for (pitch, related, level) in [(38, 40, "snare_level"), (42, 46, "hat_level")] {
+			// Mute the first strike to measure only the second, even for flams.
+			let repeat = |amount, first, velocity, gap| {
+				let mut kit = kit(&[
+					("rebound", amount),
+					("variation", 0.0),
+					("room", 0.0),
+					(level, -60.0),
+					("kick_level", -60.0),
+				]);
+				play(&mut kit, gap, &[on(first, velocity, 0)]);
+				kit.set_param(INFO.param_index(level).unwrap(), -6.0);
+				play(&mut kit, 2_400, &[on(pitch, 0.55, 0)]).0
+			};
+			let fresh = repeat(100.0, pitch, 0.0, 2_400);
+			assert_eq!(fresh, repeat(0.0, pitch, 1.0, 2_400));
+			assert_eq!(fresh, repeat(100.0, 36, 1.0, 2_400));
+			assert_eq!(fresh, repeat(100.0, pitch, 1.0, 48_000));
+			let change = |first, velocity, gap| {
+				let hit = repeat(100.0, first, velocity, gap);
+				let diff = hit
+					.iter()
+					.zip(&fresh)
+					.map(|(x, y)| (x - y).powi(2))
+					.sum::<f32>();
+				(diff / hit.len() as f32).sqrt() / rms(&fresh)
+			};
+			let close = change(pitch, 1.0, 2_400);
+			assert!(close > 0.08, "GM {pitch}: {close}");
+			assert!(change(related, 1.0, 2_400) > 0.08);
+			assert!(change(pitch, 0.2, 2_400) < 0.6 * close);
+			assert!(change(pitch, 1.0, 14_400) < 0.6 * close);
+			if pitch == 42 {
+				// At 600 ms only the open plates still carry motion.
+				assert_eq!(fresh, repeat(100.0, 42, 1.0, 28_800));
+				assert!(change(46, 1.0, 28_800) > 0.01);
+			}
+		}
+	}
+
+	#[test]
+	fn touch_is_seeded_and_repeatable_across_resets_and_block_sizes() {
+		let notes = [
+			on(38, 0.88, 157),
+			on(42, 0.64, 157),
+			on(40, 0.35, 1_701),
+			on(46, 0.72, 2_300),
+			on(44, 0.6, 3_540),
+			on(42, 0.4, 4_032),
+		];
+		let mut kit = kit(&[
+			("variation", 0.0),
+			("hands", 60.0),
+			("position", 55.0),
+			("rebound", 75.0),
+		]);
+		let (l, r) = play(&mut kit, 7_200, &notes);
+		kit.reset();
+		for start in (0..7_200).step_by(113) {
+			let end = (start + 113).min(7_200);
+			let block: Vec<_> = notes
+				.iter()
+				.filter(|e| (start..end).contains(&(e.offset() as usize)))
+				.map(|e| e.with_offset(e.offset() - start as u32))
+				.collect();
+			let (a, b) = play(&mut kit, end - start, &block);
+			assert_eq!(a, l[start..end]);
+			assert_eq!(b, r[start..end]);
+		}
+		kit.reset();
+		kit.set_param(Param::Seed as usize, 72.0);
+		let (other, _) = play(&mut kit, 7_200, &notes);
+		assert_ne!(other, l);
+	}
+
+	#[test]
 	fn closed_and_pedal_hats_choke_the_open_hat_without_an_abrupt_cut() {
 		let mut kit = kit(&[("room", 0.0), ("hat_open_decay", 1_000.0)]);
 		let (open, _) = play(&mut kit, 9_600, &[on(46, 1.0, 0)]);
@@ -1184,7 +1395,7 @@ mod tests {
 				"perc" => 63,
 				_ => 38,
 			};
-			let event = [on(pitch, 0.92, 0)];
+			let event = [on(pitch, 0.92, 0), on(pitch, 0.52, 2_400)];
 			let (reference, _) = play(&mut kit(&[]), 4_800, &event);
 			let (changed, _) = play(&mut kit(&[(param.id, param.max)]), 4_800, &event);
 			let energy = reference
@@ -1258,6 +1469,10 @@ mod tests {
 	fn preset_balance() {
 		let presets = crate::factory_presets(INFO.id);
 		assert_eq!(presets[0].name, "Warm Break");
+		let live = presets.iter().find(|p| p.name == "Live Pocket").unwrap();
+		for control in ["hands", "position", "rebound"] {
+			assert!(live.params.iter().any(|&(id, v)| id == control && v > 0.0));
+		}
 		for patch in presets {
 			let mut kit = kit(patch.params);
 			let kick = hit_db(&mut kit, 36);

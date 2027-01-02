@@ -1,6 +1,9 @@
 //! Exercise the real session and stdio transport against a local Codex app-server double.
 #![cfg(unix)]
 
+#[path = "mock/duo.rs"]
+mod duo;
+
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -693,6 +696,54 @@ async fn pending_audio(access: &AudioAccess) -> AudioRequest {
 	})
 	.await
 	.expect("expected a listening prompt")
+}
+
+#[tokio::test]
+async fn isolated_producer_plays_and_auditions_a_shared_room() {
+	if !in_fixture("isolated_producer_plays_and_auditions_a_shared_room").await {
+		return;
+	}
+	let audio = AudioAccess::default();
+	audio.set_mode(AudioPermission::AllowAll);
+	let (mut agent, session, ctx) = fixture_with_access("audio-model", Some(&audio));
+	let before = duo::project();
+	session
+		.lock()
+		.unwrap()
+		.reset(Document::new(before.clone()), None);
+	let cancel = CancelToken::new();
+	let advice = agent
+		.run_request(
+			"/advice How could the duo play in a shared pocket and one room?",
+			&ctx,
+			&NullObserver,
+			&cancel,
+		)
+		.await
+		.unwrap();
+	assert_eq!(advice.status, RequestStatus::Completed);
+	assert!(!advice.edited);
+	assert_eq!(session.lock().unwrap().document().project(), &before);
+	let edit = agent
+		.run_request(
+			"Load Organic Drums and Room Keys. Give the duo a shared pocket with seed 41. \
+		 Send both to one Intimate Studio return and audition the return.",
+			&ctx,
+			&NullObserver,
+			&cancel,
+		)
+		.await
+		.unwrap();
+	assert_eq!(edit.status, RequestStatus::Completed);
+	assert!(edit.edited);
+	duo::check_one_edit(&session, &before);
+	let guard = session.lock().unwrap();
+	let tracks = &guard.document().project().tracks;
+	let kit = tracks[0].instrument.as_ref().unwrap();
+	assert!(!kit.zones.is_empty());
+	assert!(kit.params["drum_hands"] > 0.);
+	let keys = tracks[1].instrument.as_ref().unwrap();
+	assert!(keys.params["synth_sympathy"] > 0. && keys.params["ep_level"] < 0.);
 }
 
 #[tokio::test]

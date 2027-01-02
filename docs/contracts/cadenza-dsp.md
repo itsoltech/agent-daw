@@ -79,19 +79,25 @@ chromatically from F1, a reversed crash FX). The dsp test checks every preset (k
 valid category, unique names, >= 6 per device); `engine/tests/builtin_presets.rs` plays each (effects on
 a keys part): audible and <= -1 dBTP.
 
-Native sound design adds four independent IDs. Existing instrument IDs keep their own
-processors and preset maps. `drum_designer` has 7 kits, plays GM 35–81, and publishes 8
+Native sound design adds five independent IDs. Existing instrument IDs keep their own
+processors and preset maps. `drum_designer` has 8 kits, plays GM 35–81, and publishes 8
 group triggers followed by one per note in ascending order. `seed` and `variation` affect
-the strike and never the event offset. `hybrid_synth` has 14 patches and 16 voices.
+the strike and never the event offset. `hybrid_synth` has 16 patches and 16 voices.
 `vintage` has 9 patches with tape, vinyl and sampler modes. A zero mix preserves dry
 samples. Noise and crackle default to zero. Processing uses prepared buffers.
 
-`instrument_rack` has 7 patches and four fixed children with `synth_`, `ep_`, `sample_`
+`instrument_rack` has 9 patches and four fixed children with `synth_`, `ep_`, `sample_`
 and `drum_` prefixes. It accepts a sampler zone map. Each macro adds two independently
 ranged offsets in percent of the destinations' spans. Sum before clamping. Read stable
 codes from `instruments::instrument_rack::macro_targets()`. Code zero disables a route.
 Each layer has 128 consecutive codes with its first 32 reserved for strip controls.
 Append new controls without reordering. No route can point back to a macro.
+
+Opt-in performance controls default to zero. Drum Designer adds `hands`, `position` and
+`rebound`. Hybrid Synth adds `sympathy`, `action`, `key_off`, `pluck`, `palm_mute` and
+`slide`. The two Rack patches Organic Drums and Room Keys expose those parameters through
+the usual prefixes. `studio_room` has six presets. Its geometry produces discrete early
+reflections, followed by a diffuse eight-line field. Use mix 100 on a send return.
 
 Wavetables (T35, `util::wavetable`): poly_synth `oscN_wave` 4 = Wavetable (appended choice; defaults
 bit-identical; `wavetable_params_leave_the_classic_waves_bit_identical` checks table/position never touch the other waves) with `oscN_table`

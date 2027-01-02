@@ -35,8 +35,26 @@ Odsłuch w oknie zachowuje poziomy miksu. Wyrównanie głośności dotyczy ekspo
 | `guitar` | Mocniejszy dolny głos, rozłożenie akordu na 28 ms i krótsza artykulacja. |
 | `strings` | Narastanie dynamiki do środka taktu i tendencja do wydłużania dźwięków. |
 | `melody` | Łuk dynamiki i skrócenie artykulacji pod koniec taktu. |
+| `pocket_drums` | Stopa wyznacza początek taktu. Werbel gra na przemian wyraźne akcenty i ciche odpowiedzi, a hi-hat różnicuje mocne i słabe części pulsu. |
+| `pocket_keys` | Podkreśla i dłużej trzyma górny głos, odciąża środek akordu. Zmienia rozpiętość krótkich rozłożeń i kierunek odpowiedzi. |
+| `pocket_bass` | Zbliża wejścia do pobliskiej stopy, skraca przednuty i zostawia miejsce na następne uderzenie. |
+| `pocket_melody` | Akcentuje wejścia i szczyty linii, wycisza i wydłuża zakończenia fraz przed przerwą. |
 
 Są to punkty wyjścia do odsłuchu. Dostosuj je do partii i mapy instrumentu. Na przykład przy innym mapowaniu perkusji numer 38 może uruchamiać inne brzmienie. Aby zobaczyć pełne ustawienia profili, uruchom `./agent-daw --json humanize profiles`. Aktywna sesja nie jest do tego potrzebna.
+
+### Wspólna fraza Pocket
+
+Ustaw tę samą wartość **Seed** dla współgrających partii. Cztery profile Pocket korzystają ze wspólnego wzoru pulsu i dynamiki. Pozycja w utworze i metrum określają miejsce nuty w czterotaktowej frazie, także w klipach zaczynających się w środku taktu. Na początku drugiego taktu muzycy mają tendencję do lekkiego opóźniania wejść, a na początku trzeciego wchodzą wcześniej. Motyw wraca po czterech taktach z drobnymi zmianami. Tempo projektu pozostaje bez zmian. W metrum 6/8 akcenty przypadają na dwie ćwierćnuty z kropką.
+
+1. W trybie **Song** (aranżacja) otwórz **Humanize** dla głównego klipu MIDI i wybierz jeden z profili Pocket. W panelu **Play together** pod ustawieniami przypisz pozostałym klipom MIDI dowolne role Pocket. **Off** zostawia partię bez zmian. Panel pojawia się, jeśli dostępne są inne pasujące klipy.
+2. W dodatkowych partiach zmienią się tylko nuty zaczynające się w czasie głównego klipu. Nuta na jego początku wchodzi do zakresu, nuta dokładnie na końcu pozostaje bez zmian. Zaznaczenie w piano roll zawęża główną partię. Panel pomija dodatkowe klipy połączone oraz klipy na zamrożonych ścieżkach.
+3. **Seed** i **Amount** są wspólne dla wybranych partii danego wariantu. Pozostałe suwaki regulują partię główną. Ustaw role osobno dla **A** i **B**, posłuchaj ich na tle **Original** i zatwierdź wybrany wariant. Jedno **Ctrl+Z** cofa wszystkie partie. W trybie **Pattern** słychać tylko otwarty klip.
+
+W **Pocket Drums** ochrona stopy dotyczy dokładnej kreski taktowej. Werbel dostaje domyślnie dodatkowe 4 ms. Wszystkie profile Pocket zaczynają z zerowym **Swing**, żeby zachować zagrane opóźnienia. Zmniejsz **Timing**, aby ograniczyć ruch wokół tych pozycji, a **Accents**, aby zostawić więcej pierwotnej dynamiki.
+
+W **Pocket Keys** z włączonym **Group chords** krótko rozłożone akordy są jedną grupą, jeśli co najmniej trzy różne dźwięki są trzymane razem, a ich początki mieszczą się w 45 ms i 80 impulsach od pierwszego. Profil zachowuje proporcje odstępów i reguluje szerokość rozłożenia. Ujemny **Strum** stopniowo odwraca kolejność. Przy zerze znika zmiana rozpiętości. Wyłącz **Group chords**, jeśli bliskie sobie początki są niezależnymi dźwiękami melodii.
+
+**Pocket Bass** szuka stopy GM 35/36 w innych klipach MIDI. Uwzględnia wbudowane Drum Machine, Drum Designer, Drum Sampler i włączoną warstwę perkusyjną Instrument Rack z jej zakresami klawiszy, velocity i transpozycją. Pomija wyciszone klipy, nieaktywne podejścia i wyciszone ścieżki. Bierze pod uwagę stopę do 50 ms od wejścia basu i do 90 ms od końca nuty. Suwak **Length** reguluje przerwy przed stopą. Bez takiej ścieżki bas nadal frazuje według pulsu i odstępów między nutami.
 
 ## CLI
 
@@ -60,9 +78,13 @@ Poniższy przykład zakłada epokę 1 i rewizję 0. Podstaw wartości z bieżąc
 ```sh
 ./agent-daw humanize apply @c1 --profile boom_bap --seed 7 --epoch 1 --rev 0
 ./agent-daw undo
-./agent-daw apply --atomic --op "humanize apply @c1 --profile boom_bap" \
-  --op "humanize apply @c2 --profile bass" --op "humanize apply @c3 --profile keys"
+./agent-daw apply --atomic --op "humanize apply @c2 --profile pocket_bass --seed 7" \
+  --op "humanize apply @c3 --profile pocket_keys --seed 7" \
+  --op "humanize apply @c4 --profile pocket_melody --seed 7" \
+  --op "humanize apply @c1 --profile pocket_drums --seed 7"
 ```
+
+W transakcji kolejne operacje czytają wynik poprzednich. Aby bas odpowiedział na oryginalną stopę, umieść go przed perkusją. Przy innych projektach sprawdź przypisanie klipów do partii.
 
 ### Parametry i jednostki
 
@@ -76,10 +98,10 @@ Poniższy przykład zakłada epokę 1 i rewizję 0. Podstaw wartości z bieżąc
 | `--swing` | 0–0,75 | Ułamek połowy szesnastki dodawany co drugiej prostej szesnastce. Wartość 0,22 daje podział 55,5 do 44,5 przy pełnej sile. |
 | `--accents` | 0–1 | Udział akcentów metrycznych i frazowania profilu. |
 | `--length-pct` | 0–40 | Zakres zmian długości w procentach. Ochrona przed kolizją może skrócić dźwięk także przy zerze. |
-| `--strum-ms` | −100 do +100 | Rozpiętość czasowa głosów akordu od dołu do góry. Znak minus odwraca kolejność. |
+| `--strum-ms` | −100 do +100 | Rozpiętość czasowa głosów akordu. W `pocket_keys` steruje także zmianą już istniejącego rozłożenia. Znak minus odwraca kierunek. |
 | `--group-chords` | `true` lub `false` | Wspólne losowanie czasu równoczesnych głosów. Rozłożenie akordu i przesunięcia bębnów działają osobno. |
-| `--snare-ms` | −50 do +50 | Przesunięcie werbla w `boom_bap`. |
-| `--protect-downbeat` | `true` lub `false` | Ochrona czasu stopy dokładnie na początku taktu w `boom_bap`. |
+| `--snare-ms` | −50 do +50 | Przesunięcie werbla w `boom_bap` i `pocket_drums`. |
+| `--protect-downbeat` | `true` lub `false` | Ochrona czasu stopy dokładnie na początku taktu w `boom_bap` i `pocket_drums`. |
 
 ## MCP stdio
 
@@ -89,9 +111,9 @@ Serwer `agent-daw mcp` udostępnia narzędzie `daw_humanize`. Przykładowe argum
 {
   "action": "compare",
   "clip": "@c1",
-  "profile": "boom_bap",
+  "profile": "pocket_drums",
   "seed": 7,
-  "b_profile": "tight",
+  "b_profile": "boom_bap",
   "b_seed": 7,
   "out": "Kalka-AB",
   "start": 0,
@@ -105,7 +127,7 @@ Nazwy pól odwzorowują flagi CLI z podkreśleniami zamiast łączników. Do wyb
 Po sprawdzeniu `isError` i `structuredContent.ok` wybierz `structuredContent.data.a.apply` albo `structuredContent.data.b.apply`. Dla `action: preview` pole to `structuredContent.data.apply`. Przekaż obiekt bezpośrednio do następnego wywołania `daw_humanize`. Przykład użycia z aktywnym klientem Python MCP po wybraniu wariantu A wygląda tak.
 
 ```python
-args = dict(action="compare", clip="@c1", profile="boom_bap", b_profile="tight", b_seed=7)
+args = dict(action="compare", clip="@c1", profile="pocket_drums", b_profile="boom_bap", b_seed=7)
 result = await client.call_tool("daw_humanize", args)
 if result.isError:
     raise RuntimeError(result.content)
@@ -129,7 +151,7 @@ Są to pełne miksy stereo 48 kHz, float32. Domyślnie obejmują czas klipu. `--
 ### Ograniczenia
 
 - Mechanizm zmienia początki, dynamikę i długości nut MIDI. Pozostawia wysokość, kontrolery CC i mapę tempa. Nie przetwarza gotowego nagrania audio ani śpiewu.
-- Przeliczenie czasu uwzględnia lokalne tempo i rozdzielczość 960 PPQ. Swing działa na dokładnych pozycjach siatki. Ziarno i identyfikatory źródłowych nut wyznaczają odchylenia. Otwórz ponownie ten sam projekt, aby powtórzyć wynik. Generowanie projektu od początku tworzy nowe identyfikatory. Wtyczki losujące własne brzmienie mogą zmieniać dźwięk przy każdym renderze.
+- Przeliczenie czasu uwzględnia lokalne tempo i rozdzielczość 960 PPQ. Swing działa na dokładnych pozycjach siatki. Profile Pocket wyznaczają odchylenia z ziarna, pozycji w utworze, metrum i partii MIDI, niezależnie od identyfikatorów nut. Pozostałe profile korzystają też z identyfikatorów, które zmienią się po wygenerowaniu projektu od początku. Wtyczki losujące własne brzmienie mogą zmieniać dźwięk przy każdym renderze.
 - Silnik pilnuje granic i kolejności grup nut. Zachowuje czas istniejących nakładek tej samej wysokości i długość nut z krzywymi bend, pressure lub timbre. Dodatnia velocity przy zmianie dynamiki pozostaje co najmniej na poziomie 1 MIDI. Źródłowe zero pozostaje zerem.
 - Połączone kopie dostają wspólną edycję, także na innych ścieżkach. Pole `linked_clips` pokazuje pozostałe kopie. Przesunięcia w ms dotyczą miejsca wybranego klipu, a kopie zachowują te same przesunięcia w impulsach. Użyj **Make unique**, jeśli chcesz zmienić tylko jeden klip. Najpierw odmroź ścieżki zawierające edytowany klip lub jego połączone kopie.
 - Dotychczasowe `midi humanize` zachowuje swój algorytm i jednostkę czasu w ćwierćnutach. Szczegóły opisuje [edycja MIDI](edit.md).

@@ -62,7 +62,9 @@ the guide before deciding the song (tempo, form, progressions, pattern ids per r
 section, sounds, mix, do/don't); prefer `apply_form` + `apply_pattern` from the guide over \
 writing grooves note by note; vary with `fill_every`/`vary`, then edit by hand only what \
 makes the song unique (melody, hook). Clips named `Name [pack/id]` came from the library.\n\
-4. Route tracks to reverb/delay buses with `create_track` (kind: bus) + `add_send`; shape \
+4. Route tracks to reverb/delay buses with `create_track` (kind: bus) + `add_send`. \
+For a shared room, insert studio_room (Intimate Studio, mix=100) on one bus and keep \
+the dry outputs. Shape \
 tone with `insert_device`/`set_device_params` on a track or the master.\n\
 Use `list_factory_samples` and `load_sample` for `drum_sampler` pads (Synth Kit), \
 `sampler` zones (Sine Pad) and the `instrument_rack` sample layer. Inspect get_project \
@@ -801,14 +803,17 @@ impl CadenzaServer {
 	}
 
 	#[tool(
-		description = "Applies deterministic random timing and velocity variation to every \
-			note in a clip; the same seed always produces the same result."
+		description = "Humanize visible MIDI notes with seed and clip_id + profile + amount (0..1), \
+			or seed and parts [{clip_id, profile, amount}] in one atomic edit. Share one seed \
+			across pocket_drums, pocket_keys, pocket_bass and pocket_melody. Check get_project \
+			link first. Target each linked group once with include_linked=true to change all copies. \
+			For simple jitter only use clip_id, seed, timing_beats and velocity (affects linked copies)."
 	)]
 	fn humanize_notes(
 		&self,
-		Parameters(args): Parameters<clips::HumanizeNotesArgs>,
+		Parameters(args): Parameters<clips::HumanizeRequest>,
 	) -> Result<(), ErrorData> {
-		self.run_mut(|s| clips::humanize_notes(s, args))
+		self.run_mut(|s| args.apply(s))
 	}
 
 	#[tool(description = "Moves a clip to a new start beat and/or a different track.")]

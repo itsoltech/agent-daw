@@ -1,0 +1,88 @@
+use super::{FactoryPreset, preset};
+
+pub(super) const PRESETS: &[FactoryPreset] = &[
+	preset(
+		"Intimate Studio",
+		"A close ensemble with soft reflections around piano and snare. For a shared return set Mix to 100%.",
+		&[
+			("size", 5.4),
+			("distance", 32.0),
+			("decay", 0.56),
+			("damping", 58.0),
+			("early", 56.0),
+			("low_cut", 145.0),
+			("width", 100.0),
+			("mix", 16.0),
+		],
+	),
+	preset(
+		"Tight Drum Booth",
+		"Short, distinct wall reflections give a dry kit a little air while leaving space between ghost notes.",
+		&[
+			("size", 3.7),
+			("distance", 21.0),
+			("decay", 0.29),
+			("damping", 47.0),
+			("early", 68.0),
+			("low_cut", 210.0),
+			("width", 84.0),
+			("mix", 13.0),
+		],
+	),
+	preset(
+		"Wooden Live Room",
+		"A broader, darker room for strings, electric piano or a small acoustic group.",
+		&[
+			("size", 8.6),
+			("distance", 53.0),
+			("decay", 0.94),
+			("damping", 66.0),
+			("early", 39.0),
+			("low_cut", 125.0),
+			("width", 112.0),
+			("mix", 20.0),
+		],
+	),
+	preset(
+		"Chamber Ensemble",
+		"A larger hall with a long, soft tail. Use it to join bowed strings and winds across a stereo stage.",
+		&[
+			("size", 13.2),
+			("distance", 61.0),
+			("decay", 1.65),
+			("damping", 51.0),
+			("early", 30.0),
+			("low_cut", 110.0),
+			("width", 120.0),
+			("mix", 23.0),
+		],
+	),
+	preset(
+		"Vocal Booth",
+		"A close vocal with soft, dark walls. The short tail leaves consonants and breaths clear.",
+		&[
+			("size", 2.8),
+			("distance", 13.0),
+			("decay", 0.23),
+			("damping", 81.0),
+			("early", 44.0),
+			("low_cut", 175.0),
+			("width", 72.0),
+			("mix", 11.0),
+		],
+	),
+	preset(
+		"Narrow Percussion Room",
+		"A focused centre image and bright early reflections for hand drums, shakers and rim clicks.",
+		&[
+			("size", 4.6),
+			("distance", 39.0),
+			("decay", 0.43),
+			("damping", 36.0),
+			("early", 73.0),
+			("low_cut", 265.0),
+			("width", 36.0),
+			("mix", 15.0),
+		],
+	),
+];

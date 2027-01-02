@@ -6,6 +6,9 @@ use uuid::Uuid;
 use crate::humanize::{Plan, Profile, Settings, plan};
 use crate::{Clip, Document, Note, NoteBendPoint, NoteValuePoint, Project, Track, TrackKind};
 
+#[path = "pocket_tests.rs"]
+mod pocket_tests;
+
 fn controls() -> Settings {
 	Settings {
 		timing_ms: 0.0,

@@ -768,34 +768,7 @@ fn strip(ui: &mut Ui, state: &mut AppState, track: Option<&Track>, height: f32, 
 				for s in &channel.sends {
 					send_row(ui, state, t.id, s, w, "mixer");
 				}
-				let buses: Vec<(TrackId, String)> = activity::displayed(state)
-					.tracks
-					.iter()
-					.filter(|b| {
-						b.kind == TrackKind::Bus
-							&& b.id != t.id && !channel.sends.iter().any(|s| s.target == b.id)
-					})
-					.map(|b| (b.id, b.name.clone()))
-					.collect();
-				if !buses.is_empty() {
-					ui.menu_button(
-						RichText::new(tr("+ Send"))
-							.font(theme::small())
-							.color(theme::TEXT_DIM),
-						|ui| {
-							for (bus, name) in buses {
-								if ui.button(name).clicked() {
-									state.apply(Command::AddSend {
-										track: t.id,
-										send: Send::new(bus, -12.0),
-										index: None,
-									});
-									ui.close();
-								}
-							}
-						},
-					);
-				}
+				send_menu(ui, state, t.id, &channel);
 			});
 		activity::paint(&p, state, Target::Sends(id), sends_r);
 	}
@@ -1492,6 +1465,61 @@ pub(crate) fn insert_menu(ui: &mut Ui, state: &mut AppState, track: Option<Track
 				}
 			});
 	});
+}
+
+/// Keep the same destinations in the inspector and the mixer, including
+/// the first send in a project that has no buses yet.
+pub(crate) fn send_menu(ui: &mut Ui, state: &mut AppState, source: TrackId, ch: &Channel) {
+	let project = activity::displayed(state);
+	let can_create = project
+		.track(source)
+		.is_some_and(|t| matches!(t.kind, TrackKind::Instrument | TrackKind::Audio));
+	let buses: Vec<_> = project
+		.tracks
+		.iter()
+		.filter(|b| {
+			b.kind == TrackKind::Bus && b.id != source && !ch.sends.iter().any(|s| s.target == b.id)
+		})
+		.map(|b| (b.id, b.name.clone()))
+		.collect();
+	if buses.is_empty() && !can_create {
+		if ch.sends.is_empty() {
+			ui.label(
+				RichText::new(tr("No buses to send to"))
+					.font(theme::small())
+					.color(theme::TEXT_FAINT),
+			);
+		}
+		return;
+	}
+	ui.menu_button(
+		RichText::new(tr("+ Send"))
+			.font(theme::small())
+			.color(theme::TEXT_DIM),
+		|ui| {
+			for (bus, name) in &buses {
+				if ui.button(name).clicked() {
+					state.apply(Command::AddSend {
+						track: source,
+						send: Send::new(*bus, -12.),
+						index: None,
+					});
+					ui.close();
+				}
+			}
+			if can_create {
+				if !buses.is_empty() {
+					ui.separator();
+				}
+				if ui.button(format!("{} · Studio Room", tr("New"))).clicked()
+					&& let Some(cmd) = crate::state::mixer::studio_return(state.project(), source)
+				{
+					state.apply(cmd);
+					ui.close();
+				}
+			}
+		},
+	);
 }
 
 /// A send as a horizontal mini-fader: bus name left, level right. Drag (Shift: fine),

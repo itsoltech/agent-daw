@@ -130,7 +130,7 @@ pub struct Parsed {
 }
 
 /// Parses what the user typed into a readout of a parameter in `unit` (the `ParamInfo`
-/// units: "Hz", "ms", "s", "dB", "%", "cents", "semitones", "ratio", "voices", "").
+/// units: "Hz", "ms", "s", "m", "dB", "%", "cents", "semitones", "ratio", "voices", "").
 ///
 /// Accepts the unit or none ("-6", "-6 dB"), `k` shorthand ("3.2k", "3.2 kHz"), times in
 /// the other unit ("1.2s" for a ms param), note names for frequencies ("C4", "A#3",
@@ -256,7 +256,7 @@ fn unit_scale(suffix: &str, unit: &str) -> Option<f32> {
 		"ratio" => matches!(s, ":1" | ": 1").then_some(1.0),
 		"voices" => matches!(s, "v" | "voice" | "voices").then_some(1.0),
 		"deg" => matches!(s, "°" | "deg").then_some(1.0),
-		"bit" | "x" | "MIDI" => unit.eq_ignore_ascii_case(s).then_some(1.0),
+		"m" | "bit" | "x" | "MIDI" => unit.eq_ignore_ascii_case(s).then_some(1.0),
 		_ => None,
 	}
 }
@@ -395,6 +395,7 @@ fn format_value_en(value: f32, unit: &str) -> String {
 				format!("{v:.1} Hz")
 			}
 		}
+		"m" => format!("{v:.2} m"),
 		"ms" => {
 			if v >= 1000.0 {
 				format!("{:.2} s", v / 1000.0)
@@ -875,6 +876,7 @@ pub fn main_param(device: &str) -> Option<&'static str> {
 		"hybrid_synth" => "cutoff",
 		"instrument_rack" => "macro1",
 		"vintage" => "wow",
+		"studio_room" => "decay",
 		"electric_piano" => "brightness",
 		_ => return None,
 	})
@@ -1081,6 +1083,7 @@ mod tests {
 		for (v, unit, min, max) in [
 			(2800.0, "Hz", 20.0, 20_000.0),
 			(184.0, "ms", 1.0, 5000.0),
+			(5.4, "m", 2.0, 16.0),
 			(1200.0, "ms", 1.0, 5000.0),
 			(-9.6, "dB", -60.0, 24.0),
 			(40.0, "%", 0.0, 100.0),
