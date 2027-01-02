@@ -53,6 +53,7 @@ const READ_ONLY_TOOLS: &[&str] = &[
 	"analyze_alignment",
 	"analyze_distortion",
 	"locate_peaks",
+	"review_production",
 	"locate_words",
 	"analyze_harmony",
 	"analyze_album",
@@ -575,6 +576,7 @@ impl ToolBridge {
 			| "analyze_alignment"
 			| "analyze_distortion"
 			| "locate_peaks"
+			| "review_production"
 			| "compare_to_reference"
 			| "match_eq" => cadenza_mcp::session::uses_plugins(session().document().project()),
 			"list_presets" | "load_preset" | "save_preset" | "remove_device"
@@ -1516,6 +1518,7 @@ mod tests {
 			"analyze_alignment",
 			"analyze_distortion",
 			"locate_peaks",
+			"review_production",
 			"analyze_mix",
 			"analyze_track",
 			"compare_to_reference",

@@ -1,6 +1,6 @@
 # Production tools
 
-These are the 16 operations from the [capability audit](design/production-gaps.md). The [English catalog](knowledge.md) supplies listening exercises. The operations here work on your own material.
+This guide covers production review and the 16 operations from the [capability audit](design/production-gaps.md). The [English catalog](knowledge.md) supplies listening exercises. The operations here work on your own material.
 
 The [live agent test report](production-e2e.md) covers all 16 operations with measured results, access limits and instructions for repeating the tests.
 
@@ -9,6 +9,24 @@ Open the producer chat with **F10** and try this request.
 > Compare the two drum layers over the first eight beats. Estimate the offset in samples and the polarity. Locate the two largest peaks in the mix. Tell me which tracks contribute at each peak. Leave the project unchanged.
 
 For terminal use, `agent-daw tools NAME` shows the argument schema and `agent-daw --json tool NAME 'JSON'` runs the tool. Examples use the short IDs from `snapshot` or `inspect`. The CLI also accepts full project IDs. The embedded tools use full IDs. A public MCP client calls `daw_command` with an argument such as `{"argv":["tool","locate_peaks","{\"max_events\":2}"]}`. Pass the current `epoch` and `rev` for edits and reuse the same `request_id` for a retry.
+
+## Review an arrangement and its mix
+
+Try a whole-song review, then examine one transition with a lead-in. Both calls leave the document, transport and files untouched.
+
+```sh
+agent-daw --json tool review_production '{}'
+agent-daw --json tool review_production '{"start_beat":16,"end_beat":48,"bars_per_section":2}'
+```
+
+In F10 ask “Where does the melody repeat exactly? Check how much low end survives in mono when the hook returns. Leave the project unchanged.”
+
+1. Use `sections` to locate the entrance. `delta_lu` compares whole sections. `entry_delta_lu` compares the first second after the boundary to the last second before it. A rest or a register change can provide enough contrast even at similar average levels.
+2. Check `translation` and audition the ranges in `checks`. Look for low-frequency cancellation in mono. A large `phone_loss_db` estimates how much energy falls outside a 250 Hz–6 kHz mono playback approximation. Check whether the rhythm or tune is still recognizable. A bass-heavy arrangement can lose energy while retaining its musical idea.
+3. Treat `arrangement.findings` as prompts for listening. Check the notes, linked copies and automation. Keep an effective repeat. If a response feels predictable, try changing the last note or leaving space for the next entrance.
+4. After an edit, measure the same passage again. Keep one playback level across transitions. Compare changes of tone with matched loudness. See the [meter and MIDI rules](contracts/cadenza-analysis.md#production-review) for limits and missing readings.
+
+For blind comparisons, the source distribution includes `tools/listening_test/build.py`. Supply two aligned WAVs from the same passage and a new output directory. With Python and FFmpeg installed, run `python3 tools/listening_test/build.py first.wav second.wav --out trial`. Share only `trial/test.html` with listeners. Keep `trial/key.json` separate until voting is complete. Use `--cross-daw` only for an Agent DAW render paired with a genuine external production. Listener preference and correct identification measure different things.
 
 ## Five insert effects
 

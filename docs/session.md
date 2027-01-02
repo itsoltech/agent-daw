@@ -191,6 +191,25 @@ agent-daw tool set_tempo '{"bpm":120,"at_beat":16}'
 agent-daw tool get_project
 ```
 
+## Przegląd produkcji
+
+W **F10** możesz poprosić „Porównaj zwrotkę z refrenem. Sprawdź bas w mono i wskaż, gdzie melodia dokładnie się powtarza. Zostaw projekt bez zmian”. Narzędzie `review_production` mierzy miks lokalnie i zwraca raport bez próbek audio. Działa też w trybie **Explain**. W czacie obowiązują [ograniczenia dotyczące wtyczek](#jak-działają-ograniczenia).
+
+```sh
+agent-daw tools review_production
+agent-daw --json tool review_production '{}'
+agent-daw --json tool review_production '{"start_beat":16,"end_beat":80,"bars_per_section":4}'
+```
+
+W MCP stdio użyj `daw_command` z argumentami `{"argv":["tool","review_production","{}"]}`. Bez `request_id` sesja zwalnia transakcję przed renderem. Wynik zawiera `epoch` i `rev` analizowanej wersji. Jeśli w międzyczasie ktoś zmienił projekt, powtórz pomiar. Gdy CLI zgłosi ostrzeżenia renderu jako błąd 30, sprawdź źródła dźwięku i urządzenia.
+
+- Pozycje liczą ćwierćnuty od zera. `end_beat` wyznacza pierwszą pozycję poza zakresem. Bez podanego końca pomiar całego miksu obejmuje też wybrzmienie efektów. Aby je pominąć, ustaw `tail` na `false`. Sekcje zawsze kończą się najpóźniej na końcu analizowanego fragmentu.
+- Domyślnie narzędzie dzieli utwór według znaczników. Gdy wewnątrz zakresu nie ma znaczników lub jest ich więcej niż 15, korzysta z siatki taktów. `bars_per_section` pozwala wybrać od 1 do 32 taktów na sekcję. Raport mieści do 16 sekcji. Limit przed wybrzmieniem wynosi 86 400 000 ramek, czyli 30 minut przy domyślnych 48 kHz.
+- W `sections` pole `delta_lu` pokazuje zmianę głośności względem poprzedniej sekcji, a `bass_rms_db` poziom basu poniżej 120 Hz. Porównaj także `entry_delta_lu`. Pokazuje, o ile głośniejsza lub cichsza jest pierwsza sekunda po przejściu od ostatniej sekundy przed nim. W `translation` odczytasz m.in. stratę energii basu po zsumowaniu do mono i stratę po ograniczeniu sygnału mono do pasma 250 Hz–6 kHz. Ten drugi pomiar przybliża odsłuch na małym głośniku. `null` oznacza brak pomiaru.
+- `arrangement.findings` wskazuje dokładne powtórzenia fraz lub stałą liczbę nut przy jednakowej sile uderzeń przez co najmniej osiem pełnych taktów. Analiza omija m.in. rozpoznane partie perkusji i basu oraz ścieżki z aktywnym arpeggiatorem. Pokazuje do sześciu wskazówek. Przy `arrangement.truncated: true` sprawdź [zakres i limity analizy MIDI](contracts/cadenza-analysis.md#written-midi-evidence).
+
+Potraktuj `checks` i wskazówki MIDI jako miejsca do odsłuchu. Jeśli powtórzenie podtrzymuje rytm lub rozpoznawalność motywu, zachowaj je. Przed zmianą końcówki sprawdź, czy klip ma połączone kopie. Przed zmianą i po niej porównaj ten sam zakres. Zacznij kilka uderzeń przed przejściem, żeby uwzględnić wybrzmienie wcześniejszych nut i efektów.
+
 ## Kody wyjścia
 
 | Kod | Znaczenie |

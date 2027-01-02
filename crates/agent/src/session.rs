@@ -71,6 +71,7 @@ pub const EXPLAIN_TOOLS: &[&str] = &[
 	"analyze_alignment",
 	"analyze_distortion",
 	"locate_peaks",
+	"review_production",
 	"locate_words",
 	"analyze_harmony",
 	"mix_targets",

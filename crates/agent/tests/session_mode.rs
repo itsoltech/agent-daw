@@ -1025,3 +1025,48 @@ async fn an_explain_request_is_read_only_and_leaves_no_undo_step() {
 	let message = first_user_text(&server.requests()[0]);
 	assert!(message.contains("Explain this device"), "{message}");
 }
+
+#[tokio::test]
+async fn producer_can_review_an_arrangement_in_advice_mode_without_an_edit() {
+	let server = MockServer::start(|_, index| match index {
+		0 => streamed(
+			None,
+			None,
+			&[("read", "review_production", r#"{"end_beat":1}"#)],
+			"tool_calls",
+			usage(2000, 40, 0, 0.001),
+		),
+		_ => streamed(
+			None,
+			Some("There is no signal in this bar."),
+			&[],
+			"stop",
+			usage(2100, 30, 1900, 0.001),
+		),
+	})
+	.await;
+	let mut f = fixture(&server, |_| {});
+	let before = f.session.lock().unwrap().change_key();
+	let outcome = f
+		.agent
+		.run_explain(
+			"Check the first beat.",
+			&context(&f),
+			&Recorder::default(),
+			&CancelToken::new(),
+		)
+		.await
+		.unwrap();
+	assert_eq!(outcome.status, RequestStatus::Completed);
+	assert!(!outcome.edited);
+	assert_eq!(f.session.lock().unwrap().change_key(), before);
+	let requests = server.requests();
+	let results = requests[1].messages();
+	let report = results.iter().find(|m| m["role"] == "tool").unwrap()["content"].to_string();
+	assert!(
+		report.contains("bass_mono_loss_db") && report.contains("sections"),
+		"{report}"
+	);
+	assert!(SESSION_SYSTEM_PROMPT.contains("review_production"));
+	assert!(cadenza_agent::EXPLAIN_TOOLS.contains(&"review_production"));
+}

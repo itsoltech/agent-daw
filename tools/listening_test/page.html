@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="pl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Odsłuch A/B</title>
+<style>
+:root { color-scheme:dark; font:16px/1.5 system-ui,sans-serif; background:#10141a; color:#f2f5fb; --dim:#b3bfcf; --hi:#74e6c1; accent-color:var(--hi) }
+* { box-sizing:border-box }
+body { margin:clamp(16px,5vh,56px) auto; max-width:650px; padding:0 16px }
+h1 { margin:0; letter-spacing:-.04em; font-size:clamp(27px,6vw,36px) }
+h2,legend { font-size:1.05rem; font-weight:650; padding:0; margin:0 0 .65rem }
+p { color:var(--dim); margin:.35rem 0 1rem }
+small { color:var(--dim); font-size:.84rem }
+section,form { background:#1b222d; border:1px solid #334053; border-radius:18px; padding:clamp(13px,3vw,22px); margin-bottom:14px }
+fieldset { border:0; padding:0; margin:0; min-width:0 }
+.row { display:flex; align-items:center; gap:10px; margin:.75rem 0 }
+.row>* { flex:1; min-width:0 }
+button,select,textarea,.pick { font:inherit; border-radius:10px; background:#252f3d; border:1px solid #495a70; padding:.55rem .65rem; color:inherit }
+button,.pick,select,input { cursor:pointer }
+button,.pick { font-weight:600; text-align:center }
+button:hover,.pick:hover { border-color:var(--hi) }
+button:focus-visible, .pick:focus-within { outline:2px solid white; outline-offset:3px }
+button[aria-pressed=true],.primary { background:var(--hi); border-color:var(--hi); color:#0d2520 }
+button:disabled { opacity:.55; cursor:default }
+#transport { margin:0 }
+#transport button { font-size:1.16rem; padding:.9rem 0 }
+#transport #play { flex:1.4 }
+#seek { width:100%; margin:.5rem 0 0; height:24px }
+#times { display:flex; align-items:center; justify-content:space-between; color:var(--dim); font-variant-numeric:tabular-nums }
+#times button { padding:.15rem .65rem; font-size:.87rem }
+select,textarea { width:100%; margin-top:4px }
+#monitor { display:block; margin-top:.8rem }
+textarea { resize:vertical; display:block; min-height:57px; margin-bottom:.9rem }
+.pick input { margin:0 .4rem 0 0 }
+#status { display:block; margin-top:.7rem; color:var(--dim); font-size:.88rem }
+#reveal { color:var(--hi); margin:0 }
+#result button { margin:0 .25rem .5rem 0 }
+@media (max-width:390px) { .row {gap:6px} .pick {padding:.6rem .25rem} }
+</style>
+<body>
+<main>
+<h1>Odsłuch A/B</h1>
+<p>Załóż słuchawki i zacznij cicho. Porównaj ten sam fragment w obu wersjach. Przełączaj przyciskami lub klawiszami A i B.</p>
+<section aria-label="Odtwarzacz">
+  <div class="row" id="transport">
+    <button id="a" aria-pressed="true" aria-label="Wersja A">A</button>
+    <button id="play">Odtwórz</button>
+    <button id="b" aria-pressed="false" aria-label="Wersja B">B</button>
+  </div>
+  <input id="seek" aria-label="Pozycja nagrania" type="range" min="0" max="__FRAMES__" value="0">
+  <div id="times"><span id="time">0:00</span><button id="begin">Początek</button>
+    <button id="middle">Środek</button><span id="end"></span></div>
+  <label id="monitor">Tryb odsłuchu
+    <select id="mode" autocomplete="off">
+      <option value="stereo">Stereo</option>
+      <option value="mono">Mono (L + R) / 2</option>
+      <option value="small_speaker">Mały głośnik · 250 Hz–6 kHz · mono</option>
+    </select>
+  </label>
+  <small>Mały głośnik to przybliżenie. Do końcowej oceny wróć do stereo.</small>
+  <span role="status" id="status">Odsłuchaj A i B w stereo przed zatwierdzeniem.</span>
+</section>
+<form id="feedback" autocomplete="off">
+  <fieldset>
+    <legend>Którą wersję wolisz?</legend>
+    <div class="row">
+      <label class="pick"><input required type="radio" name="preference" value="A">A</label>
+      <label class="pick"><input type="radio" name="preference" value="tie">Remis</label>
+      <label class="pick"><input type="radio" name="preference" value="B">B</label>
+    </div>
+    <small>Jakość brzmienia od 1 (słaba) do 5 (znakomita)</small>
+    <div class="row">
+      <label>Wersja A<select name="quality_A" required><option value="">Wybierz</option></select></label>
+      <label>Wersja B<select name="quality_B" required><option value="">Wybierz</option></select></label>
+    </div>
+    <label>Co słychać w rytmie, dynamice lub barwie?
+      <textarea name="notes" rows="2" maxlength="2000" placeholder="Opcjonalny komentarz"></textarea>
+    </label>
+    <button id="lock" class="primary" disabled>Zatwierdź ocenę</button>
+  </fieldset>
+</form>
+<!-- CROSS -->
+<form id="origin" hidden autocomplete="off" data-source="Agent DAW">
+  <fieldset>
+    <legend tabindex="-1">Która wersja powstała w Agent DAW?</legend>
+    <small>Wybierz jedną, nawet jeśli zgadujesz.</small>
+    <div class="row">
+      <label class="pick"><input required type="radio" name="guess" value="A">A</label>
+      <label class="pick"><input type="radio" name="guess" value="B">B</label>
+    </div>
+    <button class="primary">Zatwierdź odpowiedź</button>
+  </fieldset>
+</form>
+<!-- END CROSS -->
+<section id="result" hidden>
+  <h2 tabindex="-1">Odpowiedzi zatwierdzone</h2>
+  <p>Zapisz wynik przed zamknięciem strony. Nic nie jest wysyłane. Klucz wczytaj dopiero po zakończeniu wszystkich odsłuchów.</p>
+  <button class="primary" id="save">Pobierz wynik JSON</button>
+  <button id="show">Odsłoń źródła z klucza</button>
+  <input id="key" type="file" accept=".json" hidden disabled>
+  <p id="reveal" role="status"></p>
+</section>
+<small>Identyfikator pary · <code>__TRIAL__</code></small>
+</main>
+<script type="application/octet-stream" id="pcmA">__PCM_A__</script>
+<script type="application/octet-stream" id="pcmB">__PCM_B__</script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const trial = "__TRIAL__", frames = __FRAMES__, rate = 48000, duration = frames / rate;
+const sides = ["A","B"], heard = {A:new Set(),B:new Set()}, buffers = {};
+const seek = $("seek"), feedback = $("feedback"), originForm = $("origin");
+let ctx, active, selected = "A", offset = 0, dragging = false, answers, locked = false;
+let monitor, mode = "stereo";
+$("mode").value = mode;
+const clock = t => Math.floor(t/60) + ":" + String(Math.floor(t%60)).padStart(2,"0");
+$("end").textContent = clock(duration);
+
+// Identical untagged stereo PCM on both sides. Decode in bounded chunks.
+function unpack(side) {
+  const node = $("pcm"+side), data = node.textContent;
+  const buffer = ctx.createBuffer(2, frames, rate);
+  const left = buffer.getChannelData(0), right = buffer.getChannelData(1);
+  let frame = 0;
+  for (let i=0; i<data.length; i+=262144) {
+    const raw = atob(data.slice(i,i+262144));
+    const bytes = new Uint8Array(raw.length);
+    for (let j=0; j<raw.length; j++) bytes[j] = raw.charCodeAt(j);
+    const view = new DataView(bytes.buffer);
+    for (let j=0; j<bytes.length; j+=8) {
+      left[frame] = view.getFloat32(j,true);
+      right[frame] = view.getFloat32(j+4,true);
+      if (!Number.isFinite(left[frame]) || !Number.isFinite(right[frame])) throw Error();
+      frame++;
+    }
+  }
+  if (frame !== frames) throw Error();
+  node.remove();
+  return buffer;
+}
+function position() {
+  return active ? Math.min(duration, offset + Math.max(0, ctx.currentTime-active.start)) : offset;
+}
+// One shared monitor after the A/B crossfade. All three paths stay synchronized.
+function makeMonitor(context, initial) {
+  const input = context.createGain(), mono = context.createGain();
+  mono.channelCount = 1;
+  mono.channelCountMode = "explicit";
+  mono.channelInterpretation = "speakers"; // Web Audio stereo to mono: (L + R) / 2
+  input.connect(mono);
+  function filter(type, hz) {
+    const node = context.createBiquadFilter();
+    node.type = type;
+    node.frequency.value = hz;
+    // Web Audio specifies Q in dB for lowpass and highpass only.
+    node.Q.value = 20 * Math.log10(Math.SQRT1_2);
+    return node;
+  }
+  const small = mono.connect(filter("highpass",250)).connect(filter("lowpass",6000));
+  const gains = {};
+  for (const [key,path] of Object.entries({stereo:input,mono,small_speaker:small})) {
+    const gain = context.createGain();
+    gains[key] = gain.gain;
+    gains[key].value = +(key===initial);
+    path.connect(gain).connect(context.destination);
+  }
+  return {input,gains};
+}
+function canRate() {
+  return mode==="stereo" && sides.every(k => heard[k].has("stereo"));
+}
+function statusMessage() {
+  $("lock").disabled = !canRate();
+  const missing = sides.filter(k => !heard[k].has("stereo"));
+  $("status").textContent = mode!=="stereo" ? "Zatwierdzanie ocen jest dostępne w stereo."
+    : missing.length ? "Odsłuchaj "+missing.join(" i ")+" w stereo przed zatwierdzeniem."
+    : "Obie wersje odsłuchane w stereo. Możesz zatwierdzić ocenę.";
+}
+function listen() {
+  if (!active || answers || heard[selected].has(mode) || ctx.currentTime-active.switched < .25) return;
+  heard[selected].add(mode);
+  statusMessage();
+}
+$("mode").onchange = e => {
+  listen();
+  mode = e.target.value;
+  statusMessage();
+  if (!monitor) return;
+  const now = ctx.currentTime;
+  if (active) active.switched = Math.max(now,active.start);
+  for (const [k,gain] of Object.entries(monitor.gains)) gain.setTargetAtTime(+(k===mode),now,.005);
+};
+function choose(side) {
+  if (selected === side) return;
+  listen();
+  selected = side;
+  for (const k of sides) $(k.toLowerCase()).setAttribute("aria-pressed",k===side);
+  if (!active) return;
+  // Complementary exponential fades start from the current gains, even on rapid switches.
+  const now = ctx.currentTime;
+  active.switched = Math.max(now,active.start);
+  for (const k of sides) active.gains[k].setTargetAtTime(+(k===side),now,.005);
+}
+function stop() {
+  if (!active) return;
+  listen();
+  offset = position();
+  const now = ctx.currentTime;
+  active.master.cancelScheduledValues(now);
+  active.master.setTargetAtTime(0,now,.005);
+  for (const node of active.sources) node.stop(now+.05);
+  active = null;
+  $("play").textContent = "Odtwórz";
+}
+function start() {
+  if (offset >= duration) offset = 0;
+  const gate = ctx.createGain();
+  gate.connect(monitor.input);
+  const sources = [], gains = {};
+  for (const k of sides) {
+    const node = ctx.createBufferSource(), gain = ctx.createGain();
+    node.buffer = buffers[k];
+    gains[k] = gain.gain;
+    gains[k].value = +(k===selected);
+    node.connect(gain).connect(gate);
+    sources.push(node);
+  }
+  const when = ctx.currentTime+.05;
+  gate.gain.value = 0;
+  gate.gain.setTargetAtTime(1,when,.005);
+  gate.gain.setTargetAtTime(0,when+Math.max(0,duration-offset-.05),.005);
+  active = {start:when, switched:when, sources, gains, master:gate.gain};
+  sources[0].onended = () => {
+    gate.disconnect();
+    if (active && active.sources === sources) {
+      listen();
+      active = null;
+      offset = 0;
+      $("play").textContent = "Odtwórz";
+    }
+  };
+  for (const node of sources) node.start(when,offset);
+  $("play").textContent = "Pauza";
+}
+$("play").onclick = async () => {
+  if (active) return stop();
+  $("play").disabled = true;
+  try {
+    ctx ??= new AudioContext({sampleRate:rate});
+    await ctx.resume();
+    monitor ??= makeMonitor(ctx,mode);
+    for (const side of sides) buffers[side] ??= unpack(side);
+    start();
+  } catch {
+    $("status").textContent = "Nie udało się odtworzyć pary. Użyj aktualnej przeglądarki z Web Audio.";
+  } finally { $("play").disabled = false; }
+};
+function jump(t) {
+  const playing = !!active;
+  stop();
+  offset = t;
+  dragging = false;
+  if (playing && offset < duration) start();
+}
+$("a").onclick = () => choose("A");
+$("b").onclick = () => choose("B");
+$("begin").onclick = () => jump(0);
+$("middle").onclick = () => jump(Math.floor(frames/2)/rate);
+seek.oninput = () => { dragging = true; $("time").textContent = clock(+seek.value/rate); };
+seek.onchange = () => jump(+seek.value/rate);
+document.onkeydown = e => {
+  if (e.altKey || e.ctrlKey || e.metaKey || e.repeat || e.target.closest("form,input")) return;
+  if (sides.includes(e.key.toUpperCase())) choose(e.key.toUpperCase());
+};
+function update() {
+  if (!dragging) {
+    const t = position();
+    seek.value = Math.round(t*rate);
+    $("time").textContent = clock(t);
+  }
+  listen();
+  requestAnimationFrame(update);
+}
+update();
+
+for (const select of feedback.querySelectorAll("select"))
+  for (let i=1;i<=5;i++) select.add(new Option(i,i));
+
+function finish() {
+  locked = true;
+  $("result").hidden = false;
+  $("key").disabled = false;
+  $("result").querySelector("h2").focus();
+}
+function freeze(form) {
+  form.querySelector("fieldset").disabled = true;
+  form.querySelector("button").hidden = true;
+}
+feedback.onsubmit = e => {
+  e.preventDefault();
+  if (answers || !canRate()) return;
+  const data = new FormData(feedback);
+  answers = {trial, preference:data.get("preference"), quality_A:+data.get("quality_A"),
+             quality_B:+data.get("quality_B"), notes:data.get("notes"),
+             listening_modes:{A:[...heard.A],B:[...heard.B]}};
+  freeze(feedback);
+  $("mode").disabled = true;
+  $("status").textContent = "Ocena zatwierdzona. Odsłuch pozostaje w stereo.";
+  if (!originForm) return finish();
+  originForm.hidden = false;
+  originForm.querySelector("legend").focus();
+};
+if (originForm) originForm.onsubmit = e => {
+  e.preventDefault();
+  if (!answers || locked) return;
+  answers.guess = new FormData(originForm).get("guess");
+  freeze(originForm);
+  finish();
+};
+$("save").onclick = () => {
+  if (!locked) return;
+  const blob = new Blob([JSON.stringify(answers,null,2)],{type:"application/json"});
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = "wynik-"+trial+".json";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href),30000);
+};
+$("show").onclick = () => { if (locked) $("key").click(); };
+$("key").onchange = async e => {
+  if (!locked || !e.target.files.length) return;
+  try {
+    const key = JSON.parse(await e.target.files[0].text());
+    const [first,second] = key.inputs.map(x => x.slot);
+    if (key.trial!==trial || key.cross_daw!==!!originForm ||
+        !sides.includes(first) || !sides.includes(second) || first===second) throw Error();
+    $("reveal").textContent = originForm
+      ? "Wersja "+first+" powstała w "+originForm.dataset.source+". Wersja "+second+" to referencja. Twój typ to "+answers.guess+"."
+      : "Pierwszy plik to wersja "+first+", a drugi to "+second+".";
+  } catch { $("reveal").textContent = "Nieprawidłowy klucz lub inna para."; }
+  e.target.value = "";
+};
+</script>
+</body>
+</html>

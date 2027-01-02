@@ -356,3 +356,72 @@ fn stress_preview_and_approval_survive_process_boundaries_and_undo() {
         before["data"]
     );
 }
+
+#[test]
+fn review_production_is_read_only_bounded_and_uses_markers_or_a_meter_grid() {
+    let s = Studio::new();
+    let schema = s.ok(&["tools", "review_production"]);
+    assert!(
+        schema["data"]["inputSchema"]["properties"]["bars_per_section"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("bars")
+    );
+    s.expect(&["tool", "review_production"], 10);
+    s.start();
+    s.tone("stereo.wav", 48000, 4, 0.3);
+    s.ok(&["audio", "import", "stereo.wav", "--at", "0"]);
+    s.ok(&["marker", "add", "Początek", "--at", "0"]);
+    s.ok(&["marker", "add", "Wejście", "--at", "3"]);
+    let before = s.ok(&["snapshot"]);
+    let r = s.ok(&["tool", "review_production"]);
+    assert_eq!(r["rev"], before["rev"]);
+    assert_eq!(r["changed"], false);
+    let review = &r["data"];
+    assert_eq!(review["section_source"], "markers");
+    assert_eq!(review["sections"][0]["end_beat"], 3.0);
+    assert_eq!(review["sections"][1]["name"], "Wejście");
+    assert!(
+        review["translation"]["broadband_mono_loss_db"]
+            .as_f64()
+            .unwrap()
+            > 9.9,
+        "{r}"
+    );
+    assert!(
+        review["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["kind"] == "mono_loss_db")
+    );
+    let args = [
+        "tool",
+        "review_production",
+        r#"{"bars_per_section":1,"start_beat":1,"end_beat":6,"sample_rate":24000}"#,
+        "--request-id",
+        "read-1",
+    ];
+    let r = s.ok(&args);
+    assert_eq!(r, s.ok(&args));
+    assert_eq!(r["changed"], false);
+    assert_eq!(r["data"]["frames"], 60_000);
+    assert_eq!(r["data"]["sections"][0]["start_beat"], 1.0);
+    assert_eq!(r["data"]["sections"][1]["start_beat"], 4.0);
+    assert_eq!(r["data"]["tail_frames"], 0);
+    assert_eq!(r["data"]["section_source"], "bars");
+    for bad in [
+        r#"{"bars_per_section":0}"#,
+        r#"{"bars_per_section":33}"#,
+        r#"{"start_beat":3,"end_beat":3}"#,
+        r#"{"sample_rate":7000}"#,
+        r#"{"end_beat":4,"tail":true}"#,
+        r#"{"end_beat":5000}"#,
+        r#"{"end_beat":68,"bars_per_section":1}"#,
+        r#"{"output_dir":"oops"}"#,
+    ] {
+        s.expect(&["tool", "review_production", bad], 2);
+    }
+    assert_eq!(s.ok(&["snapshot"]), before);
+    assert!(!s.0.path().join("oops").exists());
+}

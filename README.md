@@ -110,6 +110,10 @@ Poniższy przykład tworzy nowy projekt bez dodatkowych wtyczek. Nuty zapisano j
 
 `master --dry-run` mierzy proponowane ustawienia na kopii. Pomiń `--dry-run`, żeby zastosować wynik spełniający zadany poziom głośności i pułap true peak. W przykładzie eksport zachowuje oryginalny miks. Przy eksporcie końcowym korzystaj z `render` i `export stems` w CLI lub MCP. Natywne okno ma własny mechanizm eksportu Cadenzy, który może pominąć niedostępną wtyczkę.
 
+## Porównaj przejścia i brzmienie
+
+W **F10** poproś producenta „Sprawdź wejście drugiego refrenu, bas w mono i powtarzalność melodii. Wskaż miejsca do odsłuchu i zostaw projekt bez zmian”. [Przegląd produkcji](docs/session.md#przegląd-produkcji) porównuje całe sekcje oraz sekundy po obu stronach przejścia. Z terminala uruchom `agent-daw --json tool review_production '{}'`.
+
 ## Produkcja elektroniczna
 
 Wybierz [Skyline](examples/electronic/skyline.cdz) (128 BPM), [Polar Lights](examples/electronic/polar_lights.cdz) (90 BPM) lub [Afterglow](examples/electronic/afterglow.cdz) (126 BPM). Otwórz projekt w edytorze 0.8.0. Wszystkie partie, efekty i automatyka są edytowalne. Utwory korzystają wyłącznie z wbudowanych urządzeń.

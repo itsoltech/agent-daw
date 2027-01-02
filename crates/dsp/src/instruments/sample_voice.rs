@@ -106,13 +106,13 @@ impl ZoneRt {
 /// Reads one stereo frame of `sample` (mono doubles, >2 channels use the first two).
 #[inline]
 fn frame(sample: &dyn SampleData, pos: f64, ratio: f64) -> (f32, f32) {
-	let l = interp::read(sample.channel(0), pos, ratio);
-	let r = if sample.num_channels() > 1 {
-		interp::read(sample.channel(1), pos, ratio)
+	let left = sample.channel(0);
+	if sample.num_channels() > 1 {
+		interp::read_stereo(left, sample.channel(1), pos, ratio)
 	} else {
-		l
-	};
-	(l, r)
+		let mono = interp::read(left, pos, ratio);
+		(mono, mono)
+	}
 }
 
 /// Position of a voice inside its zone's region.
@@ -435,6 +435,33 @@ mod tests {
 		let rev = collect(&z, 1.0, 1000);
 		assert_eq!(rev.len(), 10);
 		assert!(rev[0] > rev[9]);
+	}
+
+	#[test]
+	fn stereo_pitch_sweep_matches_independent_reads_through_both_edges() {
+		let left = (0..4096).map(|i| (i as f32 * 0.71).sin()).collect();
+		let right = (0..4096)
+			.map(|i| if i == 1024 { 1.0 } else { 0.0 })
+			.collect();
+		let sample = SampleBuffer::new(48_000.0, vec![left, right]);
+		let rt = ZoneRt {
+			end: sample.frames() as f64,
+			..Default::default()
+		};
+		for reverse in [false, true] {
+			let mut head = Playhead::start(&rt, reverse);
+			// Sweep through unity, the old crossover, and both kernel bank boundaries.
+			for i in 0.. {
+				let pos = head.position();
+				let ratio = 0.7 + f64::from(i) * 0.003;
+				let Some((l, r)) = head.next(&sample, &rt, ratio) else {
+					assert!(pos < 0.0 || pos >= rt.end);
+					break;
+				};
+				assert_eq!(l, interp::read(sample.channel(0), pos, ratio));
+				assert_eq!(r, interp::read(sample.channel(1), pos, ratio));
+			}
+		}
 	}
 
 	#[test]

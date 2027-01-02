@@ -28,8 +28,8 @@ use crate::player::PlayerHandle;
 use crate::session::{Session, SharedSession};
 use crate::tools::{
 	arrange, audio, clips, compose, controllers, delivery, devices, diagnostics, library, midi,
-	mix, modulation, musical, notes, playback, portable, presets, print, project, render, samples,
-	tracks, tuning, vocal, vocal_regions,
+	mix, modulation, musical, notes, playback, portable, presets, print, production, project,
+	render, samples, tracks, tuning, vocal, vocal_regions,
 };
 
 const INSTRUCTIONS: &str = "\
@@ -62,6 +62,10 @@ the guide before deciding the song (tempo, form, progressions, pattern ids per r
 section, sounds, mix, do/don't); prefer `apply_form` + `apply_pattern` from the guide over \
 writing grooves note by note; vary with `fill_every`/`vary`, then edit by hand only what \
 makes the song unique (melody, hook). Clips named `Name [pack/id]` came from the library.\n\
+For complete productions, develop a motif across sections and keep deliberate repetition. \
+Run `review_production` before delivery. Check the master, mono bass, section changes and \
+written MIDI repeats. Test one relevant improvement in context and review the same range again. \
+Treat findings as listening cues. A measurement cannot establish listener preference.\n\
 4. Route tracks to reverb/delay buses with `create_track` (kind: bus) + `add_send`. \
 For a shared room, insert studio_room (Intimate Studio, mix=100) on one bus and keep \
 the dry outputs. Shape \
@@ -1521,6 +1525,33 @@ impl CadenzaServer {
 	) -> Result<Json<serde_json::Value>, ErrorData> {
 		let input = mix::AnalysisInput::from_session(&mut self.session());
 		Ok(Json(diagnostics::locate_peaks(input, args).await?))
+	}
+
+	#[tool(
+		description = "Review the processed master, section contrast, stereo to mono loss, bass, \
+			a narrow speaker proxy and repeated MIDI. One continuous render. Use before and after \
+			targeted edits. Findings are listening cues, not ratings.",
+		annotations(read_only_hint = true, open_world_hint = false)
+	)]
+	async fn review_production(
+		&self,
+		Parameters(args): Parameters<production::ReviewArgs>,
+	) -> Result<Json<serde_json::Value>, ErrorData> {
+		let (key, input) = {
+			let mut session = self.session();
+			(
+				session.change_key(),
+				mix::AnalysisInput::from_session(&mut session),
+			)
+		};
+		let report = production::review_production(input, args).await?;
+		if self.session().change_key() != key {
+			return Err(crate::McpError::Invalid(
+				"Project changed during review. Run review_production again.".into(),
+			)
+			.into());
+		}
+		Ok(Json(report))
 	}
 
 	// -- mix capture and delivery ----------------------------------------------------

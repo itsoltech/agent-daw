@@ -18,6 +18,8 @@ use crate::util::{ParamValues, Rng, db_to_gain, event_spans, midi_to_hz, one_pol
 const VOICES: usize = 16;
 /// Short crossfades when a new attack needs to reset a sounding oscillator.
 const SPARES: usize = 4;
+/// Gain transition when the same key reuses a sounding oscillator.
+const RETRIGGER_MS: f32 = 1.0;
 const MAX_UNISON: usize = 16;
 const CHUNK: usize = 64;
 /// Filter coefficients are recomputed every this many samples per voice.
@@ -449,6 +451,10 @@ struct Variation {
 }
 
 impl Variation {
+	fn attack_scale(self) -> f32 {
+		1.0 - 0.18 * self.strength
+	}
+
 	fn strike(pitch: u8, attack: u32, amount: f32) -> Self {
 		if amount == 0.0 {
 			return Self::default();
@@ -547,6 +553,10 @@ struct Voice {
 	/// Slewed only on a polyphonic retrigger of a sounding oscillator.
 	strength: f32,
 	amp_env: Adsr,
+	/// Actual pre-master gain, including any unfinished same-key retrigger.
+	last_gain: f32,
+	retrigger_from: f32,
+	retrigger_left: u32,
 	filter_env: Adsr,
 	pitch_env: DecayEnv,
 	pitch: f32,
@@ -562,7 +572,7 @@ struct Voice {
 impl Voice {
 	/// Reuse the note's original touch when an ADSR control is automated.
 	fn set_envelopes(&mut self, p: &ParamValues<N_PARAMS>) {
-		let attack = 1.0 - 0.18 * self.variation.strength;
+		let attack = self.variation.attack_scale();
 		let release = 1.0 + 0.10 * self.variation.release;
 		self.amp_env.set_params(
 			p.get(P_AMP_A) * attack,
@@ -608,6 +618,7 @@ pub struct PolySynth {
 	sample_rate: f32,
 	voices: Box<[Voice]>,
 	fade_len: u32,
+	retrigger_len: u32,
 	unison: Unison,
 	keys: [Key; 128],
 	note_counter: u64,
@@ -648,6 +659,7 @@ impl PolySynth {
 			sample_rate: 48_000.0,
 			voices: vec![Voice::default(); VOICES + SPARES].into_boxed_slice(),
 			fade_len: 144,
+			retrigger_len: 48,
 			unison: Unison::new(&params),
 			keys: [Key::default(); 128],
 			note_counter: 0,
@@ -811,6 +823,19 @@ impl PolySynth {
 				v.variation = touch;
 				v.set_envelopes(&self.params);
 			}
+
+			let level = v.amp_env.level();
+			let fast_rise =
+				level < 1.0 && self.params.get(P_AMP_A) * touch.attack_scale() < RETRIGGER_MS;
+			let velocity_step = velocity != v.velocity && self.params.get(P_VEL_SENS) > 0.0;
+			if !v.slot.active || level == 0.0 {
+				v.retrigger_left = 0;
+			} else if v.slot.note == pitch && (fast_rise || velocity_step) {
+				// Start from the gain actually heard. Slewing velocity instead
+				// would carry a loud strike into the next quiet pluck.
+				v.retrigger_from = v.last_gain;
+				v.retrigger_left = self.retrigger_len;
+			}
 			v.velocity = velocity;
 			v.amp_env.gate_on();
 			v.filter_env.gate_on();
@@ -930,8 +955,9 @@ impl PolySynth {
 		let env_amount = p.get(P_ENV_AMOUNT);
 		let key_track = p.get(P_KEY_TRACK) * 0.01;
 		let vel_sens = p.get(P_VEL_SENS) * 0.01;
+		let retrigger_step = 1.0 / self.retrigger_len as f32;
 		let rate = (400.0 / sr).min(1.0);
-		// Avoid level steps on a legato transition or a polyphonic retrigger.
+		// Smooth velocity during legato and strike variation on retriggers.
 		let slew = |value: &mut f32, target: f32| {
 			if *value != target {
 				*value += (target - *value) * rate;
@@ -974,7 +1000,8 @@ impl PolySynth {
 				slew(&mut v.velocity, v.target_velocity);
 				slew(&mut v.strength, v.variation.strength);
 				let vel_scale = 1.0 - vel_sens * (1.0 - v.velocity);
-				let amp_scale = vel_scale * vel_scale * VOICE_GAIN * (1.0 + 0.08 * v.strength);
+				let touch_gain = 1.0 + 0.08 * v.strength;
+				let amp_scale = vel_scale * vel_scale * VOICE_GAIN * touch_gain;
 				let fenv = v.filter_env.tick();
 				let aenv = v.amp_env.tick();
 				// A 1 ms pitch transient needs audio-rate tuning. Keep the
@@ -1046,6 +1073,16 @@ impl PolySynth {
 				}
 				let [yl, yr] = v.filter.process(mode, slope_24, [l, r]);
 				let mut g = aenv * amp_scale;
+				if v.retrigger_left > 0 {
+					// Smoothstep to the live gain. The ADSR runs unchanged, even if
+					// the key is released after just one sample. Bound the blend
+					// by its level so it can't outlast a short release.
+					v.retrigger_left -= 1;
+					let t = v.retrigger_left as f32 * retrigger_step;
+					g += (v.retrigger_from - g) * (t * t * (3.0 - 2.0 * t));
+					g = g.min(aenv * VOICE_GAIN * touch_gain);
+				}
+				v.last_gain = g;
 				if fading {
 					g *= v.fade_left as f32 / self.fade_len as f32;
 					v.fade_left -= 1;
@@ -1086,6 +1123,7 @@ impl Processor for PolySynth {
 	fn prepare(&mut self, sample_rate: f32, _max_block: usize) {
 		self.sample_rate = sample_rate.max(32.0);
 		self.fade_len = (self.sample_rate * 0.003).round().max(1.0) as u32;
+		self.retrigger_len = (self.sample_rate * 0.001 * RETRIGGER_MS).round().max(1.0) as u32;
 		for v in &mut self.voices {
 			v.filter.prepare(self.sample_rate);
 		}
@@ -1168,6 +1206,7 @@ impl Processor for PolySynth {
 		for v in &mut self.voices {
 			v.slot = VoiceSlot::default();
 			v.fade_left = 0;
+			v.retrigger_left = 0;
 			v.amp_env.reset();
 			v.filter_env.reset();
 			v.pitch_env.reset();
@@ -1533,12 +1572,16 @@ mod tests {
 		assert_eq!(x, render_note(&mut a, 69, 48_000));
 	}
 
-	fn on(pitch: u8) -> MidiEvent {
+	fn strike(pitch: u8, velocity: f32) -> MidiEvent {
 		MidiEvent::NoteOn {
 			offset: 0,
 			pitch,
-			velocity: 1.0,
+			velocity,
 		}
+	}
+
+	fn on(pitch: u8) -> MidiEvent {
+		strike(pitch, 1.0)
 	}
 
 	fn off(pitch: u8) -> MidiEvent {
@@ -1566,6 +1609,121 @@ mod tests {
 		}
 		assert!(l.iter().chain(&r).all(|x| x.is_finite()));
 		(l, r)
+	}
+
+	fn preset(name: &str) -> PolySynth {
+		let patch = crate::factory_presets(INFO.id)
+			.iter()
+			.find(|p| p.name == name)
+			.unwrap();
+		synth_with(patch.params)
+	}
+
+	#[test]
+	fn zero_attack_repeats_are_continuous_on_the_beat_and_during_release() {
+		for (interval, gap) in [(12_000, 0), (6000, 480)] {
+			let mut s = preset("Rolling Sub");
+			render_note(&mut s, 36, interval - gap - 1);
+			// The second case straddles the host block boundary during the blend.
+			let (x, _) = play(
+				&mut s,
+				gap + 97,
+				&[off(36).with_offset(1), on(36).with_offset((gap + 1) as u32)],
+			);
+			assert_eq!(s.voices[0].slot.elapsed, 96);
+			let jump = (x[gap + 1] - x[gap]).abs();
+			assert!(jump < 0.001, "jump {jump} after {interval} samples");
+			assert!(x[gap..].windows(2).all(|w| (w[1] - w[0]).abs() < 0.025));
+			assert!(x[gap..].iter().any(|x| x.abs() > 0.1));
+		}
+	}
+
+	#[test]
+	fn velocity_retriggers_settle_at_the_new_level_within_one_ms() {
+		for (from, to) in [(1.0, 0.75), (0.5, 1.0), (1.0, 0.5)] {
+			let mut s = preset("Sub Bass");
+			let (before, _) = play(&mut s, 12_000, &[strike(36, from)]);
+			let (after, _) = play(&mut s, 96, &[off(36), strike(36, to)]);
+			assert!((after[0] - before[11_999]).abs() < 0.003);
+			assert!(after.windows(2).all(|w| (w[1] - w[0]).abs() < 0.006));
+
+			// Sub Bass sustains at full level with no envelope modulation.
+			s.reset();
+			play(&mut s, 12_000, &[strike(36, to)]);
+			let reference = play(&mut s, 96, &[]).0;
+			assert_eq!(&after[47..], &reference[47..]);
+		}
+
+		// A fading loud note must not boost the attack of a very soft repeat.
+		let mut s = preset("Rolling Sub");
+		s.set_param(P_VEL_SENS, 100.0);
+		render_note(&mut s, 36, 12_000);
+		let (soft, _) = play(&mut s, 240, &[off(36), strike(36, 0.01)]);
+		assert!(soft.iter().all(|x| x.abs() < 0.001));
+	}
+
+	#[test]
+	fn rapid_retriggers_keep_the_full_release_of_a_one_sample_gate() {
+		let mut s = preset("Rolling Sub");
+		let mut x = render_note(&mut s, 36, 12_000);
+		for velocity in [1.0, 0.75, 1.0] {
+			x.extend(play(&mut s, 1, &[off(36), strike(36, velocity)]).0);
+			assert_eq!(s.voices[0].amp_env.level(), 1.0);
+		}
+		// Automation during the fade must reach the live ADSR immediately.
+		s.set_param(P_AMP_R, 100.0);
+		x.extend(play(&mut s, 64, &[off(36)]).0);
+		assert!(x[11_999..].windows(2).all(|w| (w[1] - w[0]).abs() < 0.025));
+		let expected = 0.001_f32.powf(64.0 / 4800.0);
+		assert!((s.voices[0].last_gain - expected * VOICE_GAIN).abs() < 1e-5);
+		assert!(x[12_048..].iter().any(|x| x.abs() > 0.2));
+
+		// The shortest release falls by 60 dB during the blend.
+		// Check the entire transient and its end against a normal key release.
+		let mut s = preset("Sub Bass");
+		s.set_param(P_AMP_R, 1.0);
+		s.set_param(P_VEL_SENS, 100.0);
+		let mut release = |velocity| {
+			s.reset();
+			let before = render_note(&mut s, 36, 12_000);
+			let mut x = vec![before[11_999]];
+			x.extend(
+				play(
+					&mut s,
+					128,
+					&[off(36), strike(36, velocity), off(36).with_offset(1)],
+				)
+				.0,
+			);
+			assert!(x[70..].iter().all(|&x| x == 0.0));
+			x.windows(2)
+				.map(|w| (w[1] - w[0]).abs())
+				.fold(0.0_f32, f32::max)
+		};
+		assert!(release(0.01) <= release(1.0) * 1.05);
+	}
+
+	#[test]
+	fn fresh_attacks_and_slow_repeats_bypass_the_gain_blend() {
+		let mut s = preset("Rolling Sub");
+		for (sr, ramp) in [(44_100.0, 44), (96_000.0, 96)] {
+			s.prepare(sr, 512);
+			let first = render_note(&mut s, 36, 1);
+			assert_ne!(first[0], 0.0);
+			assert_eq!(s.voices[0].last_gain, VOICE_GAIN);
+			play(&mut s, 4800, &[]);
+			play(&mut s, 1, &[off(36), on(36)]);
+			assert_eq!(s.voices[0].retrigger_left, ramp - 1);
+			s.reset();
+			assert_eq!(render_note(&mut s, 36, 1), first);
+			play(&mut s, 4800, &[]);
+			s.set_param(P_AMP_A, 2.0);
+			play(&mut s, 1, &[off(36), on(36)]);
+			let v = &s.voices[0];
+			assert_eq!(v.retrigger_left, 0);
+			assert_eq!(v.last_gain, v.amp_env.level() * VOICE_GAIN);
+			s.set_param(P_AMP_A, 0.0);
+		}
 	}
 
 	#[test]

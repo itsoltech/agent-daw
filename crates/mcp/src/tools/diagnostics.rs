@@ -90,7 +90,7 @@ fn invalid(message: impl Into<String>) -> McpError {
 	McpError::Invalid(message.into())
 }
 
-fn options(
+pub(super) fn options(
 	input: &AnalysisInput,
 	start: Option<f64>,
 	end: Option<f64>,
@@ -153,7 +153,7 @@ fn render(
 	)
 }
 
-async fn blocking(
+pub(super) async fn blocking(
 	f: impl FnOnce() -> Result<Value, McpError> + Send + 'static,
 ) -> Result<Value, McpError> {
 	tokio::task::spawn_blocking(f)

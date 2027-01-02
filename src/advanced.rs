@@ -64,6 +64,7 @@ fn available(name: &str) -> bool {
             | "analyze_alignment"
             | "analyze_distortion"
             | "locate_peaks"
+            | "review_production"
             | "locate_words"
             | "edit_breaths"
             | "map_stress"
@@ -208,6 +209,7 @@ pub async fn run(ctx: &mut Context, argv: &[String]) -> Result<Value> {
             | "analyze_alignment"
             | "analyze_distortion"
             | "locate_peaks"
+            | "review_production"
     );
     if renders_project {
         crate::export::validate(ctx)?;

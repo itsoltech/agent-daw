@@ -145,6 +145,7 @@ pub(super) fn action(name: &str) -> &'static str {
 		"render" => tr("Render mix"),
 		"export_stems" => tr("Export stems"),
 		"analyze_mix" => tr("Analyze mix"),
+		"review_production" => tr("Review production"),
 		"analyze_track" => tr("Analyze track"),
 		"analyze_alignment" => tr("Check track alignment"),
 		"analyze_distortion" => tr("Analyze distortion"),
@@ -206,7 +207,9 @@ fn detail(name: &str, args: &str) -> Option<String> {
 		cadenza_dsp::device_info(spec.get("device")?.as_str()?).map(|d| d.name.to_owned())
 	};
 	match name {
-		name if listen::is_listen(name) => super::details::listen_range(&v),
+		name if name == "review_production" || listen::is_listen(name) => {
+			super::details::listen_range(&v)
+		}
 		"create_track" => text("name").or_else(|| device(v.get("instrument")?)),
 		"update_track" | "add_marker" | "new_project" | "load_preset" | "save_preset"
 		| "export_stems" | "print_mix" => text("name"),
@@ -307,8 +310,9 @@ mod tests {
 	}
 
 	#[test]
-	fn listening_uses_the_musical_range_and_never_raw_identifiers() {
+	fn listening_and_review_use_the_musical_range_and_never_raw_identifiers() {
 		for (tool, action) in [
+			("review_production", "Review production"),
 			("listen_to_mix", "Listen to mix"),
 			("listen_to_track", "Listen to track"),
 			("listen_to_clip", "Listen to clip"),
@@ -411,6 +415,10 @@ mod tests {
 		set_thread(Some(Language::German));
 		assert!(headline("set_tempo", r#"{"bpm":96.5}"#).ends_with(" 96,5 BPM"));
 		assert!(headline("add_notes", r#"{"notes":[{},{}]}"#).ends_with(" 2 Noten"));
+		assert_eq!(
+			headline("review_production", r#"{"start_beat":0.5,"end_beat":8}"#),
+			"Produktion prüfen 0,5–8 Schläge"
+		);
 		assert_eq!(
 			headline("knowledge_search", r#"{"query":"","kind":"guide"}"#),
 			"Wissensdatenbank durchsuchen Anleitung"

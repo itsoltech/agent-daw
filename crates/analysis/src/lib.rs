@@ -26,6 +26,7 @@ pub mod roles;
 pub mod short;
 pub mod spectrum;
 pub mod targets;
+pub mod translation;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

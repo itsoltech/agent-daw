@@ -20,6 +20,7 @@ pub mod playback;
 pub mod portable;
 pub mod presets;
 pub mod print;
+pub mod production;
 pub mod project;
 pub mod render;
 pub mod samples;

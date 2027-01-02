@@ -22,6 +22,7 @@ Music production knowledge (offline, no project required)
 Production tools
   tools NAME shows the JSON schema. Pass JSON as one argument to tool NAME.
   tool analyze_alignment '{"reference_track_id":"@t1","track_id":"@t2"}'
+  tool review_production '{"bars_per_section":8}'   tools review_production
   tool locate_peaks '{"max_events":4}'              tools analyze_distortion
   tool analyze_harmony '{"clip_id":"@c1","key":"C major"}'
   tools locate_words                                tools edit_breaths

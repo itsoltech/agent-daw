@@ -138,6 +138,7 @@ pub async fn execute(home: &Path, r: &Request, position: &mut (u64, u64)) -> Res
     let sub = args.get(1).map_or("", String::as_str);
     let knowledge_lookup = cmd == "tool" && matches!(sub, "knowledge_search" | "knowledge_get");
     let device_lookup = cmd == "tool" && matches!(sub, "list_devices" | "get_device_info");
+    let review = cmd == "tool" && sub == "review_production";
     let delivery = cmd == "tool" && matches!(sub, "analyze_album" | "preview_codec");
     let mut conn = connect(home)?;
     // Take the writer slot BEFORE reading a revision to edit. Pure queries can
@@ -146,6 +147,7 @@ pub async fn execute(home: &Path, r: &Request, position: &mut (u64, u64)) -> Res
         && (matches!(cmd, "snapshot" | "diff" | "history" | "tools")
             || knowledge_lookup
             || device_lookup
+            || review
             || (cmd == "humanize" && matches!(sub, "preview" | "compare" | "profiles"))
             || (cmd == "project" && sub == "list"));
     let tx = conn.transaction_with_behavior(if reader {
@@ -224,11 +226,11 @@ pub async fn execute(home: &Path, r: &Request, position: &mut (u64, u64)) -> Res
     };
     ctx.refresh();
     let old_key = ctx.session.change_key();
-    if reader && cmd == "humanize" && sub == "compare" {
-        // Rendering three takes may take minutes. Release the read lock now
-        // that we have an isolated snapshot. Apply checks its epoch and revision.
+    if reader && (review || (cmd == "humanize" && sub == "compare")) {
+        // Keep the isolated snapshot's epoch and revision. Let other clients
+        // commit while the offline render is running.
         tx.commit()?;
-        let data = crate::humanize::run(&mut ctx, args).await?;
+        let data = crate::dispatch(&mut ctx, args).await?;
         return Ok(json!({
             "ok":true, "epoch":head.epoch, "rev":head.rev, "changed":false, "data":data
         }));

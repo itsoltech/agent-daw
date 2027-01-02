@@ -28,6 +28,7 @@ fn tool_definitions_cover_the_router_sorted_with_object_schemas() {
 		"analyze_alignment",
 		"analyze_distortion",
 		"locate_peaks",
+		"review_production",
 		"locate_words",
 		"edit_breaths",
 		"map_stress",

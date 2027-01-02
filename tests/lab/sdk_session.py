@@ -67,6 +67,9 @@ async def production(client, folder):
           and aligned["data"]["inverted"] is True, aligned)
     peaks = await tool("locate_peaks", max_events=2)
     check(len(peaks["data"]["events"]) == 2 and peaks["rev"] == aligned["rev"], peaks)
+    review = await tool("review_production", end_beat=2)
+    check(not review["changed"] and review["rev"] == peaks["rev"]
+          and review["data"]["frames"] == 48000 and len(review["data"]["sections"]) == 1, review)
     printed = await tool("print_mix", output_dir="prints", start_beat=0, end_beat=2)
     check(printed["changed"] and printed["data"]["frames"] == 48000
           and printed["data"]["muted"], printed)
@@ -88,7 +91,7 @@ async def run(folder):
         await command(c, "project", "new", "Łódź łyżwiarzy", "--tempo", 100)
         engine = (await command(c, "tools"))["data"]
         check({"add_notes", "knowledge_search", "knowledge_get", "analyze_alignment",
-               "analyze_distortion", "locate_peaks", "locate_words", "edit_breaths",
+               "analyze_distortion", "locate_peaks", "review_production", "locate_words", "edit_breaths",
                "map_stress", "analyze_harmony", "print_mix", "analyze_album",
                "preview_codec", "set_modulators"} <= set(engine)
               and "render" not in engine, engine)

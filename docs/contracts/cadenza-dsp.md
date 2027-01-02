@@ -79,8 +79,13 @@ At 100%, gain varies by up to 8%, attack by 18% and release by 10% for both
 envelopes. The oscillator mix moves by at most two percentage points and stays
 fixed at either extreme. Cutoff moves by up to 1.5 semitones (0.06 for Comb).
 Pitch, MIDI timing and input velocity stay intact. Reset restarts the counters.
-With Variation enabled it also restarts the noise sequence. Zero preserves the
-legacy sound. Selected electronic presets opt in.
+With Variation enabled it also restarts the noise sequence. Zero disables variation.
+Selected electronic presets opt in.
+
+When the same key reuses a sounding voice, a fast attack or a velocity change
+can cause an abrupt gain step. Poly Synth smooths the transition over 1 ms
+from the actual preceding gain, bounded by the running envelope. Fresh
+attacks, legato and MIDI positions retain their existing timing.
 
 With `glide` above zero, connected mono notes slide from the current pitch,
 including when a new note interrupts a slide. A repeated key gets a fresh
@@ -175,11 +180,18 @@ transpose, polyphony 1..64) and `drum_sampler` (16 GM pads `instruments::drum_sa
 one-shot, choke groups, per-zone AD envelope, 8 extra stereo outputs = `Zone::output` 1..=8).
 Shared playback in `instruments::sample_voice` (per-zone frame positions precomputed in
 `set_zones`; forward/ping-pong loops with an equal-gain seam crossfade; reverse; round-robin and
-velocity layers; stolen/choked voices fade 4-5 ms in spare slots), `util::interp` (cubic
-Hermite up to 1.25x, table windowed-sinc with cutoff 1/ratio above), `util::pitch` (YIN
+velocity layers; stolen/choked voices fade 4-5 ms in spare slots), `util::interp`
+(polyphase Blackman-windowed sinc with phase and cutoff interpolation,
+shared kernels for stereo and exact integer reads at native speed), `util::pitch` (YIN
 `detect_pitch`). `uses_samples(id)`; factory presets carry `FactoryZone`s naming files of the
 factory sample folder (`factory_samples::*`); `FactoryZone` builders `vel(low, high)`, `rr(group)`,
 `tune`, `attack`, `reversed`.
+
+Both sampler constructors warm `SincTable::global` off the audio thread.
+The anti-alias cutoff tracks playback ratios up to 8× and remains at that
+limit for faster reads. At mild transpositions the FIR costs more CPU than
+the previous cubic path. Ratios above 1.25× used to evaluate a separate
+windowed-sinc kernel for every sample of each channel.
 
 Both samplers call `sample_voice::select_zones` with the incoming pitch and velocity.
 It selects every playable match in group zero and one playable match in map order

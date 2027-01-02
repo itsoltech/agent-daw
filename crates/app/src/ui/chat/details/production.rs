@@ -1,7 +1,7 @@
 //! Production reports from the call snapshot. Keep paths, identifiers,
 //! transcripts and free-form diagnostic text in the technical disclosure.
 use super::{Card, listen, num};
-use crate::i18n::{tr, trf};
+use crate::i18n::{tr, trf, trn};
 use cadenza_theory::{Chord, Scale, parse_roman};
 use serde_json::Value;
 
@@ -10,6 +10,7 @@ pub(super) fn fill(c: &mut Card, name: &str, a: &Value, r: &Value) -> bool {
 		"analyze_alignment" => alignment(c, a, r),
 		"analyze_distortion" => distortion(c, a, r),
 		"locate_peaks" => peaks(c, a, r),
+		"review_production" => review(c, a, r),
 		"locate_words" => words(c, a, r),
 		"edit_breaths" => breaths(c, a, r),
 		"map_stress" => stress(c, a, r),
@@ -31,11 +32,12 @@ fn rows(v: &Value) -> &[Value] {
 
 // Oversized chat results retain exact array lengths, but omit the items.
 fn count(v: &Value, key: &str) -> Option<u64> {
-	if v["truncated"] == true {
-		v[format!("{key}_count")].as_u64()
-	} else {
-		v[key].as_array().map(|items| items.len() as u64)
+	if v["truncated"] == true
+		&& let Some(n) = v[format!("{key}_count")].as_u64()
+	{
+		return Some(n);
 	}
+	v[key].as_array().map(|items| items.len() as u64)
 }
 
 fn metric(c: &mut Card, label: &str, v: &Value, unit: &str) {
@@ -152,6 +154,84 @@ fn peaks(c: &mut Card, a: &Value, r: &Value) {
 	}
 	c.number(tr("Threshold"), &a["threshold_dbfs"], " dBFS");
 	range(c, a, r);
+}
+
+fn review(c: &mut Card, a: &Value, r: &Value) {
+	metric(c, tr("Loudness"), &r["master"]["lufs_integrated"], " LUFS");
+	metric(c, tr("True peak"), &r["master"]["true_peak_db"], " dBTP");
+	if let Some(n) = count(r, "sections") {
+		c.stat(tr("Sections"), n);
+	}
+	range(c, a, r);
+	if let Some(rate) = r["sample_rate"].as_f64().filter(|&hz| hz > 0.)
+		&& let Some(frames) = r["frames"].as_u64()
+	{
+		c.field(tr("Duration"), format!("{} s", num(frames as f64 / rate)));
+	}
+	let sections = rows(&r["sections"]);
+	if sections.len() > 1 {
+		let mut levels = sections.iter().filter_map(|s| {
+			let span = listen::range(s)?;
+			Some(format!("{span} · {} LUFS", num(s["lufs"].as_f64()?)))
+		});
+		let mut preview: Vec<_> = levels.by_ref().take(4).collect();
+		if levels.next().is_some() {
+			preview.push("…".into());
+		}
+		c.parts(tr("Section loudness"), preview);
+	}
+	if let Some(n) = count(r, "checks") {
+		c.field(tr("Checks"), n);
+	}
+
+	// A loss that stands out in one passage may be small across the whole mix.
+	let t = &r["translation"];
+	for (label, overall, kind) in [
+		(tr("Mono loss"), "broadband_mono_loss_db", "mono_loss_db"),
+		(
+			tr("Bass loss in mono"),
+			"bass_mono_loss_db",
+			"bass_mono_loss_db",
+		),
+		(
+			tr("Phone simulation loss"),
+			"phone_loss_db",
+			"phone_loss_db",
+		),
+	] {
+		let passage = rows(&r["checks"])
+			.iter()
+			.filter(|check| check["kind"] == kind)
+			.find_map(|check| Some((listen::range(check)?, check["value"].as_f64()?)));
+		if let Some((span, db)) = passage {
+			let mut values = Vec::new();
+			if let Some(master) = t[overall].as_f64() {
+				values.push(format!("{} · {} dB", tr("Master"), num(master)));
+			}
+			values.push(format!("{span} · {} dB", num(db)));
+			c.parts(label, values);
+		} else {
+			c.number(label, &t[overall], " dB");
+		}
+	}
+	c.number(tr("Bass correlation"), &t["bass_correlation"], "");
+
+	// A limited MIDI scan can still include its full list of returned findings.
+	let midi = &r["arrangement"];
+	let mut analyzed = Vec::new();
+	if let Some(n) = midi["tracks_analyzed"].as_u64() {
+		analyzed.push(trn("{n} track", "{n} tracks", n));
+	}
+	if let Some(n) = midi["notes_analyzed"].as_u64() {
+		analyzed.push(trn("{n} note", "{n} notes", n));
+	}
+	if midi["truncated"] == true {
+		analyzed.push(tr("Partial results").into());
+	}
+	c.parts(tr("MIDI analyzed"), analyzed);
+	if let Some(n) = count(midi, "findings") {
+		c.field(tr("MIDI findings"), n);
+	}
 }
 
 fn words(c: &mut Card, a: &Value, r: &Value) {
@@ -447,6 +527,7 @@ mod tests {
 			"analyze_alignment",
 			"analyze_distortion",
 			"locate_peaks",
+			"review_production",
 			"locate_words",
 			"edit_breaths",
 			"map_stress",
@@ -554,6 +635,142 @@ mod tests {
 		);
 		assert_eq!(compact.stats, [("Events".into(), "23".into())]);
 		assert!(compact.fields.is_empty());
+	}
+
+	#[test]
+	fn production_review_distinguishes_the_master_from_flagged_passages() {
+		let c = report(
+			"review_production",
+			json!({"start_beat":0, "end_beat":32}),
+			json!({
+				"start_beat":4, "end_beat":20, "frames":384000, "sample_rate":48000,
+				"master":{"lufs_integrated":-15.5, "true_peak_db":-1.1},
+				"sections":[
+					{"name":"private", "start_beat":4, "end_beat":12, "lufs":-18},
+					{"name":"private", "start_beat":12, "end_beat":20, "lufs":-14.2}
+				],
+				"translation":{"broadband_mono_loss_db":0.1, "bass_mono_loss_db":2,
+					"bass_correlation":-0.25, "phone_loss_db":4.5},
+				"checks":[
+					{"kind":"bass_mono_loss_db", "start_beat":12, "end_beat":20, "value":4.2,
+						"suggestion":"private"},
+					{"kind":"private", "value":123}
+				],
+				"arrangement":{"truncated":true, "tracks_analyzed":1, "notes_analyzed":22,
+					"findings":[{"kind":"exact_phrase_repeat", "track_id":"private"}]},
+				"warnings":["private"]
+			}),
+		);
+		assert_eq!(
+			c.stats,
+			[
+				("Loudness".into(), "-15.5 LUFS".into()),
+				("True peak".into(), "-1.1 dBTP".into()),
+				("Sections".into(), "2".into())
+			]
+		);
+		assert_eq!(field(&c, "Range"), ["4–20 beats"]);
+		assert_eq!(field(&c, "Duration"), ["8 s"]);
+		assert_eq!(
+			field(&c, "Section loudness"),
+			["4–12 beats · -18 LUFS", "12–20 beats · -14.2 LUFS"]
+		);
+		assert_eq!(field(&c, "Checks"), ["2"]);
+		assert_eq!(field(&c, "Mono loss"), ["0.1 dB"]);
+		assert_eq!(
+			field(&c, "Bass loss in mono"),
+			["Master · 2 dB", "12–20 beats · 4.2 dB"]
+		);
+		assert_eq!(field(&c, "Bass correlation"), ["-0.25"]);
+		assert_eq!(field(&c, "Phone simulation loss"), ["4.5 dB"]);
+		assert_eq!(
+			field(&c, "MIDI analyzed"),
+			["1 track", "22 notes", "Partial results"]
+		);
+		assert_eq!(field(&c, "MIDI findings"), ["1"]);
+		assert_eq!(field(&c, "Warnings"), ["1"]);
+	}
+
+	#[test]
+	fn production_review_omits_unavailable_measurements_and_keeps_compact_counts() {
+		let silent = report(
+			"review_production",
+			Value::Null,
+			json!({
+				"master":{"lufs_integrated":null, "true_peak_db":null},
+				"sample_rate":0, "frames":0, "sections":[{"lufs":null},{"lufs":null}],
+				"translation":{"broadband_mono_loss_db":null,"bass_correlation":null},
+				"checks":[],
+			}),
+		);
+		assert_eq!(silent.stats, [("Sections".into(), "2".into())]);
+		assert_eq!(silent.fields, [("Checks".into(), vec!["0".into()])]);
+
+		let compact = report(
+			"review_production",
+			Value::Null,
+			json!({
+				"truncated":true, "checks_count":3, "sections_count":16,
+				"translation":{"bass_mono_loss_db":0},
+				"arrangement":{"truncated":true, "tracks_analyzed":12,
+					"notes_analyzed":128, "findings_count":5}
+			}),
+		);
+		assert_eq!(compact.stats, [("Sections".into(), "16".into())]);
+		assert_eq!(field(&compact, "Checks"), ["3"]);
+		assert!(field(&compact, "Section loudness").is_empty());
+		assert_eq!(field(&compact, "Bass loss in mono"), ["0 dB"]);
+		assert_eq!(field(&compact, "MIDI findings"), ["5"]);
+	}
+
+	#[test]
+	fn production_review_fits_the_drawer_and_keeps_raw_details_collapsed() {
+		use egui_kittest::{Harness, kittest::Queryable};
+		let result = json!({
+			"start_beat":0, "end_beat":24,
+			"master":{"lufs_integrated":-14.2, "true_peak_db":-0.8},
+			"sections":(0..6).map(|i|json!({
+				"start_beat":i*4, "end_beat":(i+1)*4, "lufs":-20+i
+			})).collect::<Vec<_>>(),
+			"checks":[], "arrangement":{"notes_analyzed":1, "tracks_analyzed":1,
+				"findings":[], "truncated":false}, "interpretation":"private"
+		})
+		.to_string();
+		let mut h = Harness::builder()
+			.with_size(egui::vec2(320., 600.))
+			.build_ui(|ui| {
+				if crate::theme::needs_apply(ui.ctx()) {
+					crate::theme::apply(ui.ctx());
+					ui.ctx().request_discard("fonts");
+					return;
+				}
+				Call {
+					name: "review_production",
+					args: "{}",
+					targets: &[],
+					ok: Some(true),
+					summary: "",
+					result: Some(&result),
+				}
+				.show(ui, None);
+			});
+		h.run_steps(3);
+		for text in [
+			"0–24 beats",
+			"-14.2 LUFS",
+			"0–4 beats · -20 LUFS",
+			"…",
+			"1 note",
+			"Technical details",
+		] {
+			let rect = h.get_by_label(text).rect();
+			assert!(
+				rect.right() <= 320. && rect.bottom() <= 600.,
+				"{text}: {rect:?}"
+			);
+		}
+		assert!(h.query_by_label_contains("private").is_none());
+		assert!(h.query_by_label("Partial results").is_none());
 	}
 
 	#[test]

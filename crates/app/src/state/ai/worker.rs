@@ -339,7 +339,12 @@ fn result_fields(value: &Value, keep_lists: bool) -> Value {
 				Value::Object(_) if key == "report" => {
 					out[key] = result_fields(field, keep_lists);
 				}
-				Value::Object(_) if matches!(key.as_str(), "master" | "file" | "targets") => {
+				Value::Object(_)
+					if matches!(
+						key.as_str(),
+						"master" | "file" | "targets" | "translation" | "arrangement"
+					) =>
+				{
 					out[key] = if small(field) {
 						field.clone()
 					} else {
