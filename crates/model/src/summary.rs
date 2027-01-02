@@ -75,6 +75,8 @@ pub struct TrackSummary {
 	pub instrument: Option<DeviceSummary>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub arpeggiator: Option<crate::Arpeggiator>,
+	#[serde(skip_serializing_if = "crate::project::velocity_fixed")]
+	pub velocity_variation: u8,
 	pub inserts: Vec<DeviceSummary>,
 	pub volume_db: f32,
 	pub pan: f32,
@@ -260,6 +262,7 @@ impl Project {
 			color: track.color.clone(),
 			instrument: track.instrument.as_ref().map(device_summary),
 			arpeggiator: track.arpeggiator.as_deref().cloned(),
+			velocity_variation: track.velocity_variation,
 			inserts: inserts.iter().map(device_summary).collect(),
 			volume_db: *volume_db,
 			pan: *pan,

@@ -4,8 +4,8 @@
 
 use cadenza_core::{BarInfo, Meter, PPQ, Tick};
 
-use super::{Clock, Edit, Profile, Settings, draw, mix, visibility_boundaries};
-use crate::{Clip, Device, Note, Project};
+use super::{Clock, Edit, Profile, Settings, draw, mix, refine, visibility_boundaries};
+use crate::{Clip, Note, Project};
 
 // A recurring subdivision motif, a different inflection on each of four bars,
 // and a little variation on the repeat. The third bar pushes into the last
@@ -123,6 +123,20 @@ fn group_end(notes: &[Note], clip: &Clip, edge: i64, roll: bool, clock: &Clock) 
 	if end >= 3 { end } else { simultaneous }
 }
 
+// Reserve a tick between successive attacks in a protected roll. Work back
+// from the rightmost limit so a fixed finger or expression gate cannot be
+// overtaken. Simultaneous fingers share their slot.
+fn reserve_roll(edits: &mut [Edit], mut ceiling: i64) {
+	for attack in edits.chunk_by_mut(|a, b| a.start == b.start).rev() {
+		let mut latest = ceiling;
+		for e in attack {
+			e.max_start = e.max_start.min(ceiling);
+			latest = latest.min(if e.selected { e.max_start } else { e.start });
+		}
+		ceiling = latest - 1;
+	}
+}
+
 // A GM key on a bass or keyboard track is not evidence of a kick. Only use
 // drum instruments and active drum layers of a Rack. Inspect the MIDI in the
 // source project, never a preview or a rendered audio file.
@@ -139,7 +153,7 @@ fn kick_map(project: &Project, clip: &Clip) -> Vec<Tick> {
 		}
 		let rack = match device.builtin_id() {
 			Some("drum_machine" | "drum_designer" | "drum_sampler") => false,
-			Some("instrument_rack") if rack_drums_enabled(device) => true,
+			Some("instrument_rack") if super::super::rack_drums_enabled(device) => true,
 			_ => continue,
 		};
 		if track.folder.is_some()
@@ -186,12 +200,6 @@ fn kick_map(project: &Project, clip: &Clip) -> Vec<Tick> {
 	kicks.sort_unstable();
 	kicks.dedup();
 	kicks
-}
-
-fn rack_drums_enabled(d: &Device) -> bool {
-	let on = |key| d.params.get(key).is_some_and(|&x| x >= 0.5);
-	d.params.get("drum_mute").is_some_and(|&x| x < 0.5)
-		&& (on("drum_solo") || !["synth_solo", "ep_solo", "sample_solo"].into_iter().any(on))
 }
 
 // Distances in milliseconds, even across a tempo change.
@@ -454,6 +462,26 @@ pub(super) fn position(
 			}
 		}
 
+		// A roll shares one timing gesture. Use the strongest protection
+		// anywhere in it, including an unselected finger landing on a beat.
+		let mut protection_phase = phase;
+		let mut keep_order = false;
+		if span > 0.0 && (s.anchor > 0.0 || s.preserve > 0.0) {
+			let mut strongest = 0.0;
+			for n in chord {
+				let at = phase + (n.start - first.start).0;
+				let strength = refine::protection(s, bar, at);
+				if strength > strongest {
+					strongest = strength;
+					protection_phase = at;
+				}
+			}
+			keep_order = strongest > 0.0 && s.strum_ms >= 0.0;
+			if keep_order {
+				reserve_roll(&mut edits[i..j], hi);
+			}
+		}
+
 		// Leave played, rolled and swung attacks on their existing groove.
 		let swing = if phase % (PPQ / 2) == PPQ / 4 && span == 0.0 {
 			s.swing * s.amount * (PPQ / 8) as f64
@@ -461,7 +489,12 @@ pub(super) fn position(
 			0.0
 		};
 		let base = clock.shifted_ms(at, swing);
+		let mut attack = first.start;
 		for (n, e) in chord.iter().zip(&mut edits[i..j]) {
+			if keep_order && n.start != attack {
+				lo = lo.max(floor);
+				attack = n.start;
+			}
 			let pitch = n.pitch as usize;
 			if e.selected {
 				let rank = (pitches & ((1u128 << n.pitch) - 1)).count_ones();
@@ -511,6 +544,8 @@ pub(super) fn position(
 							};
 					}
 					let wanted = clock.tick(ms).saturating_sub(clip.start.0);
+					let wanted =
+						refine::protected_start(s, bar, protection_phase, n.start.0, wanted);
 					e.start = wanted.clamp(min, max);
 					e.constrained |= e.start != wanted;
 				}

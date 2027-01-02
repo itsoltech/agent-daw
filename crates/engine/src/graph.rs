@@ -2235,10 +2235,12 @@ impl Graph {
 		tempo: &TempoMap,
 	) -> Option<ScheduleSwap> {
 		let node = *self.resolver.nodes.get(&track)?;
-		if *tempo != self.resolver.tempo || !self.resolver.instruments.contains(&node) {
+		let variation = *self.resolver.instruments.get(&node)?;
+		if *tempo != self.resolver.tempo {
 			return None;
 		}
-		let schedule = MidiSchedule::from_clips(clips, tempo, f64::from(self.sample_rate));
+		let schedule =
+			MidiSchedule::performance(clips, tempo, f64::from(self.sample_rate), variation);
 		let events = Vec::with_capacity(crate::compile::event_capacity(&schedule));
 		Some(ScheduleSwap {
 			load_id: self.load_id,

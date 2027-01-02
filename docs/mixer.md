@@ -83,6 +83,44 @@ oscylatorów, pięciu trybów filtra i obwiedni. Dowiesz się też, jak
 [narysować LFO](electronic.md#rysowane-lfo)
 i [zapisać arpeggio do WAV](electronic.md#resampling-i-eksport).
 
+## Dynamika podczas odtwarzania
+
+Zaznacz ścieżkę instrumentalną. W inspektorze lub po kliknięciu prawym
+przyciskiem nagłówka ścieżki ustaw **Velocity variation** na 25%.
+Porównaj kilka powtórzeń akordu z ustawieniem 0%. Na zamrożonej ścieżce
+najpierw cofnij zamrożenie.
+
+Suwak zmienia siłę uderzeń wysyłaną do instrumentu w czasie odtwarzania
+i renderowania. Działa na wszystkie klipy ścieżki. Nuty, ich pozycje
+i wartości velocity w eksporcie MIDI pozostają bez zmian.
+
+- Zakres to całkowite wartości 0–100%. Domyślne 0% wyłącza efekt. Przy
+  100% odchylenie wynosi do 10 jednostek velocity MIDI w każdą stronę.
+  Ciche nuty zmieniają się mniej. Głosy akordu zachowują wspólny akcent
+  z drobnymi różnicami między dźwiękami. Przy powtórzeniu tej samej pętli
+  usłyszysz ten sam układ akcentów.
+- We wbudowanych zestawach perkusyjnych stopa GM 35/36 zachowuje swoją
+  siłę. Na zwykłej ścieżce basowej te same numery oznaczają dźwięki basu
+  i podlegają zmianom.
+- Przy włączonym **Arp** suwak działa na każdy wygenerowany krok, również
+  podczas gry na żywo. Bezpośrednie wejście MIDI bez arpeggiatora zachowuje
+  siłę, z jaką zagrasz na klawiaturze.
+
+W CLI użyj pierwszego polecenia. Drugie pokazuje tę samą zmianę przez
+narzędzie MCP `update_track` z polami `track_id` i `velocity_variation`.
+
+```sh
+agent-daw track update @t1 --velocity-variation 25
+agent-daw tool update_track '{"track_id":"@t1","velocity_variation":25}'
+```
+
+W samplerze zmiana velocity przy progu dynamiki może uruchomić inne
+nagranie. Aby zachować warstwę, zostaw **Velocity variation** na 0%
+i użyj [Variation w samplerze](#ustawienia-samplera). W [Poly Synth](electronic.md#głosy-obraz-stereo-i-filtr)
+**Variation** różnicuje siłę, barwę, atak i wybrzmienie kolejnych dźwięków
+wewnątrz instrumentu. Jeśli chcesz też przesunąć wejścia lub zmienić tylko
+fragment klipu, zaznacz nuty w piano roll i wybierz [Humanize](humanize.md).
+
 ## Instrumenty akustyczne
 
 W przeglądarce (**F6**) wybierz **Devices → Acoustic**. Znajdziesz tu 34 brzmienia
@@ -153,7 +191,9 @@ jej velocity. Edytor pokazuje wartość w procentach.
   kontrabasie **Bowed Bass** i dętych bez oznaczenia **Staccato**. Przytrzymaj
   klawisz lub pedał. Wybierz [Humanize](humanize.md#profile) obok **Quantize**.
   Na dętych wariant A zaczyna od profilu **Winds**, a na skrzypcach solo
-  i w sekcjach **Chamber** od **Bowing**.
+  i w sekcjach **Chamber** od **Bowing**. Porównaj **Expression** 0% i 40%
+  na jednej długiej nucie. Żeby zmienić dynamikę całej linii, wypróbuj
+  [Phrasing](humanize.md#puls-fraza-i-ekspresja).
 - **Krótkie akcenty** zagraj na osobnej ścieżce. Wybierz **Staccato Violins**
   lub **Staccato Cellos** do rytmicznych smyczków, a **Staccato Horn** lub
   **Staccato Trumpet** do akcentów blachy.
@@ -165,6 +205,9 @@ jej velocity. Edytor pokazuje wartość w procentach.
 - **Kotły** mają dwie warstwy dynamiki, każda z dwoma wykonaniami. Próg
   wynosi 80 w skali MIDI. Zagraj serię krótkich nut MIDI 46 z velocity 50%,
   a ostatnią zaakcentuj przy 80%.
+- **Marimba** zaczyna w **Humanize** od profilu **Percussion**. Na powtarzanych
+  ósemkach posłuchaj, jak po mocnym uderzeniu pałeczki pojawia się krótsza,
+  cichsza odpowiedź. Dla porównania wybierz dla B profil **Keys**.
 
 W otwartym projekcie możesz rozdzielić długie i krótkie nuty wiolonczel na dwie ścieżki.
 

@@ -20,6 +20,7 @@ struct Key {
 }
 
 pub(crate) struct Player {
+	pub variation: crate::velocity::Variation,
 	settings: Arpeggiator,
 	keys: [Key; 128],
 	/// Insertion order matters in As Played mode.
@@ -74,6 +75,7 @@ impl Player {
 	pub fn new(settings: &Arpeggiator, capacity: usize) -> Self {
 		Self {
 			settings: settings.clone(),
+			variation: Default::default(),
 			keys: [Key::default(); 128],
 			pitches: Vec::with_capacity(128),
 			sounding: None,
@@ -229,7 +231,11 @@ impl Player {
 		self.output.push(MidiEvent::NoteOn {
 			offset,
 			pitch,
-			velocity: (key.velocity * (f32::from(velocity) / 100.0)).min(1.0),
+			velocity: self.variation.play(
+				step,
+				pitch,
+				(key.velocity * (f32::from(velocity) / 100.0)).min(1.0),
+			),
 		});
 		self.sounding = Some((source, pitch));
 	}

@@ -8,6 +8,8 @@ use crate::{Clip, Document, Note, NoteBendPoint, NoteValuePoint, Project, Track,
 
 #[path = "pocket_tests.rs"]
 mod pocket_tests;
+#[path = "refine_tests.rs"]
+mod refine_tests;
 
 fn controls() -> Settings {
 	Settings {

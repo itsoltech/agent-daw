@@ -516,6 +516,18 @@ struct HumanizePart {
 	/// Strength, 0 (unchanged) to 1 (full).
 	#[schemars(range(min = 0.0, max = 1.0))]
 	amount: f64,
+	/// Protect starts on the beat.
+	#[schemars(range(min = 0.0, max = 1.0))]
+	anchor: Option<f64>,
+	/// Protect timing already played off the grid.
+	#[schemars(range(min = 0.0, max = 1.0))]
+	preserve: Option<f64>,
+	/// Shape the velocity contour between rests.
+	#[schemars(range(min = 0.0, max = 1.0))]
+	phrase: Option<f64>,
+	/// Add pressure, timbre and pitch curves to eligible held notes. Off by default.
+	#[schemars(range(min = 0.0, max = 1.0))]
+	expression: Option<f64>,
 }
 
 /// Keep an object at the schema root for function-calling providers. The existing
@@ -531,6 +543,19 @@ pub(crate) struct HumanizeRequest {
 	/// Profile strength, 0 (unchanged) to 1 (full).
 	#[schemars(range(min = 0.0, max = 1.0))]
 	amount: Option<f64>,
+	/// Single profile only. Protect starts on the beat.
+	#[schemars(range(min = 0.0, max = 1.0))]
+	anchor: Option<f64>,
+	/// Single profile only. Protect timing already played off the grid.
+	#[schemars(range(min = 0.0, max = 1.0))]
+	preserve: Option<f64>,
+	/// Single profile only. Shape the velocity contour between rests.
+	#[schemars(range(min = 0.0, max = 1.0))]
+	phrase: Option<f64>,
+	/// Single profile only. Add pressure, timbre and pitch curves to eligible held notes.
+	/// Off by default. Notes with written expression keep their curves.
+	#[schemars(range(min = 0.0, max = 1.0))]
+	expression: Option<f64>,
 	/// For several clips, pass one entry per independent part instead of single-clip fields.
 	#[schemars(length(min = 1))]
 	parts: Option<Vec<HumanizePart>>,
@@ -547,6 +572,15 @@ pub(crate) struct HumanizeRequest {
 
 impl HumanizeRequest {
 	pub(crate) fn apply(self, session: &mut Session) -> Result<(), McpError> {
+		if self.profile.is_none()
+			&& [self.anchor, self.preserve, self.phrase, self.expression]
+				.iter()
+				.any(Option::is_some)
+		{
+			return Err(McpError::Invalid(
+				"anchor, preserve, phrase and expression require a profile. For parts, put overrides inside each part.".into(),
+			));
+		}
 		let profile = (self.profile, self.amount);
 		let jitter = (self.timing_beats, self.velocity);
 		let parts = match (self.clip_id, self.parts, profile, jitter) {
@@ -574,6 +608,10 @@ impl HumanizeRequest {
 					clip_id,
 					profile,
 					amount,
+					anchor: self.anchor,
+					preserve: self.preserve,
+					phrase: self.phrase,
+					expression: self.expression,
 				}]
 			}
 			(None, Some(parts), (None, None), (None, None)) if !parts.is_empty() => parts,
@@ -611,10 +649,15 @@ impl HumanizeRequest {
 					track.name
 				)));
 			}
+			let preset = humanize::Settings::preset(part.profile);
 			let settings = humanize::Settings {
 				seed: self.seed,
 				amount: part.amount,
-				..humanize::Settings::preset(part.profile)
+				anchor: part.anchor.unwrap_or(preset.anchor),
+				preserve: part.preserve.unwrap_or(preset.preserve),
+				phrase: part.phrase.unwrap_or(preset.phrase),
+				expression: part.expression.unwrap_or(preset.expression),
+				..preset
 			};
 			let plan = humanize::plan(project, id, &BTreeSet::new(), &settings)
 				.map_err(|message| McpError::Invalid(format!("clip {id}: {message}")))?;

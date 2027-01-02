@@ -2608,10 +2608,13 @@ impl Player {
 		let Some(&node) = resolver.nodes.get(&track) else {
 			return Ok(false);
 		};
-		if *tempo != resolver.tempo || !resolver.instruments.contains(&node) {
+		let Some(&variation) = resolver.instruments.get(&node) else {
+			return Ok(false);
+		};
+		if *tempo != resolver.tempo {
 			return Ok(false);
 		}
-		let schedule = MidiSchedule::from_clips(clips, tempo, resolver.sample_rate);
+		let schedule = MidiSchedule::performance(clips, tempo, resolver.sample_rate, variation);
 		let events = Vec::with_capacity(crate::compile::event_capacity(&schedule));
 		self.control.send_schedule(ScheduleSwap {
 			load_id: self.load_id,

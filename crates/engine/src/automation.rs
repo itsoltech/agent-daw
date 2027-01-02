@@ -130,7 +130,7 @@ pub(crate) struct Resolver {
 	pub modulated: HashSet<(DeviceId, usize)>,
 	pub sends: HashMap<DeviceId, (usize, usize)>,
 	/// Nodes with an instrument source (MIDI schedules).
-	pub instruments: HashSet<usize>,
+	pub instruments: HashMap<usize, crate::velocity::Variation>,
 	/// Per node: the bus nodes it feeds directly (output, sends, extra outputs).
 	pub feeds: Vec<Vec<usize>>,
 	/// Tempo the graph's curves were computed with.

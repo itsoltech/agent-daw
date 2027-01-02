@@ -10,6 +10,9 @@ use serde::{Deserialize, Serialize};
 use crate::{Clip, Command, NotePatch, Project, Track};
 
 mod engine;
+mod expression;
+#[cfg(test)]
+mod expression_link_tests;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -30,10 +33,16 @@ pub enum Profile {
 	PocketKeys,
 	PocketBass,
 	PocketMelody,
+	ClubDrums,
+	SubBass,
+	Pulse,
+	Pads,
+	Lead,
+	Percussion,
 }
 
 impl Profile {
-	pub const ALL: [Self; 15] = [
+	pub const ALL: [Self; 21] = [
 		Self::Natural,
 		Self::BoomBap,
 		Self::Tight,
@@ -49,6 +58,12 @@ impl Profile {
 		Self::PocketKeys,
 		Self::PocketBass,
 		Self::PocketMelody,
+		Self::ClubDrums,
+		Self::SubBass,
+		Self::Pulse,
+		Self::Pads,
+		Self::Lead,
+		Self::Percussion,
 	];
 
 	/// Profiles sharing the same performance at the same song position.
@@ -61,7 +76,7 @@ impl Profile {
 
 	/// Only drum profiles use GM note numbers and the dedicated kick/snare controls.
 	pub fn is_drums(self) -> bool {
-		matches!(self, Self::BoomBap | Self::PocketDrums)
+		matches!(self, Self::BoomBap | Self::PocketDrums | Self::ClubDrums)
 	}
 
 	pub fn id(self) -> &'static str {
@@ -81,6 +96,12 @@ impl Profile {
 			Self::PocketKeys => "pocket_keys",
 			Self::PocketBass => "pocket_bass",
 			Self::PocketMelody => "pocket_melody",
+			Self::ClubDrums => "club_drums",
+			Self::SubBass => "sub_bass",
+			Self::Pulse => "pulse",
+			Self::Pads => "pads",
+			Self::Lead => "lead",
+			Self::Percussion => "percussion",
 		}
 	}
 }
@@ -113,6 +134,18 @@ pub struct Settings {
 	pub snare_ms: f64,
 	pub protect_downbeat: bool,
 	pub group_chords: bool,
+	/// Reduce displacement on the metrical beat without quantizing notes.
+	#[serde(default)]
+	pub anchor: f64,
+	/// Reduce additional displacement on notes already played off the grid.
+	#[serde(default)]
+	pub preserve: f64,
+	/// Shape the dynamic contour between rests.
+	#[serde(default)]
+	pub phrase: f64,
+	/// Add gentle curves to sustained notes without replacing written gestures.
+	#[serde(default)]
+	pub expression: f64,
 }
 
 impl Default for Settings {
@@ -139,9 +172,78 @@ impl Settings {
 			snare_ms: 0.0,
 			protect_downbeat: false,
 			group_chords: true,
+			anchor: 0.0,
+			preserve: 0.0,
+			phrase: 0.0,
+			expression: 0.0,
 		};
 		match profile {
 			Profile::Natural => base,
+			Profile::ClubDrums => Self {
+				timing_ms: 7.0,
+				velocity: 7,
+				length_pct: 0.0,
+				accents: 0.7,
+				snare_ms: 3.0,
+				anchor: 0.42,
+				preserve: 0.8,
+				protect_downbeat: true,
+				group_chords: false,
+				..base
+			},
+			Profile::SubBass => Self {
+				timing_ms: 4.0,
+				velocity: 3,
+				length_pct: 10.0,
+				accents: 0.45,
+				anchor: 0.95,
+				preserve: 0.9,
+				protect_downbeat: true,
+				..base
+			},
+			Profile::Pulse => Self {
+				timing_ms: 5.0,
+				velocity: 6,
+				length_pct: 14.0,
+				accents: 0.65,
+				anchor: 0.65,
+				preserve: 0.75,
+				phrase: 0.22,
+				..base
+			},
+			Profile::Pads => Self {
+				timing_ms: 9.0,
+				velocity: 5,
+				length_pct: 6.0,
+				strum_ms: 15.0,
+				accents: 0.6,
+				anchor: 0.1,
+				preserve: 0.7,
+				phrase: 0.38,
+				..base
+			},
+			Profile::Lead => Self {
+				timing_ms: 8.0,
+				velocity: 5,
+				length_pct: 12.0,
+				accents: 0.7,
+				anchor: 0.24,
+				preserve: 0.68,
+				phrase: 0.5,
+				group_chords: false,
+				..base
+			},
+			Profile::Percussion => Self {
+				timing_ms: 8.0,
+				velocity: 7,
+				length_pct: 8.0,
+				accents: 0.7,
+				anchor: 0.3,
+				preserve: 0.8,
+				phrase: 0.25,
+				group_chords: false,
+				..base
+			},
 			Profile::BoomBap => Self {
 				timing_ms: 3.0,
 				velocity: 5,
@@ -259,6 +361,10 @@ impl Settings {
 	pub fn validate(&self) -> Result<(), String> {
 		for (name, value, min, max) in [
 			("amount", self.amount, 0.0, 1.0),
+			("anchor", self.anchor, 0.0, 1.0),
+			("preserve", self.preserve, 0.0, 1.0),
+			("phrase", self.phrase, 0.0, 1.0),
+			("expression", self.expression, 0.0, 1.0),
 			("timing_ms", self.timing_ms, 0.0, 60.0),
 			("velocity", f64::from(self.velocity), 0.0, 40.0),
 			("bias_ms", self.bias_ms, -80.0, 80.0),
@@ -286,6 +392,7 @@ pub struct Stats {
 	pub rms_velocity: f64,
 	pub max_velocity: f64,
 	pub lengths_changed: usize,
+	pub expression_changed: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -301,6 +408,34 @@ impl Plan {
 			notes: self.patches.clone(),
 		})
 	}
+}
+
+fn rack_drums_enabled(d: &crate::Device) -> bool {
+	let on = |key| d.params.get(key).is_some_and(|&x| x >= 0.5);
+	d.params.get("drum_mute").is_some_and(|&x| x < 0.5)
+		&& (on("drum_solo") || !["synth_solo", "ep_solo", "sample_solo"].into_iter().any(on))
+}
+
+/// Existing expressions and very short notes are filtered per voice in the planner.
+/// A linked pattern must be safe to annotate on all its destinations.
+pub fn can_add_expression(project: &Project, clip: &Clip, profile: Profile) -> bool {
+	expression::supports(profile)
+		&& project
+			.tracks
+			.iter()
+			.filter(|t| {
+				t.clips
+					.iter()
+					.any(|c| c.id == clip.id || (clip.link.is_some() && c.link == clip.link))
+			})
+			.all(|t| {
+				!t.arpeggiator.as_ref().is_some_and(|a| a.enabled)
+					&& t.instrument.as_ref().is_none_or(|d| match d.builtin_id() {
+						Some("drum_machine" | "drum_designer" | "drum_sampler") => false,
+						Some("instrument_rack") => !rack_drums_enabled(d),
+						_ => true,
+					})
+			})
 }
 
 /// A frozen track plays cached audio, even when a linked MIDI copy changes.

@@ -116,8 +116,19 @@ fn expressive_profiles_match_across_cli_and_mcp_without_editing() {
     let profiles = song.cli("humanize profiles");
     let profiles = profiles["data"]["profiles"].as_array().unwrap();
     let mut mcp = Mcp::start(&song);
-    for profile in ["strumming", "winds", "bowing"] {
-        assert!(profiles.iter().any(|entry| entry["profile"] == profile));
+    for profile in [
+        "strumming",
+        "winds",
+        "bowing",
+        "club_drums",
+        "sub_bass",
+        "pulse",
+        "pads",
+        "lead",
+        "percussion",
+    ] {
+        let preset = profiles.iter().find(|p| p["profile"] == profile).unwrap();
+        assert_eq!(preset["expression"], 0.0);
         let cli = song.cli(&format!(
             "humanize preview @c1 --profile {profile} --seed 37"
         ));
@@ -127,7 +138,8 @@ fn expressive_profiles_match_across_cli_and_mcp_without_editing() {
             0,
         );
         assert!(cli["data"]["stats"]["changed"].as_u64().unwrap() > 0);
-        assert_eq!(cli["data"]["changes"], reply["data"]["changes"]);
+        assert_eq!(cli["data"]["stats"]["expression_changed"], 0);
+        assert_eq!(cli["data"], reply["data"]);
     }
     assert_eq!(original, song.notes("@c1"));
 }
@@ -188,6 +200,13 @@ fn cli_help_lists_the_registered_humanize_profiles_without_a_session() {
         profiles.split(',').map(str::trim).collect::<Vec<_>>(),
         names
     );
+    let page = song.cli("humanize profiles --offset 15 --limit 3");
+    assert_eq!(page["data"]["total"], names.len());
+    assert_eq!(page["data"]["next_offset"], 18);
+    assert_eq!(page["data"]["text"], "club_drums, sub_bass, pulse");
+    let end = song.cli("humanize profiles --offset 18 --limit 3");
+    assert!(end["data"]["next_offset"].is_null());
+    assert_eq!(end["data"]["text"], "pads, lead, percussion");
 }
 
 #[test]
@@ -271,7 +290,8 @@ fn legacy_humanize_retains_beat_timing_and_seed_sequence() {
 #[test]
 fn paging_preserves_the_plan_and_a_seed_only_comparison_keeps_all_controls() {
     let song = Song::new();
-    let options = "@c1 --profile guitar --bias-ms -25 --seed 44";
+    let options = "@c1 --profile guitar --bias-ms -25 --seed 44 \
+                   --anchor 0.75 --preserve 0.2 --phrase 0.5 --expression 0.3";
     let all = song.cli(&format!("humanize preview {options}"));
     let page = song.cli(&format!(
         "humanize compare {options} --b-seed 45 --limit 2 --offset 1"
@@ -291,6 +311,157 @@ fn paging_preserves_the_plan_and_a_seed_only_comparison_keeps_all_controls() {
 }
 
 #[test]
+fn track_velocity_variation_is_visible_and_leaves_midi_intact() {
+    let song = Song::new();
+    let before = song.notes("@c1");
+    let track = || song.cli("inspect @t1")["data"].take();
+    let compact = || {
+        song.cli("snapshot --compact")["data"]["text"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert!(track().get("velocity_variation").is_none());
+    assert!(!compact().contains("velocity_variation"));
+
+    let update = song.cli("track update @t1 --velocity-variation 25");
+    assert_eq!(update["changed"], true);
+    assert_eq!(track()["velocity_variation"], 25);
+    assert_eq!(
+        song.cli("snapshot")["data"]["tracks"][0]["velocity_variation"],
+        25
+    );
+    assert!(compact().contains("velocity_variation=25%"));
+    let diff = song.cli("diff --since 1");
+    assert_eq!(
+        diff["data"]["changes"],
+        json!([
+            {"op":"change","ref":"@t1","fields":{"velocity_variation":25}}
+        ])
+    );
+    assert_eq!(song.notes("@c1"), before);
+
+    song.cli("track update @t1 --velocity-variation 0");
+    assert!(track().get("velocity_variation").is_none());
+    song.cli("undo");
+    assert_eq!(track()["velocity_variation"], 25);
+    song.cli("undo");
+    assert!(track().get("velocity_variation").is_none());
+    assert_eq!(song.notes("@c1"), before);
+}
+
+#[test]
+fn timing_protection_keeps_beats_and_nudges_without_quantizing() {
+    let song = Song::new();
+    song.cli(
+        "midi clip add @t1 --start 8 --length 4 --note 60,1,0.2,90 \
+         --note 62,1.26,0.2,80 --note 64,1.5,0.2,92",
+    );
+    let before = song.notes("@c3");
+    let edit = song.cli(
+        "humanize apply @c3 --bias-ms 25 --timing-ms 0 --velocity 0 --length-pct 0 \
+         --accents 0 --anchor 1 --preserve 1 --phrase 0 --expression 0",
+    );
+    assert_eq!(edit["data"]["stats"]["changed"], 1);
+    let after = song.notes("@c3");
+    assert_eq!(after[0], before[0]);
+    assert_eq!(after[1], before[1]);
+    assert_eq!(after[2]["start"], 1.55);
+}
+
+#[test]
+fn cli_and_mcp_compare_support_independent_controls_and_explicit_zeroes() {
+    let song = Song::new();
+    let mut mcp = Mcp::start(&song);
+    let tools = mcp.rpc("tools/list", json!({}));
+    let properties = &tools["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "daw_humanize")
+        .unwrap()["inputSchema"]["properties"];
+    let cli = song.cli(
+        "humanize compare @c1 --profile pads --anchor 0.25 --preserve 0.5 --phrase 0.75 \
+         --expression 1 --b-anchor 0 --b-preserve 0 --b-phrase 0 --b-expression 0",
+    );
+    let args = json!({
+        "action":"compare","clip":"@c1","profile":"pads",
+        "anchor":0.25,"preserve":0.5,"phrase":0.75,"expression":1.0,
+        "b_anchor":0.0,"b_preserve":0.0,"b_phrase":0.0,"b_expression":0.0
+    });
+    let result = mcp.call("daw_humanize", &args, 0);
+    assert_eq!(result["data"], cli["data"]);
+    for field in ["anchor", "preserve", "phrase", "expression"] {
+        assert!(properties.get(field).is_some());
+        assert!(properties.get(format!("b_{field}")).is_some());
+        assert_eq!(result["data"]["a"]["apply"][field], args[field]);
+        assert_eq!(result["data"]["b"]["apply"][field], 0.0);
+    }
+    let b = &result["data"]["b"];
+    let applied = mcp.call("daw_humanize", &b["apply"], 0);
+    assert_eq!(applied["data"]["settings"], b["settings"]);
+    assert_eq!(applied["data"]["changes"], b["changes"]);
+}
+
+#[test]
+fn expression_only_pages_apply_the_full_take_and_leave_authored_curves_intact() {
+    let song = Song::new();
+    song.cli(
+        "midi clip add @t1 --start 8 --length 12 --note 60,0,3,92 \
+         --note 64,4,3,88 --note 67,8,3,92",
+    );
+    song.cli("midi notes set @c3 @n11 --pressure 0,0.82");
+    let curves =
+        || song.cli("midi notes list @c3 --fields id,bend,pressure,timbre")["data"]["notes"].take();
+    let original = curves();
+    let mut mcp = Mcp::start(&song);
+    let comparison = mcp.call(
+        "daw_humanize",
+        &json!({
+            "action":"compare","clip":"@c3","profile":"lead","timing_ms":0,"velocity":0,
+            "length_pct":0,"accents":0,"phrase":0,"b_expression":0.8,"limit":1
+        }),
+        0,
+    );
+    assert_eq!(comparison["data"]["a"]["stats"]["changed"], 0);
+    let b = &comparison["data"]["b"];
+    assert_eq!(b["stats"]["selected"], 3);
+    assert_eq!(b["stats"]["changed"], 2);
+    assert_eq!(b["stats"]["expression_changed"], 2);
+    assert_eq!(b["next_offset"], 1);
+    assert_eq!(b["changes"].as_array().unwrap().len(), 1);
+    let second = song.cli(
+        "humanize preview @c3 --profile lead --seed 8 --timing-ms 0 --velocity 0 \
+         --length-pct 0 --accents 0 --phrase 0 --expression 0.8 --offset 1 --limit 1",
+    );
+    let page = &second["data"];
+    assert_eq!(page["stats"], b["stats"]);
+    assert_eq!(page["apply"], b["apply"]);
+    assert!(page["next_offset"].is_null());
+    assert_eq!(curves(), original);
+
+    let applied = mcp.call("daw_humanize", &page["apply"], 0);
+    let changes = &applied["data"]["changes"];
+    assert_eq!(changes, &json!([b["changes"][0], page["changes"][0]]));
+    let edited = curves();
+    for i in 0..2 {
+        let change = &changes[i];
+        assert_eq!(change["id"], edited[i]["id"]);
+        for field in ["start", "length", "velocity"] {
+            assert_eq!(change["before"][field], change["after"][field]);
+        }
+        for field in ["bend", "pressure", "timbre"] {
+            assert_eq!(change["before"][field], json!([]));
+            assert!(!change["after"][field].as_array().unwrap().is_empty());
+            assert_eq!(change["after"][field], edited[i][field]);
+        }
+    }
+    assert_eq!(edited[2], original[2]);
+    song.cli("undo");
+    assert_eq!(curves(), original);
+}
+
+#[test]
 fn typed_overrides_keep_zero_false_and_negative_values_and_never_expand_empty_scopes() {
     let song = Song::new();
     let mut mcp = Mcp::start(&song);
@@ -300,6 +471,11 @@ fn typed_overrides_keep_zero_false_and_negative_values_and_never_expand_empty_sc
         json!({"clip":"--home=unexpected","action":"preview"}),
         json!({"clip":"@c1","action":"apply","epoch":1,"rev":1,"b_velocity":0}),
         json!({"clip":"@c1","action":"compare","b_amount":-0.1}),
+        json!({"clip":"@c1","action":"compare","b_anchor":-0.1}),
+        json!({"clip":"@c1","action":"compare","b_preserve":1.01}),
+        json!({"clip":"@c1","action":"compare","b_phrase":-1}),
+        json!({"clip":"@c1","action":"compare","b_expression":2}),
+        json!({"clip":"@c1","action":"preview","b_expression":0}),
         json!({"clip":"@c1","action":"compare","b_profile":"keys","b_snare_ms":12}),
         json!({"clip":"@c1","action":"compare","end":8}),
     ] {
@@ -339,6 +515,14 @@ fn malformed_controls_and_nonfinite_values_are_refused_before_saving() {
         "--velocity 41",
         "--limit 0",
         "--timing-ms 61",
+        "--anchor NaN",
+        "--preserve 1.01",
+        "--phrase -0.01",
+        "--expression inf",
+        "--anchor 0 --anchor 1",
+        "--b-phrase 0.5",
+        "--profile percussion --snare-ms 1",
+        "--profile sub_bass --snare-ms 1",
         "--profile keys --profile guitar",
         "--snare-ms 1",
         "--profile drums",
@@ -381,7 +565,13 @@ fn mcp_compare_then_apply_returned_settings_with_preconditions() {
     args["ids"] = json!(["@n1", "@n3"]);
     let preview = mcp.call("daw_humanize", &args, 0);
     assert_eq!(mcp.call("daw_humanize", &args, 0), preview);
-    assert_eq!(preview["data"]["settings"], settings);
+    // Requests produced before the four new controls were introduced still
+    // resolve to the original performance without any additional variation.
+    let mut resolved = settings;
+    for field in ["anchor", "preserve", "phrase", "expression"] {
+        resolved[field] = json!(0.0);
+    }
+    assert_eq!(preview["data"]["settings"], resolved);
     assert_eq!(preview["data"]["stats"]["selected"], 2);
     assert_eq!(preview["data"]["stats"]["changed"], 2);
     assert_eq!(preview["data"]["changes"].as_array().unwrap().len(), 2);

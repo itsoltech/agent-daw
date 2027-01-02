@@ -295,6 +295,10 @@ pub enum Command {
 /// Fields left out (or `None`) are unchanged.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct TrackPatch {
+	/// Instrument tracks only. Vary playback velocity by a small, repeatable amount. Zero disables it.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	#[schemars(range(min = 0, max = 100))]
+	pub velocity_variation: Option<u8>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub name: Option<String>,
 	/// `"#RRGGBB"` sets the color, `null` clears it, absent leaves it unchanged.
@@ -472,6 +476,7 @@ impl Command {
 				(Some(name), _, _) => format!("Rename track to '{name}'"),
 				(None, None, Some(Some(input))) => format!("Set track input to {}", input.label()),
 				(None, None, Some(None)) => "Remove track input".into(),
+				_ if patch.velocity_variation.is_some() => "Change velocity variation".into(),
 				_ => "Change track color".into(),
 			},
 			Self::SetChannel { track, patch } => {

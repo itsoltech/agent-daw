@@ -54,7 +54,8 @@ struct Humanize {
     action: Action,
     /// MIDI clip reference from daw_snapshot, e.g. @c1.
     clip: String,
-    /// Start with these defaults, then override individual controls.
+    /// Start with the profile defaults, then override individual controls.
+    /// Use club_drums for GM kits and percussion for pitched mallets.
     profile: Option<Profile>,
     seed: Option<u64>,
     /// Overall strength 0..1. Zero preserves the original notes.
@@ -69,15 +70,30 @@ struct Humanize {
     swing: Option<f64>,
     /// Strength of the profile's accent pattern, 0..1.
     accents: Option<f64>,
+    /// Protect on-beat starts from timing changes, 0..1.
+    #[schemars(range(min = 0.0, max = 1.0))]
+    anchor: Option<f64>,
+    /// Reduce timing shifts on notes already played off the grid, 0..1.
+    #[schemars(range(min = 0.0, max = 1.0))]
+    preserve: Option<f64>,
+    /// Shape the rise and fall of velocity across a phrase, 0..1.
+    #[schemars(range(min = 0.0, max = 1.0))]
+    phrase: Option<f64>,
+    /// Add pressure, timbre and pitch curves to notes held for at least 300 ms.
+    /// Skip written curves, drum tracks and active arpeggiators.
+    /// For natural, melody, pocket_melody, winds, bowing, strings, pads and lead. Off by default.
+    #[schemars(range(min = 0.0, max = 1.0))]
+    expression: Option<f64>,
     /// Length variation in percent, 0..40.
     length_pct: Option<f64>,
     /// Total spread in milliseconds, -100..100. Negative plays high notes first.
     strum_ms: Option<f64>,
-    /// Boom bap or Pocket Drums. Shift GM snare hits in milliseconds, -50..50.
+    /// Boom Bap, Pocket Drums or Club Drums. Shift GM snare hits in milliseconds, -50..50.
     snare_ms: Option<f64>,
     /// Share timing variation across simultaneous notes.
     group_chords: Option<bool>,
-    /// Boom bap or Pocket Drums. Keep the first kick of the bar on the beat.
+    /// Protect bar-line kicks in Boom Bap and Pocket Drums, all kicks in Club Drums
+    /// or on-beat starts in Sub Bass.
     protect_downbeat: Option<bool>,
     /// Restrict to these note references, e.g. ["@n1","@n2"]. Intersects pitch and range.
     ids: Option<Vec<String>>,
@@ -97,6 +113,18 @@ struct Humanize {
     b_bias_ms: Option<f64>,
     b_swing: Option<f64>,
     b_accents: Option<f64>,
+    /// Compare only. Override beat protection in B.
+    #[schemars(range(min = 0.0, max = 1.0))]
+    b_anchor: Option<f64>,
+    /// Compare only. Override off-grid timing protection in B.
+    #[schemars(range(min = 0.0, max = 1.0))]
+    b_preserve: Option<f64>,
+    /// Compare only. Override the velocity arc in B.
+    #[schemars(range(min = 0.0, max = 1.0))]
+    b_phrase: Option<f64>,
+    /// Compare only. Override per-note expression in B.
+    #[schemars(range(min = 0.0, max = 1.0))]
+    b_expression: Option<f64>,
     b_length_pct: Option<f64>,
     b_strum_ms: Option<f64>,
     b_snare_ms: Option<f64>,
@@ -108,9 +136,10 @@ struct Humanize {
     start: Option<f64>,
     /// Audio render end, absolute project quarter notes. Requires out.
     end: Option<f64>,
-    /// Skip this many changes in the report only.
+    /// Skip this many changes per take. Continue from next_offset. Stats and apply cover the full selection.
     offset: Option<usize>,
     /// Show 1..1024 changes per performance, default 32.
+    #[schemars(range(min = 1, max = 1024))]
     limit: Option<usize>,
     /// Project generation from the preview. Required for apply.
     epoch: Option<u64>,
@@ -158,6 +187,10 @@ impl Humanize {
             bias_ms,
             swing,
             accents,
+            anchor,
+            preserve,
+            phrase,
+            expression,
             length_pct,
             strum_ms,
             snare_ms,
@@ -173,6 +206,10 @@ impl Humanize {
             b_bias_ms,
             b_swing,
             b_accents,
+            b_anchor,
+            b_preserve,
+            b_phrase,
+            b_expression,
             b_length_pct,
             b_strum_ms,
             b_snare_ms,
@@ -278,7 +315,7 @@ impl Studio {
     }
 
     #[tool(
-        description = "Preview or compare MIDI performances without editing. Send data.apply, data.a.apply or data.b.apply back to daw_humanize to commit one take as one undo step. Use daw_command [\"humanize\", \"profiles\"] for preset defaults."
+        description = "Preview or compare MIDI performances without editing. Protect the beat with anchor, keep played timing with preserve, shape velocity with phrase or opt into expression on held notes. Send data.apply, data.a.apply or data.b.apply back to daw_humanize to commit the whole take as one undo step. Use daw_command [\"humanize\", \"profiles\"] for preset defaults."
     )]
     async fn daw_humanize(&self, Parameters(input): Parameters<Humanize>) -> CallToolResult {
         match input.command() {

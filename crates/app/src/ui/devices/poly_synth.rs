@@ -42,15 +42,15 @@ use crate::ui::widgets::Gesture;
 const GAP: f32 = 8.0;
 const TITLE_H: f32 = 22.0;
 /// Below this width the sections stack vertically (responsive rule 5).
-pub const STACK_BELOW: f32 = 600.0;
+pub const STACK_BELOW: f32 = 650.0;
 /// Minimum width of one row before adding the optional wavetable column.
-const ROW_MIN: f32 = 1050.0;
-const OSC_MIN_W: f32 = 400.0;
-const OSC_KNOBS_W: f32 = 7.0 * 56.0;
+const ROW_MIN: f32 = 1100.0;
+const OSC_MIN_W: f32 = 448.0;
+const OSC_KNOBS_W: f32 = 8.0 * 56.0;
 /// Two wave rows, tuning readouts and a row of S knobs below the voice switches.
 const OSC_MIN_H: f32 = 218.0;
 /// Below this width the knobs shrink and the arrows narrow.
-const SMALL_BELOW: f32 = 1100.0;
+const SMALL_BELOW: f32 = 1150.0;
 /// Scope: the probe's output, every `DECIMATE`th sample (25 ms on 300 points at 48 kHz).
 const DECIMATE: usize = 4;
 const SCOPE_KEEP: usize = 2048;
@@ -561,7 +561,7 @@ fn voice_switches(ui: &mut Ui, state: &mut AppState, cx: &BodyCx, head: Rect) {
 	}
 }
 
-fn oscillator_knobs() -> [KnobDef; 7] {
+fn oscillator_knobs() -> [KnobDef; 8] {
 	let s = KnobSize::S;
 	[
 		KnobDef::new(OSC_MIX, tr("Osc mix"), s),
@@ -570,6 +570,7 @@ fn oscillator_knobs() -> [KnobDef; 7] {
 		KnobDef::new(UNISON_WIDTH, tr("Width"), s),
 		KnobDef::new(PHASE_SPREAD, tr("Phase"), s),
 		KnobDef::new(DRIFT, tr("Drift"), s),
+		KnobDef::new("variation", tr("Variation"), s),
 		KnobDef::new(NOISE, tr("Noise"), s),
 	]
 }
@@ -605,7 +606,7 @@ fn osc_section(
 	let (cols, height) = if rect.width() < OSC_KNOBS_W {
 		(4, knob_h * 2.0 + GAP)
 	} else {
-		(7, knob_h)
+		(8, knob_h)
 	};
 	let knobs = rect.with_min_y(rect.bottom() - height);
 	let mut upper = Rect::from_min_max(
@@ -1460,9 +1461,9 @@ fn compact_env_col(width: f32) -> f32 {
 	(width - 8.0) * 0.5
 }
 
-fn compact_knobs() -> [KnobDef; 16] {
+fn compact_knobs() -> [KnobDef; 17] {
 	let s = KnobSize::S;
-	let [mix, unison, detune, width, phase, drift, noise] = oscillator_knobs();
+	let [mix, unison, detune, width, phase, drift, variation, noise] = oscillator_knobs();
 	let [pitch_env, pitch_decay] = pitch_knobs();
 	[
 		KnobDef::new(OSC2_SEMI, tr("Semi"), s),
@@ -1475,6 +1476,7 @@ fn compact_knobs() -> [KnobDef; 16] {
 		width,
 		phase,
 		drift,
+		variation,
 		noise,
 		KnobDef::new(ENV_AMOUNT, tr("Env amt"), s).color(VIOLET_LIGHT),
 		KnobDef::new(KEY_TRACK, tr("Key track"), s).color(VIOLET_LIGHT),

@@ -356,6 +356,7 @@ fn round_trips_project_export_and_import() {
 		folder: None,
 		freeze: None,
 		arpeggiator: None,
+		velocity_variation: 0,
 	});
 
 	let bytes = export_project(&project).unwrap();

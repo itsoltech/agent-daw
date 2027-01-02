@@ -699,6 +699,81 @@ fn humanize_compares_without_editing_and_commits_the_selected_take_once() {
 }
 
 #[test]
+fn humanize_profiles_preview_expression_and_apply_it_in_one_step_at_960x600() {
+	use cadenza_app::state::humanize::Audition;
+	use cadenza_model::humanize::{Profile, Settings};
+	use egui::accesskit::Role;
+	use egui_kittest::kittest::NodeT;
+
+	let (mut h, clip) = fl_piano();
+	let original = clip_notes(&h, clip);
+	h.set_size(vec2(960.0, 600.0));
+	h.run_steps(4);
+	h.get_by_label("Humanize").click();
+	h.run_steps(4);
+	for (name, profile) in [
+		("Percussion", Profile::Percussion),
+		("Club Drums", Profile::ClubDrums),
+		("Sub Bass", Profile::SubBass),
+		("Pulse", Profile::Pulse),
+		("Lead", Profile::Lead),
+		("Pads", Profile::Pads),
+	] {
+		h.get_by_role_and_label(Role::ComboBox, "Profile").click();
+		h.run_steps(3);
+		h.get_by_role_and_label(Role::Button, name).click();
+		h.run_steps(3);
+		assert_eq!(
+			h.state().state.humanize_settings(Audition::A),
+			Settings::preset(profile)
+		);
+	}
+	let b = h.state().state.humanize_settings(Audition::B);
+	for label in ["Anchor", "Preserve timing", "Phrasing", "Expression"] {
+		let slider = h.get_by_role_and_label(Role::Slider, label);
+		assert_eq!(slider.accesskit_node().min_numeric_value(), Some(0.0));
+		assert_eq!(slider.accesskit_node().max_numeric_value(), Some(100.0));
+		assert!(slider.rect().bottom() < h.get_by_label("Apply A").rect().top());
+		slider.click();
+		h.run_steps(3);
+	}
+	let a = h.state().state.humanize_settings(Audition::A);
+	for value in [a.anchor, a.preserve, a.phrase, a.expression] {
+		assert!((value - 0.5).abs() < 0.01);
+	}
+	h.get_by_role_and_label(Role::Slider, "Expression").focus();
+	h.run_steps(2);
+	h.key_press(Key::ArrowRight);
+	h.run_steps(3);
+	assert!(h.state().state.humanize_settings(Audition::A).expression > a.expression);
+	assert_eq!(h.state().state.humanize_settings(Audition::B), b);
+	assert_eq!(clip_notes(&h, clip), original);
+
+	let plan = h.state().state.humanize_plan(Audition::A).unwrap();
+	let count = plan.stats.expression_changed;
+	assert!(count > 0);
+	let summary = format!("Notes with new expression  {count}");
+	h.get_by_label(&summary).scroll_to_me();
+	h.run_steps(20);
+	let apply = h.get_by_label("Apply A");
+	assert!(h.get_by_label(&summary).rect().bottom() < apply.rect().top());
+	assert!(apply.rect().bottom() < 600.0);
+	apply.click();
+	h.run_steps(3);
+	let notes = clip_notes(&h, clip);
+	assert_eq!(
+		notes
+			.iter()
+			.filter(|n| !n.pressure.is_empty() && !n.timbre.is_empty() && !n.bend.is_empty())
+			.count(),
+		count
+	);
+	h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+	h.run_steps(3);
+	assert_eq!(clip_notes(&h, clip), original);
+}
+
+#[test]
 fn humanize_invalidation_does_not_send_modal_keys_to_the_editor() {
 	for (mods, key) in [
 		(Modifiers::NONE, Key::Delete),

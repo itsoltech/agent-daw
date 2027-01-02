@@ -579,12 +579,26 @@ impl<'a> Compiler<'a> {
 					.instrument
 					.as_ref()
 					.is_none_or(|d| matches!(d.kind, DeviceKind::Builtin { .. }));
-				let schedule = MidiSchedule::from_clips(&track.clips, &self.project.tempo, sr);
+				// An arpeggiated track varies each generated attack, not the held input twice.
+				let arp = track.arpeggiator.as_ref().filter(|a| a.enabled);
+				let variation = crate::velocity::Variation::from_track(track);
+				let schedule = MidiSchedule::performance(
+					&track.clips,
+					&self.project.tempo,
+					sr,
+					if arp.is_some() {
+						Default::default()
+					} else {
+						variation
+					},
+				);
 				let events = Vec::with_capacity(event_capacity(&schedule));
 				(
 					Source::Instrument {
-						arpeggiator: track.arpeggiator.as_ref().filter(|a| a.enabled).map(|a| {
-							Box::new(crate::arpeggiator::Player::new(a, events.capacity()))
+						arpeggiator: arp.map(|a| {
+							let mut player = crate::arpeggiator::Player::new(a, events.capacity());
+							player.variation = variation;
+							Box::new(player)
 						}),
 						device,
 						schedule,
@@ -1244,14 +1258,13 @@ fn resolver(nodes: &[Node], master: &Master, tempo: &TempoMap, sample_rate: f64)
 		r.nodes.insert(n.track_id, i);
 		// Editing a held chord can change the whole sequence, including notes
 		// already sounding. Re-chase the chord on reload in that case.
-		if matches!(
-			n.source,
-			Source::Instrument {
-				arpeggiator: None,
-				..
-			}
-		) {
-			r.instruments.insert(i);
+		if let Source::Instrument {
+			arpeggiator: None,
+			schedule,
+			..
+		} = &n.source
+		{
+			r.instruments.insert(i, schedule.variation);
 		}
 		for (k, e) in n.edges.iter().enumerate() {
 			if let Some(send) = e.send {

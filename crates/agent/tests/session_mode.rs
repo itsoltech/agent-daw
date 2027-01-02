@@ -432,6 +432,100 @@ async fn shared_pocket_and_room_use_one_editor_undo_step() {
 	duo::check_one_edit(&f.session, &before);
 }
 
+#[tokio::test]
+async fn producer_can_vary_drum_playback_and_shape_held_notes_in_one_edit() {
+	use cadenza_core::Tick;
+	use cadenza_model::{Clip, Note};
+
+	let mut before = duo::project();
+	let beats = Tick::from_beats;
+	before.tracks[1].clips[0] = Clip::midi("Pad", beats(2.), beats(4.)).with_notes([
+		Note::new(60, Tick::ZERO, beats(1.5), 0.7),
+		Note::new(64, beats(2.03), beats(1.5), 0.7),
+	]);
+	let variation = json!({"track_id":before.tracks[0].id,"velocity_variation":20}).to_string();
+	let play = json!({
+		"seed":41,"clip_id":before.tracks[1].clips[0].id,"profile":"pads","amount":0.35,
+		"anchor":1,"preserve":1,"phrase":0.4,"expression":0.3
+	})
+	.to_string();
+	let server = MockServer::start(move |_, index| match index {
+		0 => streamed(
+			None,
+			None,
+			&[
+				("v", "update_track", &variation),
+				("p", "humanize_notes", &play),
+			],
+			"tool_calls",
+			usage(3000, 100, 0, 0.001),
+		),
+		_ => streamed(None, Some("Done."), &[], "stop", usage(3200, 20, 0, 0.001)),
+	})
+	.await;
+	let mut f = fixture(&server, |_| {});
+	f.session
+		.lock()
+		.unwrap()
+		.reset(cadenza_model::Document::new(before.clone()), None);
+	let result = f
+		.agent
+		.run_request(
+			"Vary kit playback and give the pad a gentle swell. Keep the timing.",
+			&context(&f),
+			&Recorder::default(),
+			&CancelToken::new(),
+		)
+		.await
+		.unwrap();
+	assert_eq!(result.status, RequestStatus::Completed);
+	assert!(result.edited);
+
+	let requests = server.requests();
+	let tools = requests[0].body["tools"].as_array().unwrap();
+	let properties = |name: &str| {
+		let tool = tools
+			.iter()
+			.find(|t| t["function"]["name"] == name)
+			.unwrap();
+		&tool["function"]["parameters"]["properties"]
+	};
+	assert!(properties("update_track")["velocity_variation"].is_object());
+	let fields = properties("humanize_notes");
+	let parts = fields["parts"].to_string();
+	for control in ["anchor", "preserve", "phrase", "expression"] {
+		assert!(fields[control].is_object() && parts.contains(&format!("\"{control}\"")));
+	}
+	let prompt = Recorded::text_of(&requests[0].messages()[0]);
+	assert!(prompt.contains("velocity_variation"));
+	for role in [
+		"club_drums",
+		"sub_bass",
+		"pulse",
+		"pads",
+		"lead",
+		"percussion",
+	] {
+		assert!(parts.contains(role) && prompt.contains(role), "{role}");
+	}
+
+	let mut session = f.session.lock().unwrap();
+	let doc = session.document_mut();
+	assert_eq!(doc.history_labels().len(), 1);
+	let tracks = &doc.project().tracks;
+	assert_eq!(tracks[0].velocity_variation, 20);
+	assert_eq!(tracks[0].clips, before.tracks[0].clips);
+	let dry = before.tracks[1].clips[0].notes();
+	let notes = tracks[1].clips[0].notes();
+	assert_eq!(notes.len(), dry.len());
+	for (note, original) in notes.iter().zip(dry) {
+		assert_eq!(note.start, original.start);
+		assert!(!note.pressure.is_empty() && !note.timbre.is_empty() && !note.bend.is_empty());
+	}
+	doc.undo().unwrap();
+	assert_eq!(doc.project(), &before);
+}
+
 /// Cancels the token as soon as the first tool result arrives.
 struct StopAfterFirstTool {
 	cancel: CancelToken,

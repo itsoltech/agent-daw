@@ -59,7 +59,7 @@ The [preset library](../design/synth-preset-library.md) lists both banks by cate
 The synth plays 16 polyphonic notes. `unison` stacks 1–16 copies of the oscillator
 pair **per note**. Copies span `unison_detune` cents with equal-power panning and
 gain scaled by `1 / sqrt(count)`. Parameter indices 0–27 stay in place.
-Version 0.8.0 appends eight controls at indices 28–35.
+Version 0.8.0 appends nine controls at indices 28–36.
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
@@ -71,6 +71,16 @@ Version 0.8.0 appends eight controls at indices 28–35.
 | `mono` | 0 | 1 follows the last pressed key and returns to the most recently pressed key still held on release. |
 | `legato` | 0 | In mono, 1 connects overlapping distinct notes without restarting the amp, filter or pitch envelopes. |
 | `drift` | 0% | Slow pitch variation per voice. At 100% the range is ±10 cents. |
+| `variation` | 0% | Varies gain, oscillator balance, cutoff and envelope attack and release per strike (0–100%). |
+
+`Variation::strike` uses the key and its attack count. Both oscillators and all
+unison copies share the result. Mono legato keeps it until the next attack.
+At 100%, gain varies by up to 8%, attack by 18% and release by 10% for both
+envelopes. The oscillator mix moves by at most two percentage points and stays
+fixed at either extreme. Cutoff moves by up to 1.5 semitones (0.06 for Comb).
+Pitch, MIDI timing and input velocity stay intact. Reset restarts the counters.
+With Variation enabled it also restarts the noise sequence. Zero preserves the
+legacy sound. Selected electronic presets opt in.
 
 With `glide` above zero, connected mono notes slide from the current pitch,
 including when a new note interrupts a slide. A repeated key gets a fresh
@@ -256,6 +266,11 @@ the usual prefixes. `studio_room` has six presets. Its geometry produces discret
 reflections, followed by a diffuse eight-line field. Use mix 100 on a send return.
 
 ## Performance controls and processor readings
+
+[Humanize](cadenza-model.md#midi-humanize) uses the same `NoteBend` and
+`NoteExpression` events as hand-drawn curves. `util::expression::Expression`
+holds each key’s last value through release. Generated curves return to neutral
+before note-off (zero bend and pressure, timbre 0.5).
 
 Performance controls (`util::expression::Expression`): poly_synth, electric_piano and sampler
 honor the sustain pedal (`VoiceSlot::key_up/pedal_up`: released keys keep sounding until pedal

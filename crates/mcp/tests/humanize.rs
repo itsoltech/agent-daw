@@ -2,7 +2,7 @@
 use cadenza_core::{ClipId, LinkId, Tick};
 use cadenza_mcp::{CadenzaServer, Session, tools::clips};
 use cadenza_model::{
-	Clip, Device, Document, Freeze, Note, Project, Track, TrackKind,
+	Clip, Device, Document, Freeze, Note, NoteValuePoint, Project, Track, TrackKind,
 	humanize::{Profile, Settings, plan},
 };
 use serde_json::json;
@@ -88,6 +88,139 @@ async fn one_seed_drives_all_profiles_from_the_original_performance() {
 }
 
 #[tokio::test]
+async fn profile_controls_apply_to_one_clip_or_its_own_part_only() {
+	let mut project = quartet();
+	let beats = Tick::from_beats;
+	let mut written = Note::new(76, beats(2.), beats(0.9), 0.7);
+	written.pressure.push(NoteValuePoint {
+		tick: Tick::ZERO,
+		value: 0.6,
+	});
+	project.tracks[3].clips[0] = Clip::midi("Solo", Tick::ZERO, beats(4.)).with_notes([
+		Note::new(72, beats(0.), beats(0.9), 0.7),
+		Note::new(74, beats(1.03), beats(0.9), 0.7),
+		written,
+	]);
+	let id = project.tracks[3].clips[0].id;
+	let lead = json!({
+		"clip_id":id, "profile":"lead", "amount":0.65,
+		"anchor":0, "preserve":1, "phrase":0.35, "expression":0.5
+	});
+	let settings = Settings {
+		seed: 41,
+		amount: 0.65,
+		anchor: 0.,
+		preserve: 1.,
+		phrase: 0.35,
+		expression: 0.5,
+		..Settings::preset(Profile::Lead)
+	};
+	let solo = plan(&project, id, &Default::default(), &settings).unwrap();
+	assert_eq!(solo.stats.expression_changed, 2);
+	let mut expected = Document::new(project.clone());
+	expected.execute(solo.command(id).unwrap()).unwrap();
+
+	let server = server(&project);
+	let shared = server.shared_session();
+	let check_and_undo = |expected: &Project| {
+		let mut guard = shared.lock().unwrap();
+		let doc = guard.document_mut();
+		assert_eq!(doc.project(), expected);
+		assert_eq!(doc.history_labels().len(), 1);
+		doc.undo().unwrap();
+		assert_eq!(doc.project(), &project);
+	};
+	let mut single = lead.clone();
+	single["seed"] = json!(41);
+	server.call_tool_json(TOOL, single).await.unwrap();
+	check_and_undo(expected.project());
+
+	// A second part keeps its own preset values for omitted controls.
+	let keys = project.tracks[1].clips[0].id;
+	let pads = json!({"clip_id":keys,"profile":"pads","amount":0.4,"anchor":1});
+	let settings = Settings {
+		seed: 41,
+		amount: 0.4,
+		anchor: 1.,
+		..Settings::preset(Profile::Pads)
+	};
+	let accompaniment = plan(&project, keys, &Default::default(), &settings).unwrap();
+	expected
+		.execute(accompaniment.command(keys).unwrap())
+		.unwrap();
+	server
+		.call_tool_json(TOOL, json!({"seed":41,"parts":[lead,pads]}))
+		.await
+		.unwrap();
+	check_and_undo(expected.project());
+}
+
+#[tokio::test]
+async fn invalid_or_misplaced_controls_never_commit_a_partial_edit() {
+	let project = quartet();
+	let server = server(&project);
+	let kit = project.tracks[0].clips[0].id;
+	let keys = project.tracks[1].clips[0].id;
+	let first = json!({"clip_id":kit,"profile":"club_drums","amount":0.6,"phrase":0.3});
+	for field in ["anchor", "preserve", "phrase", "expression"] {
+		for bad in [
+			json!({"seed":41,"clip_id":kit,"timing_beats":0.01,"velocity":0.03,(field):0}),
+			json!({"seed":41,"parts":[first],(field):0.5}),
+			json!({"seed":41,"clip_id":keys,"profile":"pads","amount":0.5,(field):-0.01}),
+			json!({"seed":41,"parts":[first,{"clip_id":keys,"profile":"pads","amount":0,(field):1.01}]}),
+		] {
+			assert!(
+				server.call_tool_json(TOOL, bad.clone()).await.is_err(),
+				"{bad}"
+			);
+		}
+	}
+	let shared = server.shared_session();
+	let guard = shared.lock().unwrap();
+	assert_eq!(guard.document().project(), &project);
+	assert!(guard.document().history_labels().is_empty());
+}
+
+#[tokio::test]
+async fn playback_variation_requires_a_valid_instrument_track_percentage() {
+	let mut project = quartet();
+	let kit = project.tracks[0].id;
+	let bus = Track::new("Room", TrackKind::Bus);
+	let room = bus.id;
+	project.tracks.push(bus);
+	let server = server(&project);
+	for bad in [
+		json!({"track_id":kit,"velocity_variation":12.5}),
+		json!({"track_id":kit,"velocity_variation":101}),
+		json!({"track_id":room,"velocity_variation":10}),
+	] {
+		assert!(
+			server
+				.call_tool_json("update_track", bad.clone())
+				.await
+				.is_err(),
+			"{bad}"
+		);
+	}
+	server
+		.call_tool_json(
+			"update_track",
+			json!({"track_id":kit,"velocity_variation":100}),
+		)
+		.await
+		.unwrap();
+	let shared = server.shared_session();
+	let mut guard = shared.lock().unwrap();
+	let doc = guard.document_mut();
+	let mut expected = project.clone();
+	expected.tracks[0].velocity_variation = 100;
+	assert_eq!(doc.project(), &expected);
+	assert_eq!(doc.history_labels().len(), 1);
+	doc.undo().unwrap();
+	assert_eq!(doc.project(), &project);
+}
+
+#[tokio::test]
 async fn invalid_parts_and_zero_strength_leave_no_history() {
 	let mut project = quartet();
 	let empty = Clip::midi("Empty", Tick::from_beats(4.), Tick::from_beats(4.));
@@ -101,6 +234,7 @@ async fn invalid_parts_and_zero_strength_leave_no_history() {
 		json!({"seed":41,"parts":[]}),
 		json!({"seed":41,"parts":[part,part]}),
 		json!({"seed":41,"parts":[part,{"clip_id":keys,"profile":"pocket_keys","amount":1.1}]}),
+		json!({"seed":41,"parts":[part,{"clip_id":keys,"profile":"pulse","amount":1,"timing_beats":0.02}]}),
 		json!({"seed":41,"parts":[part,{"clip_id":empty_id,"profile":"pocket_keys","amount":1}]}),
 		json!({"seed":41,"parts":[part],"clip_id":keys}),
 		json!({"seed":41,"clip_id":kit,"profile":"pocket_drums"}),

@@ -58,6 +58,16 @@ pub fn diff(old: &Project, new: &Project, live_state: LiveState) -> Option<LiveC
 			live_state,
 		)?;
 		if let (Some(od), Some(nd)) = (&mut o.instrument, &n.instrument) {
+			// A varied schedule caches the Rack's source pitches for GM kicks.
+			// Rebuild if the saved mapping changes, as on a fresh offline render.
+			if n.velocity_variation != 0
+				&& nd.builtin_id() == Some("instrument_rack")
+				&& ["drum_mute", "drum_shift"]
+					.iter()
+					.any(|&k| od.params.get(k) != nd.params.get(k))
+			{
+				return None;
+			}
 			device(od, nd, &mut changes, live_state)?;
 		}
 		if o.clips != n.clips && o.kind == TrackKind::Instrument && n.kind == o.kind {
@@ -189,6 +199,31 @@ mod tests {
 		let mut doc = Document::new(p.clone());
 		doc.execute(cmd).unwrap();
 		doc.into_project()
+	}
+
+	#[test]
+	fn mapping_a_kick_only_reloads_a_varied_rack() {
+		let (mut p, ..) = project();
+		p.tracks[0].instrument = Some(Device::builtin("instrument_rack", "Rack"));
+		let mut n = p.clone();
+		n.tracks[0]
+			.instrument
+			.as_mut()
+			.unwrap()
+			.params
+			.insert("drum_mute".into(), 0.);
+		assert!(diff(&p, &n).is_some());
+		p.tracks[0].velocity_variation = 25;
+		n.tracks[0].velocity_variation = 25;
+		assert!(diff(&p, &n).is_none());
+		let mut shifted = n.clone();
+		shifted.tracks[0]
+			.instrument
+			.as_mut()
+			.unwrap()
+			.params
+			.insert("drum_shift".into(), 12.);
+		assert!(diff(&n, &shifted).is_none());
 	}
 
 	#[test]

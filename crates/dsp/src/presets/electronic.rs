@@ -1,5 +1,7 @@
 //! Original club and electronic patches for Poly Synth. Each recipe starts at the
 //! device defaults. Tempo-synced cycles are in quarter notes, including triplets.
+//! Variation changes individual strikes. Drift is reserved for sustained voices
+//! above the bass. Subs, 808s and timed effects keep both controls at zero.
 
 use super::{FactoryPreset, PresetLfoShape as Shape, PresetModulator as Mod, preset};
 
@@ -284,6 +286,7 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_release", 94.0),
 			("velocity_sensitivity", 82.0),
 			("mono", 1.0),
+			("variation", 20.0),
 			("gain", 9.0),
 		],
 	)
@@ -447,6 +450,7 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_release", 97.0),
 			("velocity_sensitivity", 64.0),
 			("mono", 1.0),
+			("variation", 12.0),
 			("gain", 6.0),
 		],
 	)
@@ -486,6 +490,7 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_release", 405.0),
 			("velocity_sensitivity", 76.0),
 			("mono", 1.0),
+			("variation", 24.0),
 			("gain", 9.0),
 		],
 	)
@@ -1359,6 +1364,7 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_sustain", 44.0),
 			("amp_release", 260.0),
 			("velocity_sensitivity", 69.0),
+			("variation", 12.0),
 			("gain", 4.0),
 		],
 	)
@@ -1466,6 +1472,8 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_decay", 1_120.0),
 			("amp_sustain", 79.0),
 			("amp_release", 1_260.0),
+			("variation", 12.0),
+			("drift", 14.0),
 			("gain", 4.5),
 		],
 	)
@@ -1529,6 +1537,8 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("mono", 1.0),
 			("legato", 1.0),
 			("glide", 158.0),
+			("variation", 18.0),
+			("drift", 12.0),
 			("gain", 2.0),
 		],
 	)
@@ -1591,6 +1601,8 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("mono", 1.0),
 			("legato", 1.0),
 			("glide", 65.0),
+			("variation", 30.0),
+			("drift", 25.0),
 			("gain", 0.5),
 		],
 	)
@@ -1627,6 +1639,8 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("mono", 1.0),
 			("legato", 1.0),
 			("glide", 37.0),
+			("variation", 23.0),
+			("drift", 11.0),
 			("gain", 6.0),
 		],
 	)
@@ -1655,6 +1669,7 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_sustain", 33.0),
 			("amp_release", 243.0),
 			("mono", 1.0),
+			("variation", 18.0),
 			("gain", 7.5),
 		],
 	)
@@ -1690,6 +1705,8 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("mono", 1.0),
 			("legato", 1.0),
 			("glide", 117.0),
+			("variation", 14.0),
+			("drift", 16.0),
 			("gain", 0.0),
 		],
 	)
@@ -1732,6 +1749,8 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("mono", 1.0),
 			("legato", 1.0),
 			("glide", 73.0),
+			("variation", 24.0),
+			("drift", 19.0),
 			("gain", 5.0),
 		],
 	)
@@ -1772,6 +1791,7 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("mono", 1.0),
 			("legato", 1.0),
 			("glide", 180.0),
+			("drift", 18.0),
 			("gain", 6.0),
 		],
 	)
@@ -2003,6 +2023,8 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("mono", 1.0),
 			("legato", 1.0),
 			("glide", 88.0),
+			("variation", 20.0),
+			("drift", 9.0),
 			("gain", 8.5),
 		],
 	)
@@ -2083,6 +2105,7 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_sustain", 4.0),
 			("amp_release", 510.0),
 			("velocity_sensitivity", 68.0),
+			("variation", 24.0),
 			("gain", 10.5),
 		],
 	)
@@ -2114,6 +2137,7 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_sustain", 0.0),
 			("amp_release", 840.0),
 			("velocity_sensitivity", 50.0),
+			("variation", 13.0),
 			("gain", 4.5),
 		],
 	)
@@ -2142,6 +2166,7 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_sustain", 6.0),
 			("amp_release", 171.0),
 			("velocity_sensitivity", 82.0),
+			("variation", 28.0),
 			("gain", 10.5),
 		],
 	)
@@ -2204,6 +2229,7 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_sustain", 0.0),
 			("amp_release", 605.0),
 			("velocity_sensitivity", 74.0),
+			("variation", 34.0),
 			("gain", 6.5),
 		],
 	)
@@ -2273,6 +2299,7 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_decay", 895.0),
 			("amp_sustain", 0.0),
 			("amp_release", 334.0),
+			("variation", 20.0),
 			("gain", 11.0),
 		],
 	)
@@ -2399,6 +2426,7 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_sustain", 0.0),
 			("amp_release", 314.0),
 			("velocity_sensitivity", 77.0),
+			("variation", 31.0),
 			("gain", 10.5),
 		],
 	)
@@ -2540,6 +2568,8 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_sustain", 0.0),
 			("amp_release", 1_930.0),
 			("velocity_sensitivity", 73.0),
+			("variation", 21.0),
+			("drift", 8.0),
 			("gain", 6.0),
 		],
 	)
@@ -2573,6 +2603,7 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_sustain", 17.0),
 			("amp_release", 267.0),
 			("velocity_sensitivity", 54.0),
+			("variation", 9.0),
 			("gain", 0.0),
 		],
 	)
@@ -2607,6 +2638,7 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_decay", 1_760.0),
 			("amp_sustain", 28.0),
 			("amp_release", 1_740.0),
+			("drift", 13.0),
 			("gain", 4.0),
 		],
 	)
@@ -2642,6 +2674,7 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_sustain", 69.0),
 			("amp_release", 87.0),
 			("velocity_sensitivity", 44.0),
+			("variation", 11.0),
 			("gain", -2.0),
 		],
 	)
@@ -2676,6 +2709,7 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_sustain", 9.0),
 			("amp_release", 663.0),
 			("velocity_sensitivity", 68.0),
+			("variation", 22.0),
 			("gain", 5.0),
 		],
 	)
@@ -2710,6 +2744,7 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_decay", 990.0),
 			("amp_sustain", 24.0),
 			("amp_release", 372.0),
+			("variation", 14.0),
 			("gain", 1.0),
 		],
 	)
@@ -2809,6 +2844,7 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_sustain", 24.0),
 			("amp_release", 821.0),
 			("velocity_sensitivity", 76.0),
+			("variation", 28.0),
 			("gain", 0.0),
 		],
 	)
@@ -2880,6 +2916,8 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_decay", 2_440.0),
 			("amp_sustain", 49.0),
 			("amp_release", 1_160.0),
+			("variation", 22.0),
+			("drift", 14.0),
 			("gain", 0.0),
 		],
 	)
@@ -2918,6 +2956,7 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_sustain", 13.0),
 			("amp_release", 626.0),
 			("velocity_sensitivity", 83.0),
+			("variation", 24.0),
 			("gain", 3.5),
 		],
 	)
@@ -3006,6 +3045,7 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_decay", 1_040.0),
 			("amp_sustain", 54.0),
 			("amp_release", 488.0),
+			("drift", 16.0),
 			("gain", 8.5),
 		],
 	)
@@ -3043,6 +3083,8 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_sustain", 43.0),
 			("amp_release", 1_530.0),
 			("velocity_sensitivity", 59.0),
+			("variation", 10.0),
+			("drift", 8.0),
 			("gain", 0.5),
 		],
 	)
@@ -3088,6 +3130,7 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_decay", 4_730.0),
 			("amp_sustain", 0.0),
 			("amp_release", 2_420.0),
+			("variation", 14.0),
 			("gain", 4.0),
 		],
 	)
@@ -3121,6 +3164,7 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_sustain", 0.0),
 			("amp_release", 785.0),
 			("velocity_sensitivity", 74.0),
+			("variation", 27.0),
 			("gain", 6.0),
 		],
 	)
@@ -3153,6 +3197,7 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_sustain", 0.0),
 			("amp_release", 227.0),
 			("velocity_sensitivity", 59.0),
+			("variation", 33.0),
 			("gain", 9.5),
 		],
 	)
@@ -3182,6 +3227,7 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_decay", 6_050.0),
 			("amp_sustain", 0.0),
 			("amp_release", 3_250.0),
+			("drift", 11.0),
 			("gain", 0.5),
 		],
 	)
@@ -3225,6 +3271,7 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_decay", 3_420.0),
 			("amp_sustain", 0.0),
 			("amp_release", 1_950.0),
+			("variation", 19.0),
 			("gain", 9.0),
 		],
 	)
@@ -3288,6 +3335,7 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_sustain", 88.0),
 			("amp_release", 3_560.0),
 			("velocity_sensitivity", 41.0),
+			("drift", 14.0),
 			("gain", -3.5),
 		],
 	)
@@ -3321,6 +3369,8 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_decay", 1_890.0),
 			("amp_sustain", 80.0),
 			("amp_release", 2_540.0),
+			("variation", 9.0),
+			("drift", 17.0),
 			("gain", -0.5),
 		],
 	)
@@ -3362,6 +3412,8 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_decay", 2_220.0),
 			("amp_sustain", 87.0),
 			("amp_release", 3_610.0),
+			("variation", 14.0),
+			("drift", 19.0),
 			("gain", 3.5),
 		],
 	)
@@ -3400,6 +3452,7 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_decay", 3_700.0),
 			("amp_sustain", 67.0),
 			("amp_release", 2_110.0),
+			("drift", 9.0),
 			("gain", 2.0),
 		],
 	)
@@ -3471,6 +3524,8 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_decay", 2_190.0),
 			("amp_sustain", 77.0),
 			("amp_release", 1_870.0),
+			("variation", 11.0),
+			("drift", 9.0),
 			("gain", -2.0),
 		],
 	)
@@ -3509,6 +3564,7 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_decay", 3_070.0),
 			("amp_sustain", 86.0),
 			("amp_release", 2_690.0),
+			("drift", 20.0),
 			("gain", -0.5),
 		],
 	)
@@ -3546,6 +3602,8 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_decay", 3_310.0),
 			("amp_sustain", 71.0),
 			("amp_release", 2_250.0),
+			("variation", 17.0),
+			("drift", 21.0),
 			("gain", 1.5),
 		],
 	)
@@ -3615,6 +3673,7 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_decay", 3_100.0),
 			("amp_sustain", 85.0),
 			("amp_release", 2_990.0),
+			("drift", 12.0),
 			("gain", 0.0),
 		],
 	)
@@ -3645,6 +3704,7 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_decay", 2_200.0),
 			("amp_sustain", 92.0),
 			("amp_release", 3_890.0),
+			("drift", 18.0),
 			("gain", -2.5),
 		],
 	)
@@ -3687,6 +3747,8 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_decay", 2_460.0),
 			("amp_sustain", 65.0),
 			("amp_release", 1_940.0),
+			("variation", 10.0),
+			("drift", 8.0),
 			("gain", 0.0),
 		],
 	)
@@ -3716,6 +3778,8 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_decay", 1_930.0),
 			("amp_sustain", 74.0),
 			("amp_release", 1_790.0),
+			("variation", 16.0),
+			("drift", 15.0),
 			("gain", 2.0),
 		],
 	)
@@ -3755,6 +3819,7 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_decay", 4_090.0),
 			("amp_sustain", 63.0),
 			("amp_release", 5_110.0),
+			("variation", 8.0),
 			("gain", -0.5),
 		],
 	)
@@ -3797,6 +3862,8 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_decay", 1_800.0),
 			("amp_sustain", 85.0),
 			("amp_release", 3_320.0),
+			("variation", 19.0),
+			("drift", 29.0),
 			("gain", 1.5),
 		],
 	)
@@ -3826,6 +3893,7 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_decay", 950.0),
 			("amp_sustain", 93.0),
 			("amp_release", 386.0),
+			("variation", 12.0),
 			("gain", -3.0),
 		],
 	)
@@ -3861,6 +3929,8 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_decay", 3_150.0),
 			("amp_sustain", 72.0),
 			("amp_release", 2_840.0),
+			("variation", 19.0),
+			("drift", 20.0),
 			("gain", 3.0),
 		],
 	)
@@ -3899,6 +3969,8 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_decay", 2_830.0),
 			("amp_sustain", 87.0),
 			("amp_release", 3_660.0),
+			("variation", 21.0),
+			("drift", 32.0),
 			("gain", 1.5),
 		],
 	)
@@ -3937,6 +4009,8 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_decay", 2_180.0),
 			("amp_sustain", 83.0),
 			("amp_release", 2_610.0),
+			("variation", 12.0),
+			("drift", 17.0),
 			("gain", -2.0),
 		],
 	)
@@ -3970,6 +4044,8 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_sustain", 53.0),
 			("amp_release", 463.0),
 			("velocity_sensitivity", 64.0),
+			("variation", 22.0),
+			("drift", 9.0),
 			("gain", -2.0),
 		],
 	)
@@ -4003,6 +4079,8 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_decay", 2_290.0),
 			("amp_sustain", 72.0),
 			("amp_release", 1_860.0),
+			("variation", 20.0),
+			("drift", 18.0),
 			("gain", -0.5),
 		],
 	)
@@ -4036,6 +4114,7 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_decay", 1_200.0),
 			("amp_sustain", 86.0),
 			("amp_release", 873.0),
+			("drift", 15.0),
 			("gain", -1.5),
 		],
 	)
@@ -4076,6 +4155,8 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_decay", 1_600.0),
 			("amp_sustain", 66.0),
 			("amp_release", 2_730.0),
+			("variation", 18.0),
+			("drift", 13.0),
 			("gain", 1.0),
 		],
 	)
@@ -4110,6 +4191,8 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_decay", 1_370.0),
 			("amp_sustain", 82.0),
 			("amp_release", 1_470.0),
+			("variation", 10.0),
+			("drift", 18.0),
 			("gain", -1.0),
 		],
 	)
@@ -4150,6 +4233,8 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_sustain", 64.0),
 			("amp_release", 1_260.0),
 			("velocity_sensitivity", 71.0),
+			("variation", 26.0),
+			("drift", 23.0),
 			("gain", 7.5),
 		],
 	)
@@ -4186,6 +4271,7 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_sustain", 61.0),
 			("amp_release", 305.0),
 			("velocity_sensitivity", 63.0),
+			("variation", 16.0),
 			("gain", 2.0),
 		],
 	)
@@ -4222,6 +4308,8 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_decay", 2_770.0),
 			("amp_sustain", 83.0),
 			("amp_release", 1_670.0),
+			("variation", 12.0),
+			("drift", 16.0),
 			("gain", 1.5),
 		],
 	)
@@ -4258,6 +4346,7 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_sustain", 31.0),
 			("amp_release", 337.0),
 			("velocity_sensitivity", 73.0),
+			("variation", 24.0),
 			("gain", 6.5),
 		],
 	)
@@ -4288,6 +4377,8 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_sustain", 76.0),
 			("amp_release", 1_250.0),
 			("velocity_sensitivity", 77.0),
+			("variation", 22.0),
+			("drift", 24.0),
 			("gain", 0.0),
 		],
 	)
@@ -4444,6 +4535,7 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_sustain", 5.0),
 			("amp_release", 338.0),
 			("velocity_sensitivity", 79.0),
+			("variation", 29.0),
 			("gain", 7.5),
 		],
 	)
@@ -4501,6 +4593,7 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_decay", 1_370.0),
 			("amp_sustain", 0.0),
 			("amp_release", 927.0),
+			("variation", 12.0),
 			("gain", 3.0),
 		],
 	)
@@ -4569,6 +4662,7 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_sustain", 8.0),
 			("amp_release", 833.0),
 			("velocity_sensitivity", 68.0),
+			("variation", 17.0),
 			("gain", 1.0),
 		],
 	)
@@ -4667,6 +4761,7 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_decay", 785.0),
 			("amp_sustain", 14.0),
 			("amp_release", 132.0),
+			("variation", 15.0),
 			("gain", 8.5),
 		],
 	)
@@ -4706,6 +4801,7 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 			("amp_decay", 610.0),
 			("amp_sustain", 11.0),
 			("amp_release", 179.0),
+			("variation", 10.0),
 			("gain", 9.0),
 		],
 	)
@@ -5469,3 +5565,66 @@ pub(super) const PRESETS: [FactoryPreset; 157] = [
 		),
 	]),
 ];
+
+#[cfg(test)]
+mod tests {
+	use super::PRESETS;
+	use crate::{MidiEvent, Transport, create, device_info};
+
+	#[test]
+	fn subs_808s_effects_and_grid_sequences_keep_their_programmed_attacks() {
+		let synth = device_info("poly_synth").unwrap();
+		for id in ["variation", "drift"] {
+			assert_eq!(synth.param(id).unwrap().default, 0.0);
+			for p in &PRESETS {
+				let locked = matches!(p.category, "808" | "FX")
+					|| p.name.ends_with(" Sub")
+					|| matches!(p.name, "Razor Grid" | "Psy Spiral" | "Orbit Arp");
+				if locked || (id == "drift" && p.category == "Bass") {
+					assert!(
+						!p.params.iter().any(|&(k, v)| k == id && v != 0.0),
+						"{}: {id}",
+						p.name
+					);
+				}
+			}
+		}
+	}
+
+	#[test]
+	fn muted_string_strikes_vary_but_replay_exactly_and_can_be_locked() {
+		let p = PRESETS.iter().find(|p| p.name == "Palm Mute").unwrap();
+		let mut synth = create("poly_synth").unwrap();
+		synth.prepare(48_000.0, 28_800);
+		for &(id, value) in p.params {
+			synth.set_param(synth.info().param_index(id).unwrap(), value);
+		}
+		// Identical 100 ms notes with enough silence to clear the first release.
+		let on = MidiEvent::NoteOn {
+			offset: 0,
+			pitch: 60,
+			velocity: 0.8,
+		};
+		let events = [
+			on,
+			MidiEvent::NoteOff {
+				offset: 4_800,
+				pitch: 60,
+			},
+			on.with_offset(24_000),
+		];
+		let render = |s: &mut dyn crate::Processor| {
+			let mut left = vec![0.0; 28_800];
+			let mut right = left.clone();
+			s.reset();
+			s.process(&mut left, &mut right, &events, &Transport::default());
+			left
+		};
+		let played = render(synth.as_mut());
+		assert!(played[..4_800] != played[24_000..]);
+		assert!(played == render(synth.as_mut()));
+		synth.set_param(synth.info().param_index("variation").unwrap(), 0.0);
+		let locked = render(synth.as_mut());
+		assert!(locked[..4_800] == locked[24_000..]);
+	}
+}

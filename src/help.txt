@@ -63,6 +63,7 @@ Compose
   midi quantize @c1 --grid 1/16 --strength 0.85     midi notes list @c1
   clip duplicate @c1 --at 4 --linked                midi export FILE.mid
   midi humanize @c1 --timing 0.02 --velocity 6 --seed 0  (simple random offsets)
+  track update @t1 --velocity-variation 25          playback only, 0..100% (0 off)
   midi arp @t1 --mode up_down --rate 4 --octaves 2 --swing 12 --steps 110:70,80:45,0,95:60:12
   midi arp @t1 [--off | --on | --clear]            no flags reads the current pattern
   midi wavetable @t1 FILE.wav [--osc 1|2]           embed and select the shared Poly Synth table
@@ -71,20 +72,31 @@ Compose
   1–16 comma-separated steps, velocity%[:gate%[:semitones]], 0 is a rest. MIDI export keeps chords.
 
 Humanize MIDI
-  humanize profiles                                humanize preview @c1 --profile keys
+  humanize profiles [--offset N --limit N]         humanize preview @c1 --profile keys
   humanize compare @c1 --profile boom_bap --b-profile tight --out Takes
+  humanize compare @c1 --profile lead --seed 7 --b-seed 7 --b-expression 0.3
   humanize apply @c1 --profile boom_bap --seed 7 --epoch E --rev R
   Profiles: natural, boom_bap, tight, bass, keys, guitar, strings, melody,
             strumming, winds, bowing,
-            pocket_drums, pocket_keys, pocket_bass, pocket_melody
+            pocket_drums, pocket_keys, pocket_bass, pocket_melody,
+            club_drums, sub_bass, pulse, pads, lead, percussion
   Scope: --id @n1 (repeatable), --pitch 42, --from 0 --to 4 (local beats)
   Controls: --amount 0..1 --timing-ms 0..60 --velocity 0..40 --bias-ms -80..80
   --swing 0..0.75 --accents 0..1 --length-pct 0..40 --strum-ms -100..100
   --snare-ms -50..50 --group-chords true|false --protect-downbeat true|false
+  --anchor 0..1 reduces shifts on beats. --preserve 0..1 protects existing off-grid timing.
+  --phrase 0..1 shapes velocity across a phrase. --expression 0..1 adds pressure,
+  timbre and pitch curves to notes held for at least 300 ms. Off by default.
+  Use lead, pads, natural, melody, pocket_melody, strings, bowing or winds.
+  Expression skips written curves, drum tracks and tracks with an active arpeggiator.
+  Use club_drums for GM kits and percussion for mallets. Only drum profiles use --snare-ms.
+  --protect-downbeat locks bar-line kicks in boom_bap and pocket_drums, all kicks
+  in club_drums and on-beat starts in sub_bass.
   Compare: [--b-profile NAME] [--b-seed N] [--out NEW_DIR [--start BEAT --end BEAT]]
   Override any control for B with --b-*, e.g. --amount 1 --b-amount 0.4 --b-seed 7.
   Compare renders original.wav, a.wav and b.wav when --out is set. Use --json for
-  per-note changes (--offset N --limit N) and revision-guarded apply requests.
+  per-note changes (--offset N --limit 1..1024) and revision-guarded apply requests.
+  Continue from next_offset. Stats and apply always cover the full selection.
   Use the same --seed across Pocket parts to share a four-bar phrase.
 
 Vocal tuning

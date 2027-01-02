@@ -5,7 +5,7 @@ mod ensemble;
 use std::collections::HashMap;
 
 use cadenza_core::ClipId;
-use cadenza_model::humanize::{Profile, Settings, Stats};
+use cadenza_model::humanize::{Profile, Settings, Stats, can_add_expression};
 use egui::{
 	Align, Align2, Button, Color32, Id, Layout, Rect, RichText, Sense, Slider, Stroke, Ui, pos2,
 	vec2,
@@ -53,6 +53,12 @@ fn profile_name(profile: Profile) -> &'static str {
 		Profile::PocketKeys => tr("Pocket Keys"),
 		Profile::PocketBass => tr("Pocket Bass"),
 		Profile::PocketMelody => tr("Pocket Melody"),
+		Profile::ClubDrums => tr("Club Drums"),
+		Profile::SubBass => tr("Sub Bass"),
+		Profile::Pulse => tr("Pulse"),
+		Profile::Pads => tr("Pads"),
+		Profile::Lead => tr("Lead"),
+		Profile::Percussion => tr("Percussion"),
 	}
 }
 
@@ -118,7 +124,12 @@ impl HumanizeUi {
 							let controls = if editing { which } else { Audition::A };
 							let before = state.humanize_settings(controls);
 							let mut settings = before;
-							options(ui, &mut settings);
+							options(ui, &mut settings, |profile| {
+								let project = state.project();
+								project.find_clip(clip).is_some_and(|(_, source)| {
+									can_add_expression(project, source, profile)
+								})
+							});
 							if editing && settings != before {
 								state.set_humanize_settings(which, settings);
 								audition(state, which);
@@ -249,35 +260,50 @@ impl HumanizeUi {
 	}
 }
 
-fn options(ui: &mut Ui, settings: &mut Settings) {
+fn profile_picker(ui: &mut Ui, settings: &mut Settings) {
+	// Two columns keep the entire list reachable at 960 × 600, with the
+	// Pocket and electronic profiles together in the second column.
+	let label = ui.label(
+		RichText::new(tr("Profile"))
+			.font(theme::semibold(12.5))
+			.color(theme::TEXT),
+	);
+	let rows = Profile::ALL.len().div_ceil(2);
+	let row_height = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
+	egui::ComboBox::from_id_salt("humanize-profile")
+		.width(164.0)
+		.height(row_height * rows as f32)
+		.selected_text(profile_name(settings.profile))
+		.show_ui(ui, |ui| {
+			ui.set_width(2.0 * 164.0 + ui.spacing().item_spacing.x);
+			ui.columns(2, |cols| {
+				for (col, profiles) in cols.iter_mut().zip(Profile::ALL.chunks(rows)) {
+					for &profile in profiles {
+						if col
+							.selectable_label(profile == settings.profile, profile_name(profile))
+							.clicked()
+						{
+							*settings = Settings {
+								seed: settings.seed,
+								..Settings::preset(profile)
+							};
+						}
+					}
+				}
+			});
+		})
+		.response
+		.labelled_by(label.id);
+}
+
+fn options(ui: &mut Ui, settings: &mut Settings, can_express: impl FnOnce(Profile) -> bool) {
 	egui::Frame::new()
 		.fill(theme::BG_PANEL)
 		.corner_radius(theme::RADIUS_LG)
 		.inner_margin(egui::Margin::same(10))
 		.show(ui, |ui| {
 			ui.horizontal_wrapped(|ui| {
-				theme::section_label(ui, tr("Profile"));
-				let row_height = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
-				egui::ComboBox::from_id_salt("humanize-profile")
-					.width(164.0)
-					.height(row_height * Profile::ALL.len() as f32)
-					.selected_text(profile_name(settings.profile))
-					.show_ui(ui, |ui| {
-						for profile in Profile::ALL {
-							if ui
-								.selectable_label(
-									profile == settings.profile,
-									profile_name(profile),
-								)
-								.clicked()
-							{
-								*settings = Settings {
-									seed: settings.seed,
-									..Settings::preset(profile)
-								};
-							}
-						}
-					});
+				profile_picker(ui, settings);
 				if ui.button(tr("Reset")).clicked() {
 					*settings = Settings::preset(settings.profile);
 				}
@@ -323,14 +349,11 @@ fn options(ui: &mut Ui, settings: &mut Settings) {
 						.suffix(" %")
 						.max_decimals(1),
 				);
-				left.horizontal_wrapped(|ui| {
-					ui.checkbox(&mut settings.group_chords, tr("Group chords"))
-						.on_hover_text(tr("Move chord notes together"));
-					if settings.profile.is_drums() {
-						ui.checkbox(&mut settings.protect_downbeat, tr("Protect downbeat"))
-							.on_hover_text(tr("Keep the kick on the downbeat"));
-					}
-				});
+				left.add_space(4.0);
+				percent(left, tr("Anchor"), &mut settings.anchor, 100.0)
+					.on_hover_text(tr("Reduce timing changes for notes that start on the beat."));
+				percent(left, tr("Preserve timing"), &mut settings.preserve, 100.0)
+					.on_hover_text(tr("Reduce timing changes for notes already played off the grid."));
 				let right = &mut cols[1];
 				control(
 					right,
@@ -354,6 +377,9 @@ fn options(ui: &mut Ui, settings: &mut Settings) {
 				} else {
 					tr("Spread chord notes from low to high. Negative values reverse the order.")
 				});
+				right.add_space(4.0);
+				percent(right, tr("Phrasing"), &mut settings.phrase, 100.0)
+					.on_hover_text(tr("Shape velocity so a phrase builds and then relaxes."));
 				if settings.profile.is_drums() {
 					control(
 						right,
@@ -362,7 +388,34 @@ fn options(ui: &mut Ui, settings: &mut Settings) {
 							.suffix(" ms")
 							.max_decimals(1),
 					);
+				} else {
+					let enabled = can_express(settings.profile);
+					let response = right.add_enabled_ui(enabled, |ui| {
+						percent(ui, tr("Expression"), &mut settings.expression, 100.0)
+					}).inner;
+					if enabled {
+						response.on_hover_text(tr("Add subtle pressure, timbre and pitch changes to held notes. Existing curves are kept."));
+					} else {
+						response.on_disabled_hover_text(tr("Choose a sustained profile such as Lead or Pads. Drums and arpeggiated parts do not use expression."));
+					}
 				}
+			});
+			ui.horizontal_wrapped(|ui| {
+				ui.checkbox(&mut settings.group_chords, tr("Group chords"))
+					.on_hover_text(tr("Move chord notes together"));
+				let (label, tooltip) = match settings.profile {
+					Profile::ClubDrums => (
+						tr("Protect all kicks"),
+						tr("Keep every GM kick at its original time, even off the beat."),
+					),
+					Profile::SubBass => (
+						tr("Lock to beat"),
+						tr("Keep notes that start on the beat at their original time."),
+					),
+					p if p.is_drums() => (tr("Protect downbeat"), tr("Keep the kick on the downbeat")),
+					_ => return,
+				};
+				ui.checkbox(&mut settings.protect_downbeat, label).on_hover_text(tooltip);
 			});
 		});
 }
@@ -385,18 +438,19 @@ fn percent(ui: &mut Ui, label: &str, value: &mut f64, max: f64) -> egui::Respons
 fn control(ui: &mut Ui, label: &str, slider: Slider<'_>) -> egui::Response {
 	ui.horizontal(|ui| {
 		ui.spacing_mut().item_spacing.x = 6.0;
-		ui.spacing_mut().slider_width = (ui.available_width() - 185.0).max(55.0);
-		let id = ui
+		let label_width = (ui.available_width() * 0.35).min(124.0);
+		ui.spacing_mut().slider_width = (ui.available_width() - label_width - 87.0).max(55.0);
+		let label = ui
 			.allocate_ui_with_layout(
-				vec2(98.0, 22.0),
+				vec2(label_width, 22.0),
 				Layout::left_to_right(Align::Center),
 				|ui| {
-					ui.set_min_width(98.0);
-					ui.add(egui::Label::new(label).truncate()).id
+					ui.set_min_width(label_width);
+					ui.add(egui::Label::new(label).truncate())
 				},
 			)
 			.inner;
-		ui.add(slider.trailing_fill(true)).labelled_by(id)
+		ui.add(slider.trailing_fill(true)).labelled_by(label.id) | label
 	})
 	.inner
 }
@@ -540,6 +594,16 @@ impl Chart {
 				))
 				.color(ink),
 			);
+			if self.settings.expression > 0.0 {
+				ui.label(
+					RichText::new(format!(
+						"{}  {}",
+						tr("Notes with new expression"),
+						stats.expression_changed
+					))
+					.color(theme::TEXT_DIM),
+				);
+			}
 			for (label, value) in [
 				(
 					tr("Timing RMS"),
@@ -562,7 +626,11 @@ impl Chart {
 fn all_profiles_can_be_selected_at_minimum_window_size() {
 	use cadenza_core::{PPQ, Tick};
 	use cadenza_model::{Clip, Document, Note, Project, Track, TrackKind};
-	use egui_kittest::{Harness, kittest::Queryable};
+	use egui::accesskit::Role;
+	use egui_kittest::{
+		Harness,
+		kittest::{NodeT, Queryable},
+	};
 
 	let mut state = AppState::headless();
 	let mut project = Project::new("Take");
@@ -594,12 +662,49 @@ fn all_profiles_can_be_selected_at_minimum_window_size() {
 			state,
 		);
 	h.run_steps(4);
+	h.get_by_label("Regenerate").click();
+	h.run_steps(3);
+	let seed = h.state().humanize_settings(Audition::A).seed;
 	for profile in Profile::ALL.into_iter().rev() {
 		let current = h.state().humanize_settings(Audition::A).profile;
 		h.get_by_value(profile_name(current)).click();
 		h.run_steps(3);
-		h.get_by_label(profile_name(profile)).click();
+		let entry = h.get_by_label(profile_name(profile));
+		assert!(entry.rect().top() >= 0.0 && entry.rect().bottom() <= 600.0);
+		entry.click();
 		h.run_steps(3);
-		assert_eq!(h.state().humanize_settings(Audition::A).profile, profile);
+		assert_eq!(
+			h.state().humanize_settings(Audition::A),
+			Settings {
+				seed,
+				..Settings::preset(profile)
+			},
+		);
+		let snare = h.query_by_role_and_label(Role::Slider, "Snare offset");
+		assert_eq!(snare.is_some(), profile.is_drums());
+		let expression = h.query_by_role_and_label(Role::Slider, "Expression");
+		if profile.is_drums() {
+			assert!(expression.is_none());
+		} else {
+			let project = h.state().project();
+			let source = project.find_clip(id).unwrap().1;
+			assert_eq!(
+				!expression.unwrap().accesskit_node().is_disabled(),
+				can_add_expression(project, source, profile),
+			);
+		}
+		let protection = match profile {
+			Profile::ClubDrums => "Protect all kicks",
+			Profile::SubBass => "Lock to beat",
+			Profile::PocketDrums | Profile::BoomBap => "Protect downbeat",
+			_ => continue,
+		};
+		let before = h.state().humanize_settings(Audition::A).protect_downbeat;
+		h.get_by_role_and_label(Role::CheckBox, protection).click();
+		h.run_steps(3);
+		assert_ne!(
+			h.state().humanize_settings(Audition::A).protect_downbeat,
+			before
+		);
 	}
 }

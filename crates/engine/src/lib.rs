@@ -33,6 +33,7 @@ mod render;
 mod samples;
 mod schedule;
 pub mod snippet;
+mod velocity;
 pub mod wavetable;
 
 pub use analysis::{BandEnergy, LevelStats, MixReport, TrackLevel};

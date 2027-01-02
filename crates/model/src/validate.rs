@@ -886,6 +886,17 @@ pub(crate) fn track_folder(
 	Ok(())
 }
 
+pub(crate) fn velocity_variation(kind: TrackKind, value: u8) -> Result<(), ModelError> {
+	if kind != TrackKind::Instrument || value > 100 {
+		return Err(ModelError::invalid(
+			"velocity variation",
+			value.to_string(),
+			"expected 0 to 100 on an instrument track",
+		));
+	}
+	Ok(())
+}
+
 pub(crate) fn track(project: &Project, track: &Track) -> Result<(), ModelError> {
 	name("track", &track.name)?;
 	if let Some(folder) = track.folder {
@@ -911,6 +922,9 @@ pub(crate) fn track(project: &Project, track: &Track) -> Result<(), ModelError> 
 		));
 	}
 	track_input(track.id, track.kind, track.input.as_ref())?;
+	if track.velocity_variation != 0 {
+		velocity_variation(track.kind, track.velocity_variation)?;
+	}
 	if let Some(arp) = &track.arpeggiator {
 		arp.validate(track)?;
 	}

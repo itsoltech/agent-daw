@@ -8,6 +8,7 @@ use std::str::FromStr;
 
 use anyhow::{Context as _, Result, bail, ensure};
 use cadenza_core::{NoteId, Tick};
+use cadenza_mcp::tools::clips::{bend_shape, value_shape};
 use cadenza_model::{
     Clip,
     humanize::{Plan, Profile, Settings, frozen_track, plan},
@@ -25,13 +26,18 @@ const CONTROLS: &[&str] = &[
     "--bias-ms",
     "--swing",
     "--accents",
+    "--anchor",
+    "--preserve",
+    "--phrase",
+    "--expression",
     "--length-pct",
     "--strum-ms",
     "--snare-ms",
     "--group-chords",
     "--protect-downbeat",
 ];
-const FILTERS: &[&str] = &["--id", "--pitch", "--from", "--to", "--offset", "--limit"];
+const FILTERS: &[&str] = &["--id", "--pitch", "--from", "--to"];
+const PAGING: &[&str] = &["--offset", "--limit"];
 const COMPARE: &[&str] = &["--out", "--start", "--end"];
 
 fn option<T: FromStr>(args: &Args, flag: &str) -> Result<Option<T>> {
@@ -51,6 +57,39 @@ fn beat(args: &Args, flag: &str) -> Result<Option<f64>> {
         "invalid beat for {flag}"
     );
     Ok(v)
+}
+
+fn page(args: &Args, default_limit: usize) -> Result<(usize, usize)> {
+    let offset = option(args, "--offset")?.unwrap_or(0);
+    let limit = option(args, "--limit")?.unwrap_or(default_limit);
+    ensure!((1..=1024).contains(&limit), "limit must be 1..=1024");
+    Ok((offset, limit))
+}
+
+fn profiles(args: &Args) -> Result<Value> {
+    args.check(0, PAGING)?;
+    for flag in PAGING {
+        ensure!(args.all(flag).len() <= 1, "duplicate {flag}");
+    }
+    let total = Profile::ALL.len();
+    let (offset, limit) = page(args, total)?;
+    let end = offset.saturating_add(limit).min(total);
+    let page = &Profile::ALL[offset.min(end)..end];
+    let profiles = page
+        .iter()
+        .copied()
+        .map(Settings::preset)
+        .collect::<Vec<_>>();
+    let text = page
+        .iter()
+        .copied()
+        .map(Profile::id)
+        .collect::<Vec<_>>()
+        .join(", ");
+    Ok(json!({
+        "profiles":profiles, "text":text, "total":total, "offset":offset,
+        "limit":limit, "next_offset":(end < total).then_some(end)
+    }))
 }
 
 fn preset(name: &str) -> Result<Settings> {
@@ -88,6 +127,10 @@ fn settings(args: &Args, base: Option<Settings>) -> Result<Settings> {
         bias_ms,
         swing,
         accents,
+        anchor,
+        preserve,
+        phrase,
+        expression,
         length_pct,
         strum_ms,
         snare_ms,
@@ -95,8 +138,12 @@ fn settings(args: &Args, base: Option<Settings>) -> Result<Settings> {
         protect_downbeat
     );
     ensure!(
-        s.profile.is_drums() || (s.snare_ms == 0.0 && !s.protect_downbeat),
-        "snare-ms and protect-downbeat require profile boom_bap or pocket_drums"
+        s.profile.is_drums() || s.snare_ms == 0.0,
+        "--snare-ms requires boom_bap, pocket_drums or club_drums"
+    );
+    ensure!(
+        s.profile.is_drums() || s.profile == Profile::SubBass || !s.protect_downbeat,
+        "--protect-downbeat requires boom_bap, pocket_drums, club_drums or sub_bass"
     );
     Ok(s)
 }
@@ -153,9 +200,7 @@ impl<'a> Scope<'a> {
             );
         }
         let ids = selection(ctx, clip, args)?;
-        let offset = option(args, "--offset")?.unwrap_or(0);
-        let limit = option(args, "--limit")?.unwrap_or(32);
-        ensure!((1..=1024).contains(&limit), "limit must be 1..=1024");
+        let (offset, limit) = page(args, 32)?;
         let mut filters = json!({});
         if args.has("--id") {
             filters["ids"] = json!(args.all("--id"));
@@ -198,12 +243,27 @@ impl<'a> Scope<'a> {
                 - tempo.tick_to_seconds(clip.start + n.start))
                 * 1000.0;
             let velocity = |v: f32| (v * 127.0).round() as u8;
-            changes.push(json!({
+            let mut change = json!({
                 "id":ctx.refs.note_id(clip.id,n.id), "pitch":n.pitch, "shift_ms":ms,
                 "velocity_delta": (f64::from(p.velocity.unwrap_or(n.velocity)) - f64::from(n.velocity)) * 127.0,
                 "before":{"start":n.start.beats(), "length":n.length.beats(), "velocity":velocity(n.velocity)},
                 "after":{"start":start.beats(), "length":p.length.unwrap_or(n.length).beats(), "velocity":velocity(p.velocity.unwrap_or(n.velocity))}
-            }));
+            });
+            // Same compact, note-relative shapes as midi notes list. Only include
+            // lanes the patch edits so a performance can be paged economically.
+            if let Some(bend) = &p.bend {
+                change["before"]["bend"] = json!(bend_shape(&n.bend));
+                change["after"]["bend"] = json!(bend_shape(bend));
+            }
+            if let Some(pressure) = &p.pressure {
+                change["before"]["pressure"] = json!(value_shape(&n.pressure));
+                change["after"]["pressure"] = json!(value_shape(pressure));
+            }
+            if let Some(timbre) = &p.timbre {
+                change["before"]["timbre"] = json!(value_shape(&n.timbre));
+                change["after"]["timbre"] = json!(value_shape(timbre));
+            }
+            changes.push(change);
         }
         let next = self.offset.saturating_add(changes.len());
         let linked: Vec<_> = ctx
@@ -214,7 +274,7 @@ impl<'a> Scope<'a> {
             .map(|id| ctx.refs.id(id))
             .collect();
         let stats = &plan.stats;
-        let text = format!(
+        let mut text = format!(
             "{} · {} / {} changed · RMS {:.2} ms · velocity {:.2} · {} constrained · {} linked copies",
             settings.profile.id(),
             stats.changed,
@@ -224,6 +284,12 @@ impl<'a> Scope<'a> {
             stats.constrained,
             linked.len()
         );
+        if settings.expression > 0.0 {
+            text.push_str(&format!(
+                " · notes with new expression {}",
+                stats.expression_changed
+            ));
+        }
         let mut apply = json!(settings);
         apply
             .as_object_mut()
@@ -235,7 +301,8 @@ impl<'a> Scope<'a> {
         apply["rev"] = json!(ctx.rev);
         let data = json!({
             "clip":ctx.refs.id(clip.id), "settings":settings, "stats":stats, "changes":changes,
-            "offset":self.offset, "next_offset":(next < plan.patches.len()).then_some(next),
+            "offset":self.offset, "limit":self.limit, "total":plan.patches.len(),
+            "next_offset":(next < plan.patches.len()).then_some(next),
             "linked_clips":linked, "text":text, "apply":apply
         });
         Ok((plan, data))
@@ -247,10 +314,7 @@ pub async fn run(ctx: &mut Context, argv: &[String]) -> Result<Value> {
         bail!("usage: humanize profiles | preview | compare | apply");
     };
     if action == "profiles" {
-        ensure!(rest.is_empty(), "usage: humanize profiles");
-        let profiles = Profile::ALL.map(Settings::preset);
-        let text = Profile::ALL.map(Profile::id).join(", ");
-        return Ok(json!({"profiles":profiles, "text":text}));
+        return profiles(&Args::parse(rest, &[])?);
     }
     ensure!(
         matches!(action.as_str(), "preview" | "compare" | "apply"),
@@ -259,6 +323,7 @@ pub async fn run(ctx: &mut Context, argv: &[String]) -> Result<Value> {
     let args = Args::parse(rest, &[])?;
     let mut flags = CONTROLS.to_vec();
     flags.extend_from_slice(FILTERS);
+    flags.extend_from_slice(PAGING);
     let b_flags: Vec<_>;
     if action == "compare" {
         b_flags = CONTROLS

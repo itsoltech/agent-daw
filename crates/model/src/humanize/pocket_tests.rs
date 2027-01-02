@@ -170,6 +170,100 @@ fn signed_roll_is_controllable_and_does_not_absorb_a_short_run() {
 }
 
 #[test]
+fn rolled_keys_share_the_strongest_anchor_or_preserve_setting() {
+	// At 125 BPM a -30 ms bias moves the right hand 60 ticks earlier.
+	// Protecting only C used to put the other two fingers ahead of it.
+	for start in [960, 940] {
+		let p = song([
+			note(60, start, 480),
+			note(64, start + 20, 480),
+			note(67, start + 40, 480),
+		]);
+		for (anchor, preserve, shift) in [
+			(0.0, 0.0, -60),
+			(1.0, 0.0, 0),
+			(0.0, 1.0, 0),
+			(0.5, 0.25, -30),
+			(0.25, 0.75, -15),
+		] {
+			let settings = Settings {
+				profile: Profile::PocketKeys,
+				bias_ms: -30.0,
+				anchor,
+				preserve,
+				..controls()
+			};
+			let after = apply(&p, &all(&p, settings));
+			for (old, new) in clip(&p).notes().iter().zip(clip(&after).notes()) {
+				assert_eq!(new.pitch, old.pitch);
+				assert_eq!(new.start.0, old.start.0 + shift);
+			}
+		}
+	}
+}
+
+#[test]
+fn partially_protected_roll_reserves_space_between_fixed_fingers() {
+	let p = song([note(60, 960, 480), note(64, 980, 480), note(67, 1000, 480)]);
+	let middle = clip(&p).notes()[1].id;
+	for (bias_ms, expected) in [(-30.0, 961), (30.0, 999)] {
+		let settings = Settings {
+			profile: Profile::PocketKeys,
+			anchor: 0.5,
+			bias_ms,
+			..controls()
+		};
+		let take = plan(&p, clip(&p).id, &BTreeSet::from([middle]), &settings).unwrap();
+		assert_eq!(take.patches.len(), 1);
+		assert_eq!(take.patches[0].start, Some(Tick(expected)));
+		assert_eq!(take.stats.constrained, 1);
+	}
+}
+
+#[test]
+fn protected_roll_still_allows_explicit_reversal_and_keeps_grid_attacks_free() {
+	let p = song([
+		note(60, 960, 480),
+		note(64, 980, 480),
+		note(67, 1000, 480),
+		note(60, 2040, 480),
+		note(64, 2080, 480),
+		note(67, 2080, 480),
+	]);
+	let s = Settings {
+		profile: Profile::PocketKeys,
+		anchor: 0.1,
+		strum_ms: -20.,
+		..controls()
+	};
+	let reversed = apply(&p, &all(&p, s));
+	let notes = clip(&reversed).notes();
+	assert_eq!(
+		[notes[0].pitch, notes[1].pitch, notes[2].pitch],
+		[67, 64, 60]
+	);
+	let moved = apply(
+		&p,
+		&all(
+			&p,
+			Settings {
+				preserve: 1.0,
+				bias_ms: 20.0,
+				strum_ms: 0.0,
+				..s
+			},
+		),
+	);
+	// Straight 32nd and sixteenth-triplet positions do not trigger Preserve.
+	let starts = clip(&moved)
+		.notes()
+		.iter()
+		.map(|n| n.start.0)
+		.collect::<Vec<_>>();
+	assert_eq!(starts, [960, 980, 1000, 2080, 2120, 2120]);
+}
+
+#[test]
 fn selected_finger_of_a_roll_stays_between_fixed_repeated_notes() {
 	let mut middle = note(64, 340, 140);
 	middle.bend.push(NoteBendPoint {

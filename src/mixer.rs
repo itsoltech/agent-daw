@@ -149,11 +149,23 @@ fn track(ctx: &mut Context, action: &str, a: &Args) -> Result<Value> {
         "update" => {
             a.check(
                 1,
-                &["--name", "--color", "--folder", "--instrument", "--preset"],
+                &[
+                    "--name",
+                    "--color",
+                    "--folder",
+                    "--instrument",
+                    "--preset",
+                    "--velocity-variation",
+                ],
             )?;
             let mut commands = Vec::new();
-            if a.has("--name") || a.has("--color") {
+            if a.has("--name") || a.has("--color") || a.has("--velocity-variation") {
                 let patch = TrackPatch {
+                    velocity_variation: a
+                        .get("--velocity-variation")
+                        .map(str::parse::<u8>)
+                        .transpose()
+                        .context("velocity variation must be an integer from 0 to 100")?,
                     name: a.get("--name").map(str::to_owned),
                     color: a
                         .get("--color")

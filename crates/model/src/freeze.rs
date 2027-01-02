@@ -16,6 +16,8 @@ struct FreezeSource<'a> {
 	instrument: Option<Device>,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	arpeggiator: Option<&'a crate::Arpeggiator>,
+	#[serde(skip_serializing_if = "crate::project::velocity_fixed")]
+	velocity_variation: u8,
 	inserts: Vec<Device>,
 	clips: Vec<crate::project::Clip>,
 	lanes: Vec<&'a AutomationLane>,
@@ -94,6 +96,7 @@ fn source_bytes(project: &Project, t: &Track) -> Vec<u8> {
 		kind: t.kind,
 		instrument: t.instrument.as_ref().map(portable),
 		arpeggiator: t.arpeggiator.as_deref().filter(|a| a.enabled),
+		velocity_variation: t.velocity_variation,
 		inserts: t.channel.inserts.iter().map(portable).collect(),
 		clips,
 		lanes,
@@ -107,7 +110,7 @@ mod tests {
 	use cadenza_core::{ParamAddress, Tick};
 
 	use crate::project::{Clip, Freeze, Note};
-	use crate::{ChannelPatch, Command, Document};
+	use crate::{ChannelPatch, Command, Document, TrackPatch};
 
 	use super::*;
 
@@ -171,6 +174,35 @@ mod tests {
 		})
 		.unwrap();
 		assert!(doc.project().freeze_is_stale(id));
+	}
+
+	#[test]
+	fn velocity_variation_changes_the_freeze_source_and_undo_restores_it() {
+		let (mut doc, id) = frozen();
+		let project = doc.project();
+		let original = project.freeze_source(id).unwrap();
+		// Disabled variation must preserve fingerprints from older projects.
+		let bytes = source_bytes(project, project.track(id).unwrap());
+		let source: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+		assert!(source.get("velocity_variation").is_none());
+
+		let set = |amount| Command::UpdateTrack {
+			track: id,
+			patch: TrackPatch {
+				velocity_variation: Some(amount),
+				..TrackPatch::default()
+			},
+		};
+		doc.execute(set(40)).unwrap();
+		assert!(doc.project().freeze_is_stale(id));
+		let varied = doc.project().freeze_source(id).unwrap();
+		doc.execute(set(80)).unwrap();
+		assert_ne!(doc.project().freeze_source(id).unwrap(), varied);
+		doc.undo().unwrap();
+		assert_eq!(doc.project().freeze_source(id).unwrap(), varied);
+		doc.undo().unwrap();
+		assert_eq!(doc.project().freeze_source(id).unwrap(), original);
+		assert!(!doc.project().freeze_is_stale(id));
 	}
 
 	#[test]

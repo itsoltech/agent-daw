@@ -147,9 +147,13 @@ W otwartym edytorze **Notes** zaznacz nutę i napisz w czacie „Przenieś drug�
 
 ## Porównanie wykonań MIDI
 
-Zaznacz klip MIDI, otwórz piano roll (**F7**) i kliknij **Humanize** obok **Quantize**. Program dobiera [profil wariantu A](docs/humanize.md#profile) do każdego z 40 brzmień. **Strumming** zmienia kierunek uderzeń kostki, **Winds** zostawia czas na oddech, a **Bowing** rozróżnia legato i oddzielne pociągnięcia smyczka. Wariant **B** zaczyna od **Tight**.
+Zaznacz klip MIDI, otwórz piano roll (**F7**) i kliknij **Humanize** obok **Quantize**. Możesz też wcześniej zaznaczyć tylko część nut. Program proponuje dla **A** jeden z [21 profili gry](docs/humanize.md#profile). Rozpoznaje 40 brzmień samplera, uwzględnia ustawienia syntezatorów, zestawy perkusyjne, warstwy Instrument Rack i włączony arpeggiator. Wariant **B** zaczyna od **Tight**.
+
+Na perkusji spróbuj **Club Drums**, żeby urozmaicić hi-hat i zachować czas każdego uderzenia stopy. Na skrzypcach wybierz **Bowing** i zwiększ **Phrasing**, żeby fraza narastała i cichła. **Expression** dodaje delikatne zmiany w trakcie długich nut. Suwaki [Anchor i Preserve timing](docs/humanize.md#puls-fraza-i-ekspresja) ograniczają przesunięcia wejść na pulsie i nut już zagranych poza siatką.
 
 Naciśnij spację i przełączaj **Original**, **A** i **B**. Dobierz siłę zmian suwakiem **Amount** i zatwierdź wybrane wykonanie przez **Apply A** lub **Apply B**. W [przykładzie „Kalka”](docs/humanize.md) usłyszysz wpływ swingu, opóźnienia werbla i zmiennych akcentów na tle tej samej partii basu.
+
+Żeby zmienić tylko dynamikę podczas odtwarzania, w inspektorze ścieżki instrumentalnej ustaw [Velocity variation](docs/mixer.md#dynamika-podczas-odtwarzania) na 25%. Działa też na kolejne kroki arpeggiatora. Nuty w klipie pozostają bez zmian. W Poly Synth osobne pokrętło [Variation](docs/electronic.md#równa-stopa-i-zmienne-akcenty) różnicuje barwę i obwiednię kolejnych ataków.
 
 W trybie **Song** wybierz **Pocket Drums** na klipie perkusji. Pod **Play together** przypisz pozostałym klipom role **Pocket Bass**, **Pocket Keys** i **Pocket Melody**. Partie [dzielą wspólny puls](docs/humanize.md#wspólna-fraza-pocket). Po zatwierdzeniu jedno cofnięcie przywraca wszystkie partie.
 

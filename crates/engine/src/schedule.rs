@@ -133,6 +133,7 @@ fn curve_event(kind: Option<NoteExpressionKind>, pitch: u8, value: f32, offset: 
 
 #[derive(Debug, Default)]
 pub(crate) struct MidiSchedule {
+	pub(crate) variation: crate::velocity::Variation,
 	events: Vec<ScheduledEvent>,
 	cursor: usize,
 	/// Sorted by `start`; used only by [`Self::chase`] and [`Self::max_chase_notes`].
@@ -146,6 +147,14 @@ pub(crate) struct MidiSchedule {
 
 impl MidiSchedule {
 	pub fn from_clips(clips: &[Clip], tempo: &TempoMap, sample_rate: f64) -> Self {
+		Self::performance(clips, tempo, sample_rate, Default::default())
+	}
+	pub fn performance(
+		clips: &[Clip],
+		tempo: &TempoMap,
+		sample_rate: f64,
+		variation: crate::velocity::Variation,
+	) -> Self {
 		let mut events = Vec::new();
 		let mut spans = Vec::new();
 		let mut controls: Vec<ControlLane> = Vec::new();
@@ -215,7 +224,11 @@ impl MidiSchedule {
 				let on = tempo.tick_to_sample(clip.start + note.start, sample_rate) as i64;
 				let off = (tempo.tick_to_sample(clip.start + end, sample_rate) as i64).max(on + 1);
 				let pitch = note.pitch.min(127);
-				let velocity = note.velocity.clamp(0.0, 1.0);
+				let velocity = variation.play(
+					(clip.start + note.start).0 as u64,
+					pitch,
+					note.velocity.clamp(0.0, 1.0),
+				);
 				// Each curve from the note-on (the value in effect there) to its end.
 				let played = end - note.start;
 				let mut runs = [(0u32, 0u32); 3];
@@ -282,6 +295,7 @@ impl MidiSchedule {
 		}
 		Self {
 			events,
+			variation,
 			cursor: 0,
 			notes: spans,
 			controls,

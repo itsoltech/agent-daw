@@ -1267,7 +1267,7 @@ impl ArrangeUi {
 							patch: TrackPatch {
 								name: Some(name),
 								color: None,
-								input: None,
+								..TrackPatch::default()
 							},
 						});
 					}
@@ -2914,6 +2914,7 @@ fn track_menu(
 	}
 	if track.kind == TrackKind::Instrument {
 		super::arpeggiator::menu(ui, state, Some(track.id));
+		super::inspector::velocity_variation(ui, state, track.id);
 		ui.separator();
 	}
 	if ui.button(tr("Rename")).clicked() {
@@ -3006,7 +3007,7 @@ fn track_menu(
 					patch: TrackPatch {
 						name: None,
 						color: Some(Some(hex.to_owned())),
-						input: None,
+						..TrackPatch::default()
 					},
 				});
 				ui.close();
@@ -4120,4 +4121,58 @@ pub(crate) fn toolbar_divider(ui: &mut Ui) {
 		Stroke::new(1.0, theme::BORDER_STRONG),
 	);
 	ui.add_space(4.0);
+}
+
+#[test]
+fn instrument_track_menu_edits_the_current_velocity_variation() {
+	use egui::accesskit::Role;
+	use egui_kittest::{
+		Harness,
+		kittest::{NodeT, Queryable},
+	};
+
+	let mut state = AppState::headless();
+	let mut keys = Track::new("Keys", TrackKind::Instrument);
+	keys.velocity_variation = 17;
+	let id = keys.id;
+	assert!(state.apply(Command::AddTrack {
+		track: keys,
+		index: None
+	}));
+	let mut h = Harness::builder()
+		.with_size(vec2(960.0, 600.0))
+		.build_ui_state(
+			move |ui, state: &mut AppState| {
+				if theme::needs_apply(ui.ctx()) {
+					theme::apply(ui.ctx());
+					ui.ctx().request_discard("fonts");
+					return;
+				}
+				ui.button("Keys").context_menu(|ui| {
+					let t = state.project().track(id).unwrap().clone();
+					track_menu(ui, state, &t, &mut None);
+				});
+			},
+			state,
+		);
+	h.run_steps(3);
+	h.get_by_label("Keys").click_secondary();
+	h.run_steps(3);
+	let slider = h.get_by_role_and_label(Role::Slider, tr("Velocity variation"));
+	assert_eq!(slider.accesskit_node().numeric_value(), Some(17.0));
+	assert!(h.get_by_label("17%").rect().left() >= slider.rect().right());
+	assert!(h.get_by_label(tr("Delete track")).rect().bottom() <= 600.0);
+	let before = h.state().document().history_labels().len();
+	slider.click();
+	h.run_steps(3);
+	assert_eq!(h.state().document().history_labels().len(), before + 1);
+	assert_eq!(
+		h.state().project().track(id).unwrap().velocity_variation,
+		50
+	);
+	h.state_mut().undo();
+	assert_eq!(
+		h.state().project().track(id).unwrap().velocity_variation,
+		17
+	);
 }

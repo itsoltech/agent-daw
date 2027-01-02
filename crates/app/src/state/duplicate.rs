@@ -157,6 +157,7 @@ pub fn duplicate_track(project: &Project, track: TrackId) -> Option<(Command, Tr
 		color: source.color.clone(),
 		instrument,
 		arpeggiator: source.arpeggiator.clone(),
+		velocity_variation: source.velocity_variation,
 		clips,
 		channel: Channel {
 			volume_db: source.channel.volume_db,

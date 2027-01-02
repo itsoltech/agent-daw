@@ -563,6 +563,7 @@ pub fn build_import_command(
 					folder: None,
 					freeze: None,
 					arpeggiator: None,
+					velocity_variation: 0,
 				};
 				commands.push(Command::AddTrack { track, index: None });
 			}

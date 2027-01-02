@@ -17,6 +17,10 @@ use crate::sample::SampleZone;
 /// Current on-disk format version written by [`Project::save_json`].
 pub const FORMAT_VERSION: u32 = 1;
 
+pub(crate) fn velocity_fixed(percent: &u8) -> bool {
+	*percent == 0
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Project {
 	pub format_version: u32,
@@ -90,6 +94,9 @@ pub struct Track {
 	/// Per-track MIDI processing before the instrument. Source clips remain editable.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub arpeggiator: Option<Box<crate::Arpeggiator>>,
+	/// Percentage of the performance velocity variation applied before the instrument.
+	#[serde(default, skip_serializing_if = "velocity_fixed")]
+	pub velocity_variation: u8,
 	/// Kept sorted by (start, id).
 	#[serde(default)]
 	pub clips: Vec<Clip>,
@@ -782,6 +789,7 @@ impl Track {
 			color: None,
 			instrument: None,
 			arpeggiator: None,
+			velocity_variation: 0,
 			clips: Vec::new(),
 			channel: Channel::default(),
 			input: None,

@@ -213,7 +213,7 @@ fn every_command_round_trips() {
 			patch: TrackPatch {
 				name: Some("Lead 2".into()),
 				color: Some(None),
-				input: None,
+				..TrackPatch::default()
 			},
 		},
 		Command::UpdateTrack {
@@ -221,7 +221,7 @@ fn every_command_round_trips() {
 			patch: TrackPatch {
 				name: None,
 				color: Some(Some("#00FF00".into())),
-				input: None,
+				..TrackPatch::default()
 			},
 		},
 		Command::SetChannel {
@@ -474,6 +474,63 @@ fn every_command_round_trips() {
 		after
 			.validate()
 			.unwrap_or_else(|e| panic!("{} left an invalid project: {e}", cmd.op()));
+	}
+}
+
+#[test]
+fn instrument_velocity_variation_round_trips_and_zero_restores_legacy_json() {
+	let fx = fixture();
+	let set = |amount| Command::UpdateTrack {
+		track: fx.lead,
+		patch: TrackPatch {
+			velocity_variation: Some(amount),
+			..TrackPatch::default()
+		},
+	};
+	let original = fx.project.to_json_string().unwrap();
+	assert!(!original.contains("velocity_variation"));
+	assert_eq!(Project::from_json_str(&original).unwrap(), fx.project);
+	// A patch must distinguish an explicit reset from leaving the setting alone.
+	let reset = serde_json::to_value(set(0)).unwrap();
+	assert_eq!(reset["velocity_variation"], json!(0));
+	for amount in [1, 50, 100] {
+		let edited = round_trip(&fx.project, set(amount));
+		assert_eq!(edited.track(fx.lead).unwrap().velocity_variation, amount);
+		let saved = edited.to_json_string().unwrap();
+		assert_eq!(Project::from_json_str(&saved).unwrap(), edited);
+		let restored = round_trip(&edited, serde_json::from_value(reset.clone()).unwrap());
+		assert_eq!(restored.to_json_string().unwrap(), original);
+	}
+}
+
+#[test]
+fn invalid_velocity_variation_is_rejected_on_edit_and_load() {
+	let fx = fixture();
+	for (track, amount) in [
+		(fx.lead, 101),
+		(fx.lead, u8::MAX),
+		(fx.audio, 50),
+		(fx.reverb, 1),
+	] {
+		let cmd = Command::UpdateTrack {
+			track,
+			patch: TrackPatch {
+				name: Some("Must stay unchanged".into()),
+				velocity_variation: Some(amount),
+				..TrackPatch::default()
+			},
+		};
+		assert!(matches!(
+			exec_err(&fx.project, cmd),
+			ModelError::InvalidValue { .. }
+		));
+
+		let mut bad = fx.project.clone();
+		bad.track_mut(track).unwrap().velocity_variation = amount;
+		assert!(matches!(
+			Project::from_json_str(&bad.to_json_string().unwrap()),
+			Err(ModelError::InvalidValue { .. })
+		));
 	}
 }
 
@@ -1001,7 +1058,7 @@ fn validation_errors() {
 				patch: TrackPatch {
 					name: None,
 					color: Some(Some("orange".into())),
-					input: None,
+					..TrackPatch::default()
 				}
 			}
 		),
@@ -1332,7 +1389,7 @@ fn command_json_shape_is_stable() {
 				patch: TrackPatch {
 					name: Some("Bass".into()),
 					color: Some(None),
-					input: None,
+					..TrackPatch::default()
 				},
 			},
 			json!({"op": "update_track", "track": t(1), "name": "Bass", "color": null}),

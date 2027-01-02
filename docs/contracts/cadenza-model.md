@@ -32,6 +32,15 @@ progress within the swung step. The [player](cadenza-engine.md#track-arpeggiator
 and editor share this calculation. The rhythm and pitch cycles repeat independently.
 Rests advance both cycles. The original notes and controller lanes stay in the clip.
 
+## Track velocity variation
+
+`Track::velocity_variation` is an integer percentage (`u8`, 0–100) for
+[playback](cadenza-engine.md#track-velocity-variation). `Command::UpdateTrack`
+accepts this field only for instrument tracks. Omitting it from `TrackPatch`
+keeps the previous value. Zero disables variation and is the default for older projects.
+The project, `TrackSummary` and `freeze_source` omit zero, preserving existing
+files and freeze fingerprints. A nonzero setting participates in freeze checks.
+
 ## Drawn LFO
 
 An LFO in `Device::modulators` accepts the existing shape strings `sine`, `triangle`,
@@ -64,6 +73,66 @@ slot and oscillator selection together with `Command::SetDeviceState`.
 Before base64 encoding, the payload starts with four ASCII bytes `WT01`,
 followed by 1–32 mono cycles of 2048 signed little-endian 16-bit samples each.
 
+## MIDI Humanize
+
+`model::humanize` shares one planner across the piano roll, the `humanize` CLI,
+`daw_humanize` and profile-based `humanize_notes`. Resolve `Settings::preset`
+before overrides. `plan` validates the settings and returns seeded note patches
+and statistics for one project snapshot. An empty ID set selects all notes
+starting inside the clip. Explicit IDs must all be visible, so callers must
+handle an empty filter result separately. Amount zero gives an empty plan.
+`Plan::command` returns one `UpdateNotes` for changes to start, velocity,
+length or expression. It returns `None` for an empty plan.
+
+`Profile::ALL` exposes `natural`, `boom_bap`, `tight`, `bass`, `keys`, `guitar`,
+`strings`, `melody`, `strumming`, `winds`, `bowing`, `pocket_drums`, `pocket_keys`,
+`pocket_bass`, `pocket_melody`, `club_drums`, `sub_bass`, `pulse`, `pads`, `lead`
+and `percussion`. Only the three drum profiles use GM drum pitches and `snare_ms`.
+With `protect_downbeat` enabled, Boom bap and Pocket Drums preserve the timing
+of GM kicks 35/36 on bar lines. Club Drums protects every kick and Sub Bass locks
+on-beat starts. Pulse alternates plucked attacks, Pads balances chord voices,
+Lead follows phrase breaks and Percussion alternates pitched mallet strokes.
+
+Phrase context includes unselected notes. Strumming alternates direction and
+accents the leading string. Negative `strum_ms` reverses the first stroke.
+Bowing distinguishes slurs between different pitches from repeated strokes,
+even within a chord. Both restart after a beat of silence. Winds shapes a swell
+and shortens the final note for breath, accounting for existing rests. Phrases
+end at a half-beat rest, a meter change or the end of the second bar, whichever
+comes first.
+
+The four Pocket profiles share a four-bar pulse based on song position, meter
+and seed, independent of note IDs. Pocket Bass also considers nearby kick hits
+on eligible drum tracks. See [ensemble performance](../design/ensemble-performance.md).
+
+Timing uses the song tempo and meter at the chosen clip instance. Swing delays
+only straight odd sixteenths. Edits preserve onset order, visibility in linked
+copies, silent velocities and the timing of existing same-pitch overlaps. Notes
+with bend, pressure or timbre curves retain their length. Editable tails can
+shorten to avoid the next attack of the same pitch.
+
+Four `Settings` fields accept `f64` values from 0 to 1. Missing fields deserialize
+as zero. The original 15 presets keep all four at zero. The six new presets
+set `anchor` and `preserve`, and some set `phrase`. Every preset leaves expression
+off. Timing protection reduces new shifts without snapping notes to the grid.
+
+| Field | Effect |
+| --- | --- |
+| `anchor` | Reduces the added timing shift on beats, including dotted beats in compound meter. |
+| `preserve` | Reduces the shift of notes already off the grid. Straight 32nds and sixteenth-note triplets count as grid positions. |
+| `phrase` | Shapes velocity across a rise and fall. A half-beat rest, meter change or two bars starts a new phrase. |
+| `expression` | Adds a gentle per-note pressure, timbre and pitch bend swell. `Stats::expression_changed` counts notes receiving curves. |
+
+`can_add_expression` accepts Natural, Strings, Pads, Melody, Pocket Melody, Winds,
+Bowing and Lead. An active arpeggiator, a built-in kit or an active Rack drum
+layer on any linked destination blocks expression. The planner skips silent
+notes, same-pitch overlaps (including other clips on the same track) and notes
+with any existing bend, pressure or timbre curve. The gesture fits the shortest
+audible gate across linked copies after timing and length edits. Its duration
+must reach 300 ms at every destination and allow distinct ticks for all points.
+The seed, original song tick and pitch shape the swell. Each curve spans 16–32 intervals (target 24 ms), starting
+at rest on tick zero and returning to rest one tick before the gate ends.
+
 ## Automation, clips and project files
 
 Automation segment shapes (FL-style curves): each point's `shape` + `tension` shape the segment
@@ -88,34 +157,6 @@ requires keys 0–127, low ≤ high, velocity 0–1, tune ±48, gain −60 to +2
 end > start, loop_end > loop_start, crossfade 0–10 s, choke groups ≤ 16,
 round-robin groups ≤ 128 and at most 1024 zones. `root_from_file_name`
 ("Piano C3", "pad_F#2", "Strings_60"; 60 = C4), `zone_summaries` (get_project lists zones).
-
-MIDI Humanize (`model::humanize`) shares one planner across the piano roll, the
-`humanize` CLI and `daw_humanize`. Resolve `Settings::preset` before overrides.
-`plan` validates the settings and returns seeded note patches and statistics for
-one project snapshot. An empty ID set selects all notes starting inside the clip.
-Explicit IDs must all be visible, so callers must handle an empty filter result
-separately. Amount zero gives an empty plan. `Plan::command` returns a single
-`UpdateNotes` for actual changes to start, velocity or length, or `None`.
-
-`Profile::ALL` exposes `natural`, `boom_bap`, `tight`, `bass`, `keys`, `guitar`,
-`strings`, `melody`, `strumming`, `winds`, `bowing`, `pocket_drums`, `pocket_keys`,
-`pocket_bass` and `pocket_melody`. Phrase context includes
-unselected notes. Strumming alternates direction and accents the leading string.
-Negative `strum_ms` reverses the first stroke. Bowing distinguishes slurs between
-different pitches from repeated strokes, even within a chord. Both restart after
-a beat of silence. The Winds profile shapes a swell and shortens the final note
-for breath, accounting for existing rests. Phrases end at a half-beat rest,
-a meter change or the end of the second bar, whichever comes first.
-
-The four Pocket profiles share a four-bar pulse based on song position, meter
-and seed. Their variation is independent of note IDs. Pocket Bass also considers
-nearby kick hits on eligible drum tracks. See [ensemble performance](../design/ensemble-performance.md).
-
-Timing uses the song tempo and meter at the chosen clip instance. Swing delays
-only straight odd sixteenths. Edits preserve onset order, visibility in linked
-copies, silent velocities and the timing of existing same-pitch overlaps. Notes
-with bend, pressure or timbre curves retain their length. Editable tails can
-shorten to avoid the next attack of the same pitch.
 
 Clip fades are in **seconds**, not beats: like `offset_seconds` they shape the recording
 (de-click, natural decay) and must not stretch with tempo changes; AI tools accept beats too

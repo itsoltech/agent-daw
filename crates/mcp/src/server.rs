@@ -433,7 +433,13 @@ impl CadenzaServer {
 	}
 
 	#[tool(
-		description = "Change track name, color, input or instrument. Pass instrument to fill an empty MIDI slot. To replace an existing instrument also supply replace_device_id, its current instance ID. This retains clips and inserts but removes the old instrument and its automation. For a different patch on the same instrument prefer load_preset or set_device_params."
+		description = "Change track name, color, input or instrument. On instrument tracks, \
+			velocity_variation (integer 0..100, 0 off) subtly varies playback velocity without \
+			editing notes or timing. Built-in drum kicks 35/36 stay steady. Arpeggios vary per step. \
+			Pass instrument to fill an empty MIDI slot. To replace an existing instrument also \
+			supply replace_device_id, its current instance ID. This retains clips and inserts but \
+			removes the old instrument and its automation. For a different patch on the same \
+			instrument prefer load_preset or set_device_params."
 	)]
 	fn update_track(
 		&self,
@@ -821,10 +827,13 @@ impl CadenzaServer {
 
 	#[tool(
 		description = "Humanize visible MIDI notes with seed and clip_id + profile + amount (0..1), \
-			or seed and parts [{clip_id, profile, amount}] in one atomic edit. Share one seed \
+			or seed and parts [{clip_id, profile, amount}] in one atomic edit. Beside each profile \
+			you may override anchor, preserve, phrase and expression (0..1). Omitted controls keep \
+			the preset defaults. Use club_drums to keep GM kicks in time. For arpeggiators use \
+			update_track velocity_variation to keep the source chords intact. Share one seed \
 			across pocket_drums, pocket_keys, pocket_bass and pocket_melody. Check get_project \
 			link first. Target each linked group once with include_linked=true to change all copies. \
-			For simple jitter only use clip_id, seed, timing_beats and velocity (affects linked copies)."
+			Simple jitter takes only clip_id, seed, timing_beats and velocity (affects linked copies)."
 	)]
 	fn humanize_notes(
 		&self,

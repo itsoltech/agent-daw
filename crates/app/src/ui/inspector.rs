@@ -460,7 +460,7 @@ fn name_row(ui: &mut Ui, state: &mut AppState, t: &cadenza_model::Track) {
 			patch: TrackPatch {
 				name: Some(name),
 				color: None,
-				input: None,
+				..TrackPatch::default()
 			},
 		});
 	}
@@ -524,7 +524,7 @@ fn track(ui: &mut Ui, state: &mut AppState, id: TrackId) {
 			patch: TrackPatch {
 				name: None,
 				color: Some(Some(hex.to_owned())),
-				input: None,
+				..TrackPatch::default()
 			},
 		});
 	}
@@ -561,6 +561,7 @@ fn track(ui: &mut Ui, state: &mut AppState, id: TrackId) {
 				);
 			}
 		});
+		velocity_variation(ui, state, id);
 	}
 	if t.kind == TrackKind::Audio {
 		row(ui, tr("Input"), |ui| {
@@ -597,6 +598,85 @@ fn track(ui: &mut Ui, state: &mut AppState, id: TrackId) {
 	{
 		state.apply(Command::RemoveTrack { track: id });
 	}
+}
+
+/// The track menu closes on click, so it gets a compact readout. The
+/// inspector and floating properties also support typing an exact percentage.
+pub(super) fn velocity_variation(ui: &mut Ui, state: &mut AppState, id: TrackId) {
+	let Some(t) = state
+		.project()
+		.track(id)
+		.filter(|t| t.kind == TrackKind::Instrument)
+	else {
+		return;
+	};
+	let current = t.velocity_variation;
+	let frozen = t.freeze.is_some();
+	let menu = egui::containers::menu::is_in_menu(ui);
+	let hint = tr("Vary playback velocity without moving notes. Built-in drum kicks stay steady.");
+	ui.push_id(("velocity-variation", id), |ui| {
+		if frozen {
+			ui.disable();
+		}
+		// Isolate each view's drag. Drop its draft on release or cancellation.
+		let draft = ui.id().with("draft");
+		let mut amount = ui
+			.data_mut(|d| d.remove_temp::<u8>(draft))
+			.unwrap_or(current);
+		let draw = |ui: &mut Ui| {
+			let label = ui.label(
+				RichText::new(tr("Velocity variation"))
+					.font(theme::small())
+					.color(theme::TEXT_DIM),
+			);
+			ui.spacing_mut().slider_width = if menu {
+				112.0
+			} else {
+				// A long instrument name above can extend beyond the panel.
+				let visible = ui.available_rect_before_wrap().intersect(ui.clip_rect());
+				(visible.width() - 64.0).max(64.0)
+			};
+			let slider = ui
+				.add(
+					egui::Slider::new(&mut amount, 0..=100)
+						.trailing_fill(true)
+						.suffix("%")
+						.show_value(!menu)
+						.update_while_editing(false),
+				)
+				.labelled_by(label.id);
+			if menu {
+				ui.add_sized(
+					[40.0, ROW_H],
+					egui::Label::new(RichText::new(format!("{amount}%")).font(theme::mono(11.5))),
+				);
+			}
+			slider
+		};
+		let edit = if menu {
+			ui.horizontal(draw)
+		} else {
+			ui.vertical(draw)
+		};
+		edit.response
+			.on_hover_text(hint)
+			.on_disabled_hover_text(hint);
+		let slider = edit.inner;
+		if !ui.is_enabled() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+			return;
+		}
+		if slider.dragged() {
+			ui.data_mut(|d| d.insert_temp(draft, amount));
+		} else if (slider.drag_stopped() || slider.changed()) && amount != current {
+			state.apply(Command::UpdateTrack {
+				track: id,
+				patch: TrackPatch {
+					velocity_variation: Some(amount),
+					..TrackPatch::default()
+				},
+			});
+		}
+	});
 }
 
 /// The 16 track colours in two rows; returns the clicked one.
@@ -2076,6 +2156,101 @@ fn history_row(ui: &mut Ui, n: usize, label: &str, undone: bool, current: bool) 
 	} else if elided {
 		resp.on_hover_text(label);
 	}
+}
+
+#[test]
+fn velocity_variation_is_one_edit_per_drag_and_locked_when_frozen() {
+	use cadenza_model::{Freeze, Track};
+	use egui::accesskit::Role;
+	use egui_kittest::{
+		Harness,
+		kittest::{NodeT, Queryable},
+	};
+
+	let mut state = AppState::headless();
+	let keys = Track::new("Keys", TrackKind::Instrument);
+	let id = keys.id;
+	assert!(state.apply(Command::AddTrack {
+		track: keys,
+		index: None
+	}));
+	let mut h = Harness::builder()
+		.with_size(vec2(260.0, 600.0))
+		.build_ui_state(
+			move |ui, state| {
+				if theme::needs_apply(ui.ctx()) {
+					theme::apply(ui.ctx());
+					ui.ctx().request_discard("fonts");
+					return;
+				}
+				track(ui, state, id);
+			},
+			state,
+		);
+	h.run_steps(3);
+	let name = tr("Velocity variation");
+	let slider = h.get_by_role_and_label(Role::Slider, name);
+	assert_eq!(slider.accesskit_node().numeric_value(), Some(0.0));
+	assert_eq!(slider.accesskit_node().max_numeric_value(), Some(100.0));
+	let rect = slider.rect();
+	assert!(rect.left() >= 0.0 && rect.right() < 260.0);
+	let before = h.state().document().history_labels().len();
+	let start = rect.center();
+	let end = rect.right_center() - vec2(1.0, 0.0);
+	h.hover_at(start);
+	h.run_steps(1);
+	h.drag_at(start);
+	h.run_steps(1);
+	h.hover_at(end);
+	h.run_steps(2);
+	assert_eq!(h.state().project().track(id).unwrap().velocity_variation, 0);
+	h.drop_at(end);
+	h.run_steps(3);
+	assert_eq!(h.state().document().history_labels().len(), before + 1);
+	assert_eq!(
+		h.state().project().track(id).unwrap().velocity_variation,
+		100
+	);
+	let readout = h.get_by_value("100%");
+	assert!(readout.rect().left() >= rect.right() && readout.rect().right() <= 260.0);
+	readout.click();
+	h.run_steps(2);
+	for digit in ["2", "7"] {
+		h.event(egui::Event::Text(digit.into()));
+		h.run_steps(2);
+	}
+	assert_eq!(h.state().document().history_labels().len(), before + 1);
+	h.key_press(egui::Key::Enter);
+	h.run_steps(3);
+	assert_eq!(
+		h.state().project().track(id).unwrap().velocity_variation,
+		27
+	);
+	assert_eq!(h.state().document().history_labels().len(), before + 2);
+	h.state_mut().undo();
+	h.state_mut().undo();
+	h.run_steps(2);
+	let slider = h.get_by_role_and_label(Role::Slider, name);
+	assert_eq!(slider.accesskit_node().numeric_value(), Some(0.0));
+	slider.focus();
+	h.run_steps(2);
+	h.key_press(egui::Key::ArrowRight);
+	h.run_steps(2);
+	assert_eq!(h.state().project().track(id).unwrap().velocity_variation, 1);
+	assert!(h.state_mut().apply(Command::SetTrackFreeze {
+		track: id,
+		freeze: Some(Freeze {
+			file: "Keys.wav".into(),
+			source: None
+		}),
+	}));
+	h.run_steps(3);
+	let slider = h.get_by_role_and_label(Role::Slider, name);
+	assert!(slider.accesskit_node().is_disabled());
+	assert_eq!(slider.accesskit_node().numeric_value(), Some(1.0));
+	slider.click();
+	h.run_steps(3);
+	assert_eq!(h.state().project().track(id).unwrap().velocity_variation, 1);
 }
 
 #[test]

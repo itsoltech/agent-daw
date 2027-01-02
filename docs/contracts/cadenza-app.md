@@ -38,10 +38,10 @@ exposes read tools. A confirmed preset write is a file operation outside Undo.
   and `set_automation`. MIDI clip and note edits can use `set_track_clips` while
   sounding notes continue. Those edits require a graph reload if the instrument
   track has an enabled arpeggiator or feeds another device's MIDI input.
-  Structural changes, including arpeggiator edits, modulator edits and wavetable
-  imports, schedule a debounced (120 ms) reload. Gestures on faders, knobs, send
-  levels, clips and automation points preview locally and commit one command on
-  release. Value widgets only commit real user edits.
+  Structural changes, including arpeggiator edits, track velocity variation,
+  modulator edits and wavetable imports, schedule a debounced (120 ms) reload.
+  Gestures on faders, knobs, send levels, clips and automation points preview
+  locally and commit one command on release. Value widgets only commit real user edits.
   Mixer/inspector controls show the automated value at the playhead. `state::edits` holds the
   pure gesture -> Command builders (move/resize/duplicate/split clips, left trim
   `trim_start` keeping content in place, rubber band `clips_in`, new tracks/clips, reorder).
@@ -132,6 +132,11 @@ exposes read tools. A confirmed preset write is a file operation outside Undo.
   on release. Undo, redo and shared session edits refresh the draft. The
   `set_arpeggiator` chat card shows the supplied enable switch, rate, octave
   count and number of steps.
+- **Velocity variation** in the inspector and the track header’s right-click menu
+  adjusts [playback velocity](cadenza-engine.md#track-velocity-variation) on instrument
+  tracks, including generated arpeggio steps. The integer slider runs from 0% (off)
+  to 100%. A changed gesture commits one `UpdateTrack` and leaves the MIDI clip intact.
+  Frozen tracks disable the slider. Duplicating a track copies the setting.
 - Duplicate track (`state::duplicate` pure builder): track menu and mixer strip menu
   "Duplicate track" (Ctrl+Shift+T on the current track), one undo step
   "Duplicate track '<name>'". The copy lands right below the source, in the same folder,
@@ -339,23 +344,41 @@ exposes read tools. A confirmed preset write is a file operation outside Undo.
   clip to the next bar in the same batch (notes before the start are clamped). Notes are
   auditioned through `AppState::preview_note_on/off`, released on mouse up, panel close and
   track change.
-- Piano roll **Humanize** (`state::humanize`, `ui::humanize`) compares Original,
-  A and B on the selection or whole clip. The toolbar opens on A. Both variants
-  use the original notes and independent settings. Switching profiles keeps the
-  seed. Regenerate advances it and Reset restores the profile defaults.
+- Open the piano roll with **F7** and choose **Humanize** (`ui::humanize`) to
+  compare Original, A and B on the selection or whole clip. Both variants use the
+  original notes and independent settings. The two-column picker fits all 21
+  profiles at 960×600. Switching profiles keeps the seed. Regenerate advances it
+  and Reset restores the profile defaults.
+
+  **Anchor**, **Preserve timing**, **Phrasing** and **Expression** map 0–100% to
+  [model settings](cadenza-model.md#midi-humanize). Expression starts off and
+  shows the count of notes receiving new curves when enabled. The model checks
+  eligibility across linked copies. Drum profiles show Snare offset in its place.
+  Club Drums offers **Protect all kicks** and Sub Bass offers **Lock to beat**.
+
   Audition applies the model plan to a private playback copy, including linked
   clips. Switching variants keeps the playhead in place. Play loops the clip in
   the mix (its track alone in Pattern mode) and restores the cue on stop.
   Cancel discards the preview. Apply checks the session change key under the
   edit lock and commits the chosen plan in one undo step. The dialog stays closed
   during recording or if the clip or any linked copy belongs to a frozen track.
-  B starts with Tight. A uses Boom bap for kits (`library::is_kit`). For a built-in
-  Sampler, `initial_profile` matches all zone display names to one Acoustic or
-  Guitar preset, including collected, reordered and trimmed maps. Guitars and
-  Strumstick use Strumming, woodwinds and brass use Winds, and bowed strings use
-  Bowing. Electric, Picked and Pizzicato Bass use Bass. Pizzicato Violins and
-  Cellos use Strings, other plucked instruments use Guitar, and keyboards and
-  mallet percussion use Keys. Timpani, mixed maps and unknown instruments use Natural.
+
+  The dialog opens on A. `state::humanize::suggest` chooses its initial profile
+  from the instrument, patch and visible selection. B starts with Tight. If the
+  track or any linked copy uses an active arpeggiator, A starts with Pulse and
+  zero timing, offset, swing, strum and length variation. Only velocity changes.
+  Electronic kits and four-on-the-floor kick patterns suggest Club Drums.
+  Other kits suggest Boom bap. Synth patches and playing patterns can suggest
+  Sub Bass for low lines, Pulse for repeated plucks, Pads for sustained chords,
+  Lead for solo lines and Percussion for pitched mallets. Racks also check
+  which layers the selection plays. Electric Piano starts with Keys.
+  Sampler suggestions match the loaded zones to an Acoustic or Guitar preset,
+  including collected, reordered and trimmed maps. Guitars and Strumstick use
+  Strumming, woodwinds and brass use Winds, and bowed strings use Bowing.
+  Electric, Picked and Pizzicato Bass use Bass. Pizzicato Violins and Cellos use
+  Strings, other plucked instruments use Guitar, and keyboards use Keys.
+  Marimba, Xylophone and Glockenspiel use Percussion. Timpani and ambiguous parts fall back to Natural.
+
   Pocket profiles expose **Play together** for eligible overlapping MIDI clips.
   Each variant stores its own role assignments. Additional parts share Amount
   and Seed and use the main clip's time range. Their edits join the same undo
@@ -798,16 +821,18 @@ exposes read tools. A confirmed preset write is a file operation outside Undo.
 
   Drag the semitone and cents readouts vertically to tune oscillator 2. Voice
   controls include 1–16 unison copies, detune, width, phase spread, Drift, pitch
-  envelope and decay, Mono and Legato. The Filter Mode menu offers LP, HP, BP,
-  Formant and Comb. The graph uses `poly_synth_filter_mode_response_db` for the
-  selected mode and slope. Dragging the filter node commits cutoff and resonance
-  together. The wheel sets envelope amount and a dashed trace marks the envelope
-  peak. Amp and filter envelopes have editable ADSR pictures and separate stage
-  knobs (`stage_knobs`) with control menus, modulation rings and playhead values.
+  envelope and decay, Mono and Legato. **Variation** in the dock and inspector
+  changes tone and dynamics per strike while preserving MIDI velocity.
+  The Filter Mode menu offers LP, HP, BP, Formant and Comb. The graph uses
+  `poly_synth_filter_mode_response_db` for the selected mode and slope.
+  Dragging the filter node commits cutoff and resonance together. The wheel sets
+  envelope amount and a dashed trace marks the envelope peak. Amp and filter
+  envelopes have editable ADSR pictures and separate stage knobs (`stage_knobs`)
+  with control menus, modulation rings and playhead values.
   Output shows a 300-point probe scope and held notes. The dock keyboard uses
   `preview_note_on/off`. A–K and Z/X work only with editor focus and held notes
-  release on focus loss or close. A single row needs 1000 px plus the optional
-  wavetable column. Narrower docks wrap and those under 560 px stack vertically.
+  release on focus loss or close. A single row needs 1100 px plus the optional
+  wavetable column. Narrower docks wrap and those under 650 px stack vertically.
   The inspector has a compact layout.
 
   Electric Piano (`ui::devices::electric_piano` + pure `state::electric_piano_editor`): tone bars of a held C4 (`partials`: brightness tilts, bell lifts 7-9 pale) over a Mellow ↔ Bright slider bound to brightness, face card (L/XL Brightness/Bell/Decay, S Velocity/Release/Gain), tremolo picture (one note over 3 s from the DSP's envelope, L up / R down × the auto-pan, LFO lines); the keyboard (`ui::devices::keyboard`: `SynthKeys`, `keyboard_row`) is shared with the Poly Synth; compact in the inspector.

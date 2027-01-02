@@ -3,13 +3,14 @@
 //! undo history and the piano roll keep using the originals until Apply.
 
 pub mod ensemble;
+mod suggest;
 
 use super::{AppState, live, transport};
 use crate::i18n::tr;
 use cadenza_core::{ClipId, NoteId, Tick};
 use cadenza_mcp::McpError;
 use cadenza_model::humanize::{Plan, Profile, Settings, frozen_track, plan};
-use cadenza_model::{Document, Project, Track};
+use cadenza_model::{Document, Project};
 use std::cell::OnceCell;
 use std::collections::BTreeSet;
 
@@ -65,42 +66,6 @@ impl Comparison {
 
 const CLOSED: &str = "The humanize dialog is closed";
 
-fn initial_profile(track: &Track) -> Option<Profile> {
-	if super::library::is_kit(track) {
-		return Some(Profile::BoomBap);
-	}
-	let device = track.instrument.as_ref()?;
-	if device.builtin_id() != Some("sampler") || device.zones.is_empty() {
-		return None;
-	}
-
-	// Collect Files preserves the original sample names even on collisions.
-	// Accept reordered or trimmed maps, but leave mixed instruments alone.
-	let samples: Vec<_> = device
-		.zones
-		.iter()
-		.map(|z| z.sample.display_name())
-		.collect();
-	let preset = cadenza_dsp::factory_presets("sampler").iter().find(|p| {
-		matches!(p.category, "Acoustic" | "Guitar")
-			&& samples
-				.iter()
-				.all(|sample| p.zones.iter().any(|z| z.sample == sample.as_str()))
-	})?;
-	let family = super::browser::instrument_family(preset.name);
-	Some(match (family, preset.name) {
-		(_, "Electric Bass" | "Picked Bass" | "Pizzicato Bass") => Profile::Bass,
-		(_, "Pizzicato Violins" | "Pizzicato Cellos") => Profile::Strings,
-		("Strings", _) => Profile::Bowing,
-		("Woodwinds" | "Brass", _) => Profile::Winds,
-		("Guitar", _) | (_, "Strumstick") => Profile::Strumming,
-		("Plucked strings", _) => Profile::Guitar,
-		(_, "Timpani") => Profile::Natural,
-		("Keys" | "Percussion", _) => Profile::Keys,
-		_ => return None,
-	})
-}
-
 impl AppState {
 	/// A shorter linked instance can still have hidden notes in a Select All.
 	/// Keep the editor's selection intact and never expand an empty intersection.
@@ -153,9 +118,9 @@ impl AppState {
 				));
 				return false;
 			}
-			if let Some(profile) = initial_profile(track) {
-				comparison.variants[Audition::A as usize].settings = Settings::preset(profile);
-			}
+			// Suggest A once. Audition, selection and manual changes keep their own settings.
+			comparison.variants[Audition::A as usize].settings =
+				suggest::initial(self.project(), track, c, &comparison.ids);
 		}
 		match comparison.plan(self.project(), Audition::Original) {
 			Err(e) => {
@@ -379,7 +344,7 @@ mod tests {
 	use super::*;
 	use crate::state::RELOAD_DEBOUNCE;
 	use cadenza_core::{LinkId, PPQ};
-	use cadenza_model::{Clip, Command, Device, Note, SampleZone, TrackKind};
+	use cadenza_model::{Clip, Command, Device, Note, SampleZone, Track, TrackKind};
 	use std::time::Instant;
 
 	fn song() -> (AppState, ClipId, NoteId) {
@@ -418,6 +383,7 @@ mod tests {
 	#[test]
 	fn only_recorded_sampler_presets_get_instrument_profiles() {
 		let mut track = Track::new("Renamed", TrackKind::Instrument);
+		let clip = Clip::midi("Solo", Tick::ZERO, Tick(PPQ));
 		let mut mapped = std::collections::BTreeMap::new();
 		for preset in cadenza_dsp::factory_presets("sampler") {
 			let mut sampler = Device::builtin("sampler", "Sampler");
@@ -428,10 +394,10 @@ mod tests {
 				.map(|z| SampleZone::full_keyboard(format!("Samples/{}", z.sample), z.root_key))
 				.collect();
 			track.instrument = Some(sampler);
-			let profile = initial_profile(&track);
+			let profile = suggest::initial_profile(&track, &clip, &BTreeSet::new());
 			if matches!(preset.category, "Acoustic" | "Guitar") {
 				let profile = profile.expect(preset.name);
-				assert_ne!(profile, Profile::BoomBap, "{}", preset.name);
+				assert!(!profile.is_drums(), "{}", preset.name);
 				mapped.insert(preset.name, profile);
 			} else {
 				assert_eq!(profile, None, "{}", preset.name);
@@ -453,6 +419,9 @@ mod tests {
 			("Strumstick", Profile::Strumming),
 			("Concert Harp", Profile::Guitar),
 			("Timpani", Profile::Natural),
+			("Marimba", Profile::Percussion),
+			("Glockenspiel", Profile::Percussion),
+			("Xylophone", Profile::Percussion),
 		] {
 			assert_eq!(mapped[name], expected, "{name}");
 		}
@@ -508,6 +477,62 @@ mod tests {
 		s.load_document(Document::new(p), None);
 		assert!(!s.commit_humanize(A));
 		assert!(!s.open_humanize(clip, BTreeSet::new()));
+	}
+
+	#[test]
+	fn held_arp_chords_keep_their_schedule_and_manual_choices_survive() {
+		let (mut s, clip, id) = song();
+		let mut p = s.project().clone();
+		let chord = p.tracks[0].clips[0].clone().with_notes([
+			Note::new(64, Tick(PPQ / 2), Tick(PPQ / 4), 0.6),
+			Note::new(67, Tick(PPQ / 2), Tick(PPQ / 4), 0.6),
+		]);
+		for track in &mut p.tracks {
+			track.clips[0].content = chord.content.clone();
+			track.instrument = Some(Device::builtin("electric_piano", "Keys"));
+		}
+		for arp_track in [0, 1] {
+			let mut project = p.clone();
+			project.tracks[arp_track].arpeggiator = Some(Box::default());
+			s.load_document(Document::new(project.clone()), None);
+			assert!(s.open_humanize(clip, BTreeSet::new()));
+			assert_eq!(s.humanize_current(), Original);
+			assert_eq!(s.humanize_settings(B), Settings::preset(Profile::Tight));
+			let a = s.humanize_settings(A);
+			assert_eq!(a.profile, Profile::Pulse);
+			assert_eq!(
+				[
+					a.timing_ms,
+					a.bias_ms,
+					a.swing,
+					a.strum_ms,
+					a.length_pct,
+					a.expression
+				],
+				[0.0; 6]
+			);
+			let plan = s.humanize_plan(A).unwrap();
+			assert!(
+				plan.patches
+					.iter()
+					.all(|edit| edit.start.is_none() && edit.length.is_none())
+			);
+			assert_eq!(s.playback_project(), &project);
+			assert!(!s.document().can_undo());
+			s.set_humanize_settings(A, shift(12.));
+			s.set_humanize_selection(BTreeSet::from([id]));
+			assert_eq!(s.humanize_settings(A), shift(12.));
+			s.cancel_humanize();
+			project.tracks[arp_track]
+				.arpeggiator
+				.as_mut()
+				.unwrap()
+				.enabled = false;
+			s.load_document(Document::new(project), None);
+			assert!(s.open_humanize(clip, BTreeSet::new()));
+			assert_eq!(s.humanize_settings(A), Settings::preset(Profile::Keys));
+			s.cancel_humanize();
+		}
 	}
 
 	#[test]

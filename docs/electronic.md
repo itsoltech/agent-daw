@@ -141,6 +141,11 @@ w tle lub [nagraj partię do pliku](#resampling-i-eksport).
 | **Width** (`unison_width`) | Szerokość stereo. 0% daje sumę mono, 100% pełny rozstaw kopii. **Mono** dotyczy liczby nut, więc nawet jednogłosowe solo może być szerokie. |
 | **Phase** (`phase_spread`) | Przy 0% zachowuje stałe fazy startowe. Wyższe wartości różnicują ataki. Przy 100% fazy mogą obejmować cały okres fali. Po resecie sekwencja się powtarza. |
 | **Drift** (`drift`) | Strój każdego głosu powoli się zmienia. 0% wyłącza efekt (domyślnie), 100% pozwala na odchylenia do ±10 centów. Spróbuj 10% na akordzie, a na subbasie zostaw 0%. |
+| **Variation** (`variation`) | Przy każdym nowym ataku różnicuje siłę, barwę, czas ataku i wybrzmienie. Zachowuje strój i pozycje nut. Przy przejściu legato zachowuje ustawienia poprzedniego ataku. Zakres 0–100%, domyślnie 0%. |
+
+W 67 ze 157 nowych brzmień Poly Synth działa **Variation**, **Drift** lub
+oba parametry. **Mandarin Pick** ma **Variation** 24%, **Afterimage Pad**
+ma fabrycznie **Drift** 12%, a **Anchor Sub** ma oba parametry na 0%.
 
 Wybierz jeden z pięciu trybów filtra (`filter_mode`).
 
@@ -289,6 +294,48 @@ Porównaj akord i figurę przez `agent-daw midi arp @t5 --off` i
 `agent-daw midi arp @t5 --on`. Opcja `--clear` usuwa ustawienia. Eksport
 MIDI zachowuje zapisane akordy. Żeby utrwalić wykonanie arpeggiatora,
 wyeksportuj audio.
+
+## Równa stopa i zmienne akcenty
+
+Zostaw ścieżki **Stopa** i **Sub** bez zmian. Na **Iskrach** porównaj
+dwa sposoby urozmaicenia kolejnych szesnastek. Pierwszy zmienia siłę
+uderzeń po wygenerowaniu kroków, więc akord Cm7 pozostaje na miejscu.
+Drugi różnicuje brzmienie ataków w samym syntezatorze.
+
+```sh
+agent-daw track update @t5 --velocity-variation 25
+```
+
+Posłuchaj taktu, a potem wyłącz zmianę velocity i włącz **Variation**.
+
+```sh
+agent-daw track update @t5 --velocity-variation 0
+agent-daw fx set @i5 variation 25
+```
+
+Wróć do fabrycznych ataków **Orbit Arp** przez `agent-daw fx set @i5 variation 0`.
+Więcej o [dynamice ścieżki](mixer.md#dynamika-podczas-odtwarzania)
+znajdziesz w przewodniku po mikserze.
+
+Na ścieżce **Motyw** otwórz **F7 → Humanize** i wybierz **Lead**.
+Ustaw **Amount** na 60%, **Anchor** na 100% i **Phrasing** na 50%.
+Posłuchaj, jak zmienia się akcent na najwyższej nucie 79, a wejścia
+w pozycjach `1` i `3` zostają na pulsie. Dodaj **Expression** 40%,
+żeby wprowadzić delikatne zmiany w trakcie dłuższych dźwięków.
+Ten sam wariant sprawdzisz bez zapisywania zmian w klipie.
+
+```sh
+agent-daw --json humanize preview @c3 --profile lead --amount 0.6 \
+  --anchor 1 --phrase 0.5 --expression 0.4
+```
+
+Gdy stopa dzieli klip z hi-hatem, wybierz **Club Drums** i zostaw
+**Protect all kicks** włączone. Zachowasz czas każdego uderzenia stopy,
+także w pozycji `3.5`. Jeśli chcesz zachować również jej siłę, zaznacz
+przed otwarciem okna tylko hi-hat. Na subbasie **Sub Bass** chroni
+wejścia na miarę, ale może skrócić dźwięki. Sprawdź, czy po zmianie
+nadal słychać zamierzone przejścia legato. [Porównanie wykonań](humanize.md#puls-fraza-i-ekspresja)
+pozwala wrócić do oryginału przed zatwierdzeniem.
 
 ## Volume Shaper i stopa
 

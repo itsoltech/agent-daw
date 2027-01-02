@@ -24,6 +24,7 @@ const CHUNK: usize = 64;
 const CONTROL_RATE: usize = 8;
 /// Per-voice headroom so a few simultaneous notes stay below 0 dBFS.
 const VOICE_GAIN: f32 = 0.4;
+const NOISE_SEED: u32 = 0x5EED_1234;
 
 const P_OSC1_WAVE: usize = 0;
 const P_OSC2_WAVE: usize = 1;
@@ -61,7 +62,8 @@ const P_PITCH_DECAY: usize = 32;
 const P_MONO: usize = 33;
 const P_LEGATO: usize = 34;
 const P_DRIFT: usize = 35;
-const N_PARAMS: usize = 36;
+const P_VARIATION: usize = 36;
+const N_PARAMS: usize = 37;
 
 /// `oscN_wave` value of the wavetable oscillator.
 pub const WAVE_WAVETABLE: usize = 4;
@@ -395,6 +397,16 @@ static PARAMS: [ParamInfo; N_PARAMS] = [
 		"%",
 		"Slow independent pitch variation per voice. 100% allows up to 10 cents either way.",
 	),
+	ParamInfo::new(
+		"variation",
+		"Variation",
+		0.0,
+		100.0,
+		0.0,
+		"%",
+		"Vary strength, oscillator balance, filter, attack and release on each new strike. \
+		 Try 15–35% for repeated notes. Legato keeps the same touch. Pitch and MIDI timing stay intact.",
+	),
 ];
 
 pub static INFO: DeviceInfo = DeviceInfo {
@@ -404,7 +416,7 @@ pub static INFO: DeviceInfo = DeviceInfo {
 	description: "16-voice subtractive (virtual analog) synthesizer: 2 band-limited oscillators \
 		(sine/saw/square/triangle) or morphing wavetables (wave 4, 16 built-in plus one user \
 		table, automate oscN_position), up to 16 unison copies per key, drift, noise, \
-		resonant low/high/band-pass, formant and comb filters, filter and \
+		per-attack variation, resonant low/high/band-pass, formant and comb filters, filter and \
 		amp ADSRs, pitch envelope, glide and mono legato. A melodic instrument for pads, plucks, \
 		basses, leads and chords in pop, EDM, synthwave, hip-hop and ambient. Recipes — \
 		WARM PAD: saw+saw, osc2_cents 8, unison 3, cutoff 1200, env 6, amp attack 600 / release 2500, \
@@ -417,6 +429,41 @@ pub static INFO: DeviceInfo = DeviceInfo {
 		cutoff 6000. WAVETABLE PAD: osc1_wave 4, osc1_table 2 (Formant), LFO on osc1_position.",
 	params: &PARAMS,
 };
+
+/// A separate attack sequence for each key keeps the touch of a repeated
+/// note independent of other pitches, voice allocation and chord order.
+#[derive(Debug, Clone, Copy, Default)]
+struct Key {
+	started: u64,
+	velocity: f32,
+	attacks: u32,
+}
+
+/// One touch for both oscillators and the whole unison stack. Stronger
+/// strikes open the filter a little further and reach their peak sooner.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Variation {
+	strength: f32,
+	color: f32,
+	release: f32,
+}
+
+impl Variation {
+	fn strike(pitch: u8, attack: u32, amount: f32) -> Self {
+		if amount == 0.0 {
+			return Self::default();
+		}
+		let seed = (u32::from(pitch) + 1).wrapping_mul(0x9e37_79b9)
+			^ attack.wrapping_mul(0x85eb_ca6b)
+			^ 0x246e_81d5;
+		let mut rng = Rng::new(super::scramble(seed));
+		Self {
+			strength: rng.bipolar() * amount,
+			color: rng.bipolar() * amount,
+			release: rng.bipolar() * amount,
+		}
+	}
+}
 
 /// Independent slow oscillators per key, with no shared noise stream.
 #[derive(Debug, Clone, Copy, Default)]
@@ -496,6 +543,9 @@ struct Voice {
 	lvl2: [usize; MAX_UNISON],
 	filter: Filter,
 	drift: Drift,
+	variation: Variation,
+	/// Slewed only on a polyphonic retrigger of a sounding oscillator.
+	strength: f32,
 	amp_env: Adsr,
 	filter_env: Adsr,
 	pitch_env: DecayEnv,
@@ -510,6 +560,24 @@ struct Voice {
 }
 
 impl Voice {
+	/// Reuse the note's original touch when an ADSR control is automated.
+	fn set_envelopes(&mut self, p: &ParamValues<N_PARAMS>) {
+		let attack = 1.0 - 0.18 * self.variation.strength;
+		let release = 1.0 + 0.10 * self.variation.release;
+		self.amp_env.set_params(
+			p.get(P_AMP_A) * attack,
+			p.get(P_AMP_D),
+			p.get(P_AMP_S) * 0.01,
+			p.get(P_AMP_R) * release,
+		);
+		self.filter_env.set_params(
+			p.get(P_FLT_A) * attack,
+			p.get(P_FLT_D),
+			p.get(P_FLT_S) * 0.01,
+			p.get(P_FLT_R) * release,
+		);
+	}
+
 	fn reset_phases(&mut self, amount: f32, seed: u32) {
 		let mut rng = Rng::new(super::scramble(seed));
 		let mut offset = || rng.bipolar() * (0.5 * amount);
@@ -541,8 +609,7 @@ pub struct PolySynth {
 	voices: Box<[Voice]>,
 	fade_len: u32,
 	unison: Unison,
-	/// Per-key press order and velocity for mono last-note priority.
-	keys: [(u64, f32); 128],
+	keys: [Key; 128],
 	note_counter: u64,
 	last_pitch: Option<f32>,
 	expr: Expression,
@@ -582,11 +649,11 @@ impl PolySynth {
 			voices: vec![Voice::default(); VOICES + SPARES].into_boxed_slice(),
 			fade_len: 144,
 			unison: Unison::new(&params),
-			keys: [(0, 0.0); 128],
+			keys: [Key::default(); 128],
 			note_counter: 0,
 			last_pitch: None,
 			expr: Expression::default(),
-			rng: Rng::new(0x5EED_1234),
+			rng: Rng::new(NOISE_SEED),
 			envelopes_dirty: true,
 			held: HeldNotes::default(),
 			cutoff_oct: Smoother::new(params.get(P_CUTOFF).log2()),
@@ -631,18 +698,7 @@ impl PolySynth {
 			v.filter_env.set_sample_rate(self.sample_rate);
 			v.pitch_env
 				.set_decay(p.get(P_PITCH_DECAY), self.sample_rate);
-			v.amp_env.set_params(
-				p.get(P_AMP_A),
-				p.get(P_AMP_D),
-				p.get(P_AMP_S) * 0.01,
-				p.get(P_AMP_R),
-			);
-			v.filter_env.set_params(
-				p.get(P_FLT_A),
-				p.get(P_FLT_D),
-				p.get(P_FLT_S) * 0.01,
-				p.get(P_FLT_R),
-			);
+			v.set_envelopes(p);
 		}
 		self.envelopes_dirty = false;
 	}
@@ -694,7 +750,9 @@ impl PolySynth {
 		} else {
 			pick_voice(self.voices[..VOICES].iter().map(|v| &v.slot), pitch)
 		};
-		let (started, velocity) = self.keys[pitch as usize];
+		let Key {
+			started, velocity, ..
+		} = self.keys[pitch as usize];
 		let old = &self.voices[idx];
 		let connected = mono
 			&& old.slot.active
@@ -740,19 +798,31 @@ impl PolySynth {
 		};
 		v.slide_step = (v.target_pitch - v.pitch) / v.slide_left.max(1) as f32;
 		v.target_velocity = velocity;
-		v.slot = VoiceSlot {
-			note: pitch,
-			active: true,
-			started,
-			..VoiceSlot::default()
-		};
 		if !legato {
+			// Only real attacks advance the sequence, including a mono return to
+			// an earlier key when legato is off.
+			let attacks = &mut self.keys[pitch as usize].attacks;
+			let touch = Variation::strike(pitch, *attacks, self.params.get(P_VARIATION) * 0.01);
+			*attacks = attacks.wrapping_add(1);
+			if !v.slot.active {
+				v.strength = touch.strength;
+			}
+			if v.variation != touch {
+				v.variation = touch;
+				v.set_envelopes(&self.params);
+			}
 			v.velocity = velocity;
 			v.amp_env.gate_on();
 			v.filter_env.gate_on();
 			v.pitch_env
 				.trigger(1.0, self.params.get(P_PITCH_DECAY), self.sample_rate);
 		}
+		v.slot = VoiceSlot {
+			note: pitch,
+			active: true,
+			started,
+			..VoiceSlot::default()
+		};
 		self.last_pitch = Some(pitch as f32);
 	}
 
@@ -765,7 +835,7 @@ impl PolySynth {
 			&& let Some(previous) = self
 				.held
 				.iter()
-				.max_by_key(|&key| self.keys[key as usize].0)
+				.max_by_key(|&key| self.keys[key as usize].started)
 		{
 			self.play(previous);
 			return;
@@ -804,7 +874,9 @@ impl PolySynth {
 			} if velocity > 0.0 => {
 				let pitch = pitch.min(127);
 				self.note_counter = self.note_counter.wrapping_add(1);
-				self.keys[pitch as usize] = (self.note_counter, velocity.min(1.0));
+				let key = &mut self.keys[pitch as usize];
+				key.started = self.note_counter;
+				key.velocity = velocity.min(1.0);
 				self.play(pitch);
 			}
 			MidiEvent::NoteOn { pitch, .. } | MidiEvent::NoteOff { pitch, .. } => {
@@ -858,6 +930,22 @@ impl PolySynth {
 		let env_amount = p.get(P_ENV_AMOUNT);
 		let key_track = p.get(P_KEY_TRACK) * 0.01;
 		let vel_sens = p.get(P_VEL_SENS) * 0.01;
+		let rate = (400.0 / sr).min(1.0);
+		// Avoid level steps on a legato transition or a polyphonic retrigger.
+		let slew = |value: &mut f32, target: f32| {
+			if *value != target {
+				*value += (target - *value) * rate;
+				if (target - *value).abs() < 1e-4 {
+					*value = target;
+				}
+			}
+		};
+		// Moving a tuned comb by a semitone would detune the resonances.
+		let color_range = if matches!(mode, Mode::Comb) {
+			0.06
+		} else {
+			1.5
+		};
 		let glide_coeff = one_pole_coeff(p.get(P_GLIDE) * 0.4, sr);
 		// Bend + mod wheel vibrato for this chunk; pressure and timbre move the filter.
 		let pitch_offset = self.expr.pitch_offset(n, sr);
@@ -883,15 +971,10 @@ impl PolySynth {
 						v.pitch = v.target_pitch;
 					}
 				}
-				// Fade between velocities on legato changes without a level step.
-				if v.velocity != v.target_velocity {
-					v.velocity += (v.target_velocity - v.velocity) * (400.0 / sr).min(1.0);
-					if (v.target_velocity - v.velocity).abs() < 1e-4 {
-						v.velocity = v.target_velocity;
-					}
-				}
+				slew(&mut v.velocity, v.target_velocity);
+				slew(&mut v.strength, v.variation.strength);
 				let vel_scale = 1.0 - vel_sens * (1.0 - v.velocity);
-				let amp_scale = vel_scale * vel_scale * VOICE_GAIN;
+				let amp_scale = vel_scale * vel_scale * VOICE_GAIN * (1.0 + 0.08 * v.strength);
 				let fenv = v.filter_env.tick();
 				let aenv = v.amp_env.tick();
 				// A 1 ms pitch transient needs audio-rate tuning. Keep the
@@ -919,15 +1002,18 @@ impl PolySynth {
 					}
 				}
 				if v.control_counter == 0 {
+					let color = 0.7 * v.strength + 0.3 * v.variation.color;
 					let semis = fenv * env_amount * vel_scale
 						+ key_track * (v.pitch - 60.0)
-						+ pressure_semis;
+						+ pressure_semis + color * color_range;
 					let cutoff = (self.s_cutoff[i] + semis / 12.0).exp2();
 					v.filter.tune(mode, cutoff, self.s_res[i], slope_24, sr);
 				}
 				v.control_counter = (v.control_counter + 1) % CONTROL_RATE;
 
 				let mix = self.s_mix[i];
+				// Up to two percentage points at center. A solo oscillator stays solo.
+				let mix = mix + 0.08 * v.strength * mix * (1.0 - mix);
 				let near_nyquist = pitch_depth != 0.0 && inc * max_ratio > 0.4;
 				let mut l = 0.0;
 				let mut r = 0.0;
@@ -1088,6 +1174,11 @@ impl Processor for PolySynth {
 			v.filter.reset();
 		}
 		self.note_counter = 0;
+		self.keys.fill(Key::default());
+		// Replay noisy variations too. Legacy patches keep their running noise stream.
+		if self.params.get(P_VARIATION) > 0.0 {
+			self.rng = Rng::new(NOISE_SEED);
+		}
 		self.last_pitch = None;
 		self.held.clear();
 		self.expr.reset_controllers();
@@ -1106,7 +1197,7 @@ impl Processor for PolySynth {
 	}
 
 	fn tail_seconds(&self) -> f32 {
-		self.params.get(P_AMP_R) * 0.001 * 1.4
+		self.params.get(P_AMP_R) * 0.001 * 1.4 * (1.0 + 0.001 * self.params.get(P_VARIATION))
 	}
 
 	fn readings(&self, out: &mut [f32]) -> usize {
@@ -1319,6 +1410,107 @@ mod tests {
 				assert_eq!(first, render_note(&mut s, 57, 2048));
 			}
 		}
+	}
+
+	#[test]
+	fn variation_changes_repeats_per_key_and_zero_restores_the_original_audio() {
+		let param = INFO.params.last().unwrap();
+		assert_eq!((param.id, param.unit), ("variation", "%"));
+		assert_eq!((param.min, param.max, param.default), (0.0, 100.0, 0.0));
+		let mut s = synth_with(&[("amp_release", 8.0)]);
+		let strike = |s: &mut PolySynth, pitch| {
+			let mut audio = render_note(s, pitch, 1200);
+			audio.extend(play(s, 800, &[off(pitch)]).0);
+			audio
+		};
+		let dry = strike(&mut s, 60);
+		assert_eq!(dry, strike(&mut s, 60));
+		s.set_param(P_VARIATION, 100.0);
+		s.reset();
+		let a = strike(&mut s, 60);
+		let b = strike(&mut s, 60);
+		assert!(a.iter().zip(&b).any(|(x, y)| (x - y).abs() > 0.005));
+		assert_ne!(dry, a);
+		s.reset();
+		assert_eq!(a, strike(&mut s, 60));
+		strike(&mut s, 62);
+		assert_eq!(b, strike(&mut s, 60));
+		s.set_param(P_VARIATION, 0.0);
+		assert_eq!(dry, strike(&mut s, 60));
+	}
+
+	#[test]
+	fn variation_keeps_noise_drift_and_unison_independent_and_starts_on_time() {
+		let params = [
+			("unison", 16.0),
+			("drift", 85.0),
+			("phase_spread", 80.0),
+			("noise", 15.0),
+			("osc1_wave", 4.0),
+			("osc1_table", 6.0),
+			("variation", 90.0),
+		];
+		let mut s = synth_with(&params);
+		let mut dry = synth_with(&params);
+		dry.set_param(P_VARIATION, 0.0);
+		let render = |s: &mut PolySynth| play(s, 1024, &[on(67).with_offset(19)]);
+		let audio = render(&mut s);
+		assert!(audio.0[..19].iter().all(|&x| x == 0.0));
+		assert_ne!(audio.0[19], 0.0);
+		assert_ne!(audio, render(&mut dry));
+		assert_eq!(s.voices[0].drift.value, dry.voices[0].drift.value);
+		let phases = |s: &PolySynth| {
+			s.voices[0]
+				.osc2
+				.map(|mut osc| osc.next(Waveform::Sine, 0.01))
+		};
+		assert_eq!(phases(&s), phases(&dry));
+		assert_eq!(s.rng.next_u32(), dry.rng.next_u32());
+		s.reset();
+		assert_eq!(audio, render(&mut s));
+		assert_eq!(audio, render(&mut synth_with(&params)));
+		let mut single = synth_with(&[("variation", 90.0)]);
+		render(&mut single);
+		assert_eq!(s.voices[0].variation, single.voices[0].variation);
+	}
+
+	#[test]
+	fn variation_stays_with_legato_and_scales_automated_envelopes() {
+		let mut s = synth_with(&[
+			("mono", 1.0),
+			("legato", 1.0),
+			("amp_attack", 100.0),
+			("filter_attack", 100.0),
+			("variation", 100.0),
+		]);
+		play(&mut s, 1200, &[on(60)]);
+		let first = s.voices[0].variation;
+		let level = s.voices[0].amp_env.level();
+		assert!((0.20..0.31).contains(&level));
+		assert!((level - 0.25).abs() > 0.001);
+		assert_eq!(level > 0.25, first.strength > 0.0);
+		assert_eq!(level, s.voices[0].filter_env.level());
+		s.set_param(P_VARIATION, 0.0);
+		s.set_param(P_AMP_A, 50.0);
+		s.set_param(P_FLT_A, 50.0);
+		play(&mut s, 600, &[on(67)]);
+		assert_eq!(s.voices[0].variation, first);
+		assert!((s.voices[0].amp_env.level() - 2.0 * level).abs() < 1e-4);
+		play(&mut s, 1, &[off(67)]);
+		assert_eq!(s.voices[0].variation, first);
+		assert_eq!(s.keys[60].attacks, 1);
+		assert_eq!(s.keys[67].attacks, 0);
+		s.set_param(P_AMP_R, 100.0);
+		s.set_param(P_FLT_R, 100.0);
+		let before = s.voices[0].amp_env.level();
+		play(&mut s, 1200, &[off(60)]);
+		let after = s.voices[0].amp_env.level();
+		let ratio = after / before;
+		assert!((0.14..0.22).contains(&ratio));
+		assert_eq!(after, s.voices[0].filter_env.level());
+		assert_eq!(ratio > 0.001_f32.powf(0.25), first.release > 0.0);
+		play(&mut s, 1, &[on(67)]);
+		assert_eq!(s.voices[0].variation, Variation::default());
 	}
 
 	#[test]

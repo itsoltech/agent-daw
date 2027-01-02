@@ -155,8 +155,15 @@ fn apply_one(
 		}
 
 		Command::UpdateTrack { track, patch } => {
-			if patch.name.is_none() && patch.color.is_none() && patch.input.is_none() {
-				return Err(empty_patch("update_track", "name, color and/or input"));
+			if patch.name.is_none()
+				&& patch.color.is_none()
+				&& patch.input.is_none()
+				&& patch.velocity_variation.is_none()
+			{
+				return Err(empty_patch(
+					"update_track",
+					"name, color, input and/or velocity_variation",
+				));
 			}
 			if let Some(name) = &patch.name {
 				validate::name("track", name)?;
@@ -174,6 +181,10 @@ fn apply_one(
 				.track_mut(*track)
 				.ok_or(ModelError::TrackNotFound(*track))?;
 			let mut old = TrackPatch::default();
+			if let Some(depth) = patch.velocity_variation {
+				validate::velocity_variation(t.kind, depth)?;
+				old.velocity_variation = Some(std::mem::replace(&mut t.velocity_variation, depth));
+			}
 			if let Some(input) = &patch.input {
 				old.input = Some(std::mem::replace(&mut t.input, *input));
 			}

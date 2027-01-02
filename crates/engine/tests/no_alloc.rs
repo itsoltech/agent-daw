@@ -302,12 +302,14 @@ fn graph_process_does_not_allocate() {
 			.with_param("osc1_position", 0.3)
 			.with_param("osc2_wave", 4.0)
 			.with_param("osc2_table", 15.0)
+			.with_param("variation", 42.0)
 			.with_param("unison", 16.0);
 		wavetable.modulators = vec![morph];
 		let notes: Vec<(u8, f64, f64)> = (0..16)
 			.map(|i| (48 + (i * 5 % 40) as u8, i as f64 * 0.5, 1.0))
 			.collect();
 		let mut track = instrument_track("Wavetable", wavetable, &notes, 8.0);
+		track.velocity_variation = 35;
 		track.arpeggiator = Some(Box::default());
 		track
 			.channel

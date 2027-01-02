@@ -367,6 +367,9 @@ impl View<'_> {
             )
             .unwrap();
             compact_channel(&mut text, refs, &t.channel, t.instrument.as_ref());
+            if t.velocity_variation != 0 {
+                write!(text, " velocity_variation={}%", t.velocity_variation).unwrap();
+            }
             if let Some(arp) = &t.arpeggiator
                 && arp.enabled
             {
@@ -633,6 +636,9 @@ impl Refs {
         }
         if let Some(input) = t.input {
             out["input"] = json!(input);
+        }
+        if t.velocity_variation != 0 {
+            out["velocity_variation"] = json!(t.velocity_variation);
         }
         if t.freeze.is_some() {
             out["frozen"] = json!(true);

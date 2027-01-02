@@ -209,6 +209,31 @@ controllers, then note-ons at a sample): chase sends every lane's value before t
 its resting value) ahead of re-triggered notes, and a clip ending bent or with the pedal down
 gets a reset event at its end. Covered by `no_alloc`.
 
+[Humanize](cadenza-model.md#midi-humanize) writes ordinary note-relative bend,
+pressure and timbre curves. `MidiSchedule` sends their starting values before
+note-on and schedules later points through the tempo map inside the audible gate.
+Seeking into a held note restores each curve’s current value before the attack.
+
+## Track velocity variation
+
+[Track velocity variation](cadenza-model.md#track-velocity-variation) applies once
+before the instrument in playback, freeze and offline audio renders. At 100%,
+`velocity::Variation::play` adds or subtracts up to 10 MIDI velocity units.
+The range scales with the setting and tapers below half velocity. Zero stays
+silent and output is capped at 1. Built-in drum tracks keep GM kicks 35/36
+steady. Rack protection uses the saved drum mute and pitch shift at compile
+time. Changing those settings on a varied track reloads the schedule. Live
+modulation and automation of the mapping do not move the protected pitches.
+
+For scheduled notes, `MidiSchedule::performance` uses the absolute song tick
+(`clip.start + note.start`) and pitch. Chord tones share most of the change.
+Chase reuses the result and schedule swaps retain the track setting. With the
+[arpeggiator](#track-arpeggiator) enabled, held inputs keep their velocity.
+Generated attacks vary by absolute step and output pitch after step velocity
+scaling, including arpeggios played live. Replaying a position repeats the same
+variation across block sizes and sample rates. Raw live input, note timing,
+recordings, MIDI export and MIDI feeds to effects remain unchanged.
+
 ## Track arpeggiator
 
 Compilation places `arpeggiator::Player` on an instrument source only when the
@@ -240,6 +265,10 @@ to chase the whole chord. `Graph::prepare_schedule` declines a partial swap
 on those tracks.
 
 ## Electronic production tools
+
+`agent-daw track update @t1 --velocity-variation 25` sets 25% playback variation.
+MCP `update_track` accepts `track_id` and the top-level integer `velocity_variation`
+(0–100). Set it to zero to disable the effect without editing the notes.
 
 MCP `set_arpeggiator` takes `track_id` and replaces the pattern with `settings`.
 Omitted fields take model defaults. `get_project` and the CLI track snapshot

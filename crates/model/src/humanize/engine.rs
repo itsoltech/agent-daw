@@ -7,10 +7,14 @@ use std::collections::BTreeSet;
 use cadenza_core::{BarInfo, ClipId, Meter, NoteId, PPQ, TempoMap, Tick};
 
 use super::{Plan, Profile, Settings, Stats};
-use crate::{Clip, Note, NotePatch, Project};
+use crate::{Clip, Note, Project};
 
+#[path = "electronic.rs"]
+mod electronic;
 #[path = "pocket.rs"]
 mod pocket;
+#[path = "refine.rs"]
+mod refine;
 
 pub(super) fn plan(
 	project: &Project,
@@ -54,41 +58,9 @@ pub(super) fn plan(
 	} else {
 		position(project, clip, notes, &mut edits, settings, &clock);
 	}
-	finish_gates(notes, &mut edits, clip.length.0);
-
-	let mut patches = Vec::with_capacity(stats.selected);
-	for (n, e) in notes.iter().zip(edits).filter(|(_, e)| e.selected) {
-		stats.constrained += usize::from(e.constrained);
-		let start = (e.start != n.start.0).then_some(Tick(e.start));
-		let length = (e.length != n.length.0).then_some(Tick(e.length));
-		let velocity = (e.velocity != n.velocity).then_some(e.velocity);
-		if start.is_none() && length.is_none() && velocity.is_none() {
-			continue;
-		}
-		if let Some(new) = start {
-			let delta = clock.ms(clip.start + new) - clock.ms(clip.start + n.start);
-			stats.max_shift_ms = stats.max_shift_ms.max(delta.abs());
-			stats.rms_shift_ms += delta * delta;
-		}
-		let delta = (f64::from(e.velocity) - f64::from(n.velocity)) * 127.0;
-		stats.max_velocity = stats.max_velocity.max(delta.abs());
-		stats.rms_velocity += delta * delta;
-		stats.lengths_changed += usize::from(length.is_some());
-		patches.push(NotePatch {
-			id: n.id,
-			start,
-			length,
-			velocity,
-			pitch: None,
-			bend: None,
-			pressure: None,
-			timbre: None,
-		});
-	}
-	stats.changed = patches.len();
-	stats.rms_shift_ms = (stats.rms_shift_ms / stats.selected as f64).sqrt();
-	stats.rms_velocity = (stats.rms_velocity / stats.selected as f64).sqrt();
-	Ok(Plan { patches, stats })
+	Ok(refine::finish(
+		project, clip, notes, edits, settings, stats, &clock,
+	))
 }
 
 // Prefix times for the step tempo map. Binary searches avoid rescanning the entire
@@ -346,14 +318,17 @@ fn position(
 	let mut signature = meter.first();
 	let mut strokes = Strokes::default();
 	let mut wind = WindPhrase::default();
+	let mut previous = &notes[..0];
 	let mut i = 0;
-	for chord in notes.chunk_by(|a, b| a.start == b.start) {
+	let mut chords = notes.chunk_by(|a, b| a.start == b.start).peekable();
+	while let Some(chord) = chords.next() {
+		let next = chords.peek().copied().unwrap_or_default();
 		let start = chord[0].start.0;
 		let j = i + chord.len();
 		let group = &mut edits[i..j];
 		let b = edges.partition_point(|&edge| edge <= start);
 		let mut lo = floor.max(edges[b - 1]);
-		let mut hi = notes.get(j).map_or(edges[b], |n| edges[b].min(n.start.0)) - 1;
+		let mut hi = next.first().map_or(edges[b], |n| edges[b].min(n.start.0)) - 1;
 
 		// Intersect the feasible windows of grouped voices before applying a
 		// common displacement. They stay together even against a fixed neighbour.
@@ -376,16 +351,21 @@ fn position(
 		let bar = Meter::new(signature, &[]).bar_at(at - section);
 		let phase = (at - section - bar.start).0;
 		// The entire original clip supplies context even for a one-note edit.
-		if matches!(s.profile, Profile::Strumming | Profile::Bowing) {
-			strokes.advance(chord, bar.beat_length().0);
-			if s.profile == Profile::Bowing {
+		match s.profile {
+			Profile::Strumming => strokes.advance(chord, bar.beat_length().0),
+			Profile::Bowing => {
+				strokes.advance(chord, bar.beat_length().0);
 				strokes.bow(chord, &notes[j..], clock, clip.start);
 			}
-		} else if s.profile == Profile::Winds && (i == 0 || start > wind.last) {
-			let change = changes
-				.peek()
-				.map_or(i64::MAX, |(_, tick, _)| (*tick - clip.start).0);
-			wind = WindPhrase::scan(&notes[i..], bar, phase, change);
+			Profile::Winds if i == 0 || start > wind.last => {
+				let change = changes
+					.peek()
+					.map_or(i64::MAX, |(_, tick, _)| (*tick - clip.start).0);
+				wind = WindPhrase::scan(&notes[i..], bar, phase, change);
+			}
+			Profile::Pulse | Profile::Percussion => strokes.advance(chord, electronic::beat(bar)),
+			Profile::ClubDrums => strokes.hats(chord, electronic::beat(bar)),
+			_ => {}
 		}
 		// Delay only straight odd sixteenths. Already swung patterns, tuplets
 		// and manual offsets keep their placement.
@@ -403,7 +383,8 @@ fn position(
 			base_ms: clock.shifted_ms(at, swing),
 			shared: draw(mix(s.seed ^ mix(start as u64)), 0x4348_4f52_4400),
 			voices: chord.chunk_by(|a, b| a.pitch == b.pitch).count(),
-			next: notes.get(j).map(|n| n.start),
+			previous,
+			next,
 			strokes: &strokes,
 			wind: &wind,
 		};
@@ -425,6 +406,7 @@ fn position(
 			earliest[pitch] = earliest[pitch].max(e.start.saturating_add(e.min_length()));
 			floor = floor.max(e.start + 1);
 		}
+		previous = chord;
 		i = j;
 	}
 }
@@ -440,7 +422,8 @@ struct Onset<'a> {
 	base_ms: f64,
 	shared: f64,
 	voices: usize,
-	next: Option<Tick>,
+	previous: &'a [Note],
+	next: &'a [Note],
 	strokes: &'a Strokes,
 	wind: &'a WindPhrase,
 }
@@ -455,17 +438,23 @@ impl Onset<'_> {
 		let (a, b) = n.id.0.as_u64_pair();
 		let key = mix(mix(s.seed ^ a) ^ b);
 		let feel = self.feel(n, rank);
-		let protect = s.profile == Profile::BoomBap
-			&& s.protect_downbeat
-			&& matches!(n.pitch, 35 | 36)
-			&& self.phase == 0;
+		let protect = s.protect_downbeat
+			&& match s.profile {
+				Profile::BoomBap => matches!(n.pitch, 35 | 36) && self.phase == 0,
+				Profile::ClubDrums => matches!(n.pitch, 35 | 36),
+				Profile::SubBass => self.phase % electronic::beat(self.bar) == 0,
+				_ => false,
+			};
 		if !protect {
 			let timing = if s.group_chords {
 				self.shared
 			} else {
 				draw(key, 1)
 			};
-			let snare = if s.profile == Profile::BoomBap && matches!(n.pitch, 38 | 40) {
+			let timing = self.groove(n, timing);
+			let snare = if matches!(s.profile, Profile::BoomBap | Profile::ClubDrums)
+				&& matches!(n.pitch, 38 | 40)
+			{
 				s.snare_ms
 			} else {
 				0.0
@@ -482,10 +471,18 @@ impl Onset<'_> {
 				} else {
 					rank
 				};
+				let spread = s.amount * s.strum_ms.abs();
 				ms = ms.max(earliest)
-					+ s.amount * s.strum_ms.abs() * voice as f64 / (self.voices - 1) as f64;
+					+ if s.profile == Profile::Pads {
+						// Leave room for the bass to speak, then close up the upper voices.
+						let x = voice as f64 / (self.voices - 1) as f64;
+						spread * (x + 0.4 * x * (1.0 - x))
+					} else {
+						spread * voice as f64 / (self.voices - 1) as f64
+					};
 			}
 			let wanted = self.clock.tick(ms).saturating_sub(self.clip_start.0);
+			let wanted = refine::protected_start(s, self.bar, self.phase, n.start.0, wanted);
 			e.start = wanted.clamp(min, max);
 			e.constrained |= e.start != wanted;
 		}
@@ -510,7 +507,10 @@ impl Onset<'_> {
 
 	fn gate_delta(&self, n: &Note, variation: f64) -> i64 {
 		let s = self.s;
-		if !matches!(s.profile, Profile::Winds | Profile::Bowing) {
+		if !matches!(
+			s.profile,
+			Profile::Winds | Profile::Bowing | Profile::SubBass | Profile::Pads | Profile::Lead
+		) {
 			return (n.length.0 as f64 * variation * s.amount * s.length_pct / 100.0).round()
 				as i64;
 		}
@@ -522,13 +522,18 @@ impl Onset<'_> {
 		let ms = self.clock.ms(release);
 		let gap = self
 			.next
-			.map_or(0.0, |t| self.clock.ms(self.clip_start + t) - ms);
+			.first()
+			.map_or(0.0, |t| self.clock.ms(self.clip_start + t.start) - ms);
 		let cap_ms = match s.profile {
 			Profile::Winds if n.start.0 == self.wind.last => -(85.0 - gap).clamp(20.0, 100.0),
 			Profile::Winds => gap.clamp(0.0, 12.0),
 			Profile::Bowing if self.strokes.slur_ends & (1u128 << n.pitch) != 0 => 0.0,
 			Profile::Bowing if variation > 0.0 => (gap + 15.0).clamp(0.0, 40.0),
 			Profile::Bowing => -70.0,
+			Profile::SubBass => -32.0,
+			Profile::Pads => 45.0,
+			Profile::Lead if variation > 0.0 => (gap + 6.0).clamp(0.0, 24.0),
+			Profile::Lead => -35.0,
 			_ => unreachable!(),
 		};
 		let cap = self.clock.tick(ms + cap_ms).abs_diff(release.0) as f64;
@@ -569,7 +574,15 @@ impl Onset<'_> {
 	fn feel(&self, n: &Note, rank: usize) -> Feel {
 		let phase = self.phase;
 		let bar = self.bar.length.0;
-		let beat = self.bar.beat_length().0;
+		let beat = match self.s.profile {
+			Profile::ClubDrums
+			| Profile::SubBass
+			| Profile::Pulse
+			| Profile::Pads
+			| Profile::Lead
+			| Profile::Percussion => electronic::beat(self.bar),
+			_ => self.bar.beat_length().0,
+		};
 		let voices = self.voices;
 		// Classify already played/swing-shifted attacks by their nearest sixteenth.
 		// Only the classification tolerates offsets. Swing itself requires exact hits.
@@ -588,6 +601,12 @@ impl Onset<'_> {
 		let arc = 1.0 - (phase as f64 * 2.0 / bar as f64 - 1.0).abs();
 		let (jitter, accent, gate) = match self.s.profile {
 			Profile::Natural => (1.0, weight, 0.0),
+			Profile::ClubDrums
+			| Profile::SubBass
+			| Profile::Pulse
+			| Profile::Pads
+			| Profile::Lead
+			| Profile::Percussion => self.electronic(n, rank, weight),
 			Profile::BoomBap => match n.pitch {
 				35 | 36 => (0.45, weight * 1.5, 0.0),
 				38 | 40 if n.velocity < 0.5 => (0.8, -4.0, -0.5),
@@ -653,6 +672,10 @@ impl Onset<'_> {
 		}
 	}
 }
+
+#[cfg(test)]
+#[path = "electronic_tests.rs"]
+mod electronic_tests;
 
 #[cfg(test)]
 #[path = "tests.rs"]
