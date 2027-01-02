@@ -95,6 +95,16 @@ impl BandMeter {
 				self.energy[band] += y * y;
 			}
 			self.samples += 1;
+			// Use stream time so the same samples are treated on every host.
+			if self.samples.is_multiple_of(128) {
+				for (hp, lp) in &mut self.filters {
+					for filter in hp.iter_mut().chain(lp) {
+						for section in &mut filter.0 {
+							section.z.iter_mut().for_each(crate::clear_residue);
+						}
+					}
+				}
+			}
 		}
 	}
 
@@ -122,6 +132,21 @@ mod tests {
 		let mut m = BandMeter::new(sr);
 		m.push(&x, &x);
 		m.energy_db()
+	}
+
+	#[test]
+	fn crossover_memories_settle_to_zero_after_a_hit() {
+		let mut m = BandMeter::new(48_000);
+		m.push(&[1.0], &[1.0]);
+		let rest = vec![0.0; 96_000];
+		m.push(&rest, &rest);
+		for (hp, lp) in m.filters {
+			for filter in hp.into_iter().chain(lp) {
+				for section in filter.0 {
+					assert_eq!(section.z, [0.0; 2]);
+				}
+			}
+		}
 	}
 
 	#[test]

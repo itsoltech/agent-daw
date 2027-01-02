@@ -480,6 +480,165 @@ fn clip_notes(h: &Harness<'_, CadenzaApp>, clip: cadenza_core::ClipId) -> Vec<ca
 }
 
 #[test]
+fn arpeggiator_cascade_toggle_and_undo_fit_the_small_piano_roll() {
+	use cadenza_model::ArpMode;
+
+	let (mut h, clip) = fl_piano();
+	let notes = clip_notes(&h, clip);
+	h.set_size(vec2(960.0, 600.0));
+	h.run_steps(4);
+	let arp = h.get_by_label("Arp");
+	assert!(arp.rect().left() >= 0.0);
+	assert!(h.get_by_label("Humanize").rect().right() <= arp.rect().left());
+	arp.click();
+	h.run_steps(4);
+	let pattern = |h: &Harness<'_, CadenzaApp>| {
+		h.state()
+			.state
+			.project()
+			.find_clip(clip)
+			.unwrap()
+			.0
+			.arpeggiator
+			.clone()
+	};
+	assert!(pattern(&h).is_none());
+	for label in [
+		"Enable",
+		"Straight",
+		"Offbeat",
+		"Cascade",
+		"Pulse",
+		"Direction",
+		"Rate",
+		"Octaves",
+		"Steps",
+		"Swing",
+		"Gate",
+		"Transpose",
+		"Arpeggiator · Velocity",
+	] {
+		let rect = h.get_by_label(label).rect();
+		assert!(
+			rect.left() >= 0.0 && rect.right() <= 960.0,
+			"{label}: {rect:?}"
+		);
+		assert!(
+			rect.top() >= 0.0 && rect.bottom() <= 600.0,
+			"{label}: {rect:?}"
+		);
+	}
+	let before = h.state().state.document().history_labels().len();
+	h.get_by_label("Cascade").click();
+	h.run_steps(3);
+	let cascade = pattern(&h).unwrap();
+	assert!(cascade.enabled);
+	assert_eq!(cascade.mode, ArpMode::UpDown);
+	assert_eq!((cascade.octaves, cascade.rate), (2, 4));
+	assert_eq!(
+		cascade.steps.iter().map(|s| s.velocity).collect::<Vec<_>>(),
+		[110, 85, 96, 74, 110, 85, 96, 74]
+	);
+	assert!(cascade.steps.iter().all(|s| s.gate == 85));
+	assert_eq!(
+		h.state().state.document().history_labels().len(),
+		before + 1
+	);
+	h.get_by_label("Enable").click();
+	h.run_steps(3);
+	let mut bypassed = cascade.clone();
+	bypassed.enabled = false;
+	assert_eq!(pattern(&h), Some(bypassed));
+	assert_eq!(h.state().state.undo_label(), Some("Edit arpeggiator"));
+	h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+	h.run_steps(3);
+	assert_eq!(pattern(&h), Some(cascade));
+	h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+	h.run_steps(3);
+	assert!(pattern(&h).is_none());
+	assert_eq!(clip_notes(&h, clip), notes);
+}
+
+#[test]
+fn arpeggiator_draws_skipped_steps_in_one_edit_and_resets_only_the_current_lane() {
+	let mut a = app();
+	let track = a
+		.state
+		.project()
+		.tracks
+		.iter()
+		.find(|t| t.name == "Keys")
+		.unwrap()
+		.id;
+	a.state.selection.select_track(track);
+	let mut h = app_harness(a, vec2(960.0, 600.0), false);
+	h.run_steps(3);
+	for label in ["Track", "Arpeggiator…", "Cascade"] {
+		h.get_by_label(label).click();
+		h.run_steps(4);
+	}
+	let pattern = |h: &Harness<'_, CadenzaApp>| {
+		h.state()
+			.state
+			.project()
+			.track(track)
+			.unwrap()
+			.arpeggiator
+			.clone()
+			.unwrap()
+	};
+	let original = pattern(&h);
+	let before = h.state().state.document().history_labels().len();
+	let grid = h.get_by_label("Arpeggiator · Velocity").rect();
+	let half_cell = grid.width() / (2 * original.steps.len()) as f32;
+	let first = grid.left_bottom() + vec2(half_cell, -6.0);
+	let last = grid.right_top() + vec2(-half_cell, 6.0);
+	h.hover_at(first);
+	h.run_steps(1);
+	h.drag_at(first);
+	h.run_steps(1);
+	// Start in the first step, then jump to the last in a single frame.
+	h.hover_at(first + vec2(12.0, 0.0));
+	h.run_steps(1);
+	h.hover_at(last);
+	h.run_steps(2);
+	assert_eq!(pattern(&h), original, "the mouse is still down");
+	h.drop_at(last);
+	h.run_steps(3);
+	let ramp = pattern(&h);
+	assert_eq!(
+		h.state().state.document().history_labels().len(),
+		before + 1
+	);
+	assert_eq!(ramp.steps.first().unwrap().velocity, 0, "rest");
+	assert_eq!(ramp.steps.last().unwrap().velocity, 150);
+	assert!(ramp.steps.windows(2).all(|p| p[0].velocity < p[1].velocity));
+	assert!(ramp.steps.iter().all(|s| s.gate == 85 && s.transpose == 0));
+
+	h.get_by_label("Transpose").click();
+	h.run_steps(2);
+	let grid = h.get_by_label("Arpeggiator · Transpose").rect();
+	click_at(&mut h, grid.left_bottom() + vec2(half_cell, -6.0));
+	h.run_steps(2);
+	let mut transposed = ramp.clone();
+	transposed.steps[0].transpose = -24;
+	assert_eq!(pattern(&h), transposed);
+	h.get_by_label("Reset").click();
+	h.run_steps(3);
+	assert_eq!(pattern(&h), ramp);
+	h.state_mut().state.undo();
+	h.run_steps(2);
+	assert_eq!(pattern(&h), transposed);
+
+	h.get_by_label("Gate").click();
+	h.run_steps(2);
+	let grid = h.get_by_label("Arpeggiator · Gate").rect();
+	click_at(&mut h, grid.right_top() + vec2(-half_cell, 6.0));
+	transposed.steps.last_mut().unwrap().gate = 100;
+	assert_eq!(pattern(&h), transposed);
+}
+
+#[test]
 fn humanize_compares_without_editing_and_commits_the_selected_take_once() {
 	use cadenza_app::state::humanize::Audition;
 	let (mut h, clip) = fl_piano();
@@ -8870,6 +9029,141 @@ fn synth_dock_app() -> (CadenzaApp, DeviceRef) {
 	a.state.view.panels.set(PanelKind::Browser, false);
 	assert!(a.state.open_device_in_dock(r));
 	(a, r)
+}
+
+#[test]
+fn poly_synth_unison_and_pitch_knobs_reach_their_limits_in_one_edit() {
+	let (mut a, r) = synth_dock_app();
+	let knobs = [
+		("Unison", "unison", 1.0, 16.0),
+		("Width", "unison_width", 0.0, 100.0),
+		("Phase", "phase_spread", 0.0, 100.0),
+		("Drift", "drift", 0.0, 100.0),
+		("Pitch env", "pitch_env", -48.0, 48.0),
+		("Pitch decay", "pitch_decay", 1.0, 5000.0),
+	];
+	a.state.commit_params(
+		r.track,
+		r.device,
+		&knobs.map(|(_, id, min, _)| (id, min)),
+		"Start at minimum",
+	);
+	let mut h = app_harness(a, vec2(1920.0, 1000.0), false);
+	h.run_steps(3);
+	let before = h.state().state.document().history_labels().len();
+	for (label, param, min, max) in knobs {
+		let from = h.get_by_label(label).rect().center();
+		drag_by(
+			&mut h,
+			from,
+			&[vec2(0.0, -16.0), vec2(0.0, -110.0), vec2(0.0, -240.0)],
+		);
+		let s = &h.state().state;
+		assert_eq!(s.document().history_labels().len(), before + 1, "{label}");
+		assert_eq!(builtin_param(s, r, "poly_synth", param), max, "{label}");
+		h.state_mut().state.undo();
+		h.run_steps(2);
+		assert_eq!(
+			builtin_param(&h.state().state, r, "poly_synth", param),
+			min,
+			"{label}"
+		);
+	}
+}
+
+#[test]
+fn poly_synth_voice_and_filter_choices_work_in_a_small_dock() {
+	let (a, r) = synth_dock_app();
+	let mut h = app_harness(a, vec2(960.0, 600.0), false);
+	h.run_steps(4);
+	let keyboard = h.get_by_label("Keyboard").rect();
+	for (label, param, expected) in [
+		("Mono", "mono", 1.0),
+		("Legato", "legato", 1.0),
+		("12 dB", "filter_slope", 0.0),
+		("24 dB", "filter_slope", 1.0),
+		("HP", "filter_mode", 1.0),
+		("BP", "filter_mode", 2.0),
+		("Formant", "filter_mode", 3.0),
+		("Comb", "filter_mode", 4.0),
+		("LP", "filter_mode", 0.0),
+	] {
+		let mode = param == "filter_mode";
+		let control = h.get_by_label(if mode { "Filter Mode" } else { label });
+		let rect = control.rect();
+		assert!(
+			rect.left() >= 0.0 && rect.right() <= 960.0 && rect.bottom() < keyboard.top(),
+			"{label}: {rect:?}"
+		);
+		let before = h.state().state.document().history_labels().len();
+		control.click();
+		h.run_steps(2);
+		if mode {
+			h.get_by_label(label).click();
+			h.run_steps(2);
+		}
+		let s = &h.state().state;
+		assert_eq!(
+			builtin_param(s, r, "poly_synth", param),
+			expected,
+			"{label}"
+		);
+		assert_eq!(s.document().history_labels().len(), before + 1, "{label}");
+	}
+	h.state_mut().state.undo();
+	h.run_steps(2);
+	assert_eq!(
+		builtin_param(&h.state().state, r, "poly_synth", "filter_mode"),
+		4.0
+	);
+	// The automation lane starts at the active mode.
+	h.get_by_label("Filter Mode").click_secondary();
+	h.run_steps(3);
+	h.get_by_label("Automate").click();
+	h.run_steps(3);
+	let address = cadenza_core::ParamAddress::device(r.track, r.device, "filter_mode");
+	assert_eq!(h.state().state.automated(&address), Some(4.0));
+}
+
+#[test]
+fn poly_synth_both_wavetable_pickers_fit_a_960_by_600_editor() {
+	let (mut a, r) = synth_dock_app();
+	a.state
+		.view
+		.panels
+		.toggle_maximize_panel(PanelKind::PianoRoll);
+	let mut h = app_harness(a, vec2(960.0, 600.0), false);
+	h.run_steps(3);
+	for label in ["Osc 1 Wavetable", "Osc 2 Wavetable"] {
+		h.get_by_label(label).click();
+		h.run_steps(3);
+	}
+	for (label, choice, id, index) in [
+		("Osc 1 table", "Sub Drive", "osc1_table", 5.0),
+		("Osc 2 table", "Comb Saw", "osc2_table", 15.0),
+	] {
+		let picker = h.get_by_label(label);
+		assert!(picker.rect().width() > 70.0);
+		picker.click();
+		h.run_steps(3);
+		for item in [choice, "Custom", "Import WAV…"] {
+			assert!(
+				h.ctx
+					.content_rect()
+					.contains_rect(h.get_by_label(item).rect()),
+				"{item}"
+			);
+		}
+		let menu_item = h.get_by_label(choice);
+		menu_item.click();
+		h.run_steps(3);
+		assert_eq!(builtin_param(&h.state().state, r, "poly_synth", id), index);
+	}
+	h.state_mut().state.undo();
+	h.run_steps(2);
+	let state = &h.state().state;
+	assert_eq!(builtin_param(state, r, "poly_synth", "osc1_table"), 5.0);
+	assert_eq!(builtin_param(state, r, "poly_synth", "osc2_table"), 0.0);
 }
 
 #[test]

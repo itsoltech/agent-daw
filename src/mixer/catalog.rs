@@ -372,6 +372,9 @@ pub(super) fn inspect(ctx: &mut Context, args: &[String]) -> Result<Value> {
     let mut count = 0;
     let mut matched = 0;
     let mut params = Vec::new();
+    // Built-in state can hold a wavetable. Only an opaque plugin state
+    // can supply control values that differ from the declared defaults.
+    let opaque = d.is_some_and(|device| device.is_plugin() && device.state.is_some());
     let show_params = a.has("--params")
         || !filters.is_empty()
         || a.has("--limit")
@@ -393,7 +396,7 @@ pub(super) fn inspect(ctx: &mut Context, args: &[String]) -> Result<Value> {
         }
         let id = ctx.refs.register("param", format!("{key}/{}", p.id));
         let explicit = d.and_then(|device| device.params.get(p.id).copied());
-        let value = explicit.or_else(|| d.is_none_or(|d| d.state.is_none()).then_some(p.default));
+        let value = explicit.or((!opaque).then_some(p.default));
         let display = value.map_or_else(|| "state".to_owned(), |v| v.to_string());
         let group = if p.module.is_empty() {
             String::new()
@@ -436,4 +439,35 @@ pub(super) fn inspect(ctx: &mut Context, args: &[String]) -> Result<Value> {
     }
     result["text"] = json!(text);
     Ok(result)
+}
+
+#[test]
+fn inspect_reports_synth_defaults_alongside_an_embedded_table() -> Result<()> {
+    use cadenza_model::{Command, Device, Track, TrackKind};
+
+    let dir = tempfile::tempdir()?;
+    let mut ctx = Context {
+        session: cadenza_mcp::Session::with_plugin_cache(dir.path().join("plugins.json")),
+        refs: Default::default(),
+        home: dir.path().into(),
+        epoch: 1,
+        rev: 0,
+    };
+    let mut device = Device::builtin("poly_synth", "Synth")
+        .with_param("osc1_wave", 4.0)
+        .with_param("osc1_table", 16.0);
+    // Inspection only needs to know whether the slot exists.
+    device.state = Some("embedded".into());
+    ctx.session.document_mut().execute(Command::AddTrack {
+        track: Track::new("Keys", TrackKind::Instrument).with_instrument(device),
+        index: None,
+    })?;
+    ctx.refresh();
+    let out = inspect(&mut ctx, &["@i1".into(), "--params".into(), "table".into()])?;
+    assert_eq!(out["has_state"], true);
+    assert_eq!(out["params"][0]["key"], "osc1_table");
+    assert_eq!(out["params"][0]["value"], 16.0);
+    assert_eq!(out["params"][1]["key"], "osc2_table");
+    assert_eq!(out["params"][1]["value"], 0.0);
+    Ok(())
 }

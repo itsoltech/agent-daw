@@ -170,6 +170,8 @@ pub enum FileAction {
 	SaveAs,
 	ImportAudio,
 	ImportMidi,
+	/// One user-selected WAV for the Poly Synth's shared custom table.
+	ImportWavetable(crate::state::selection::DeviceRef, usize),
 	/// The export dialog's destination folder.
 	ExportFolder,
 	/// Where to extract a project archive being opened.
@@ -205,6 +207,7 @@ impl FileAction {
 			Self::SaveAs => tr("Save project as"),
 			Self::ImportAudio => tr("Import audio file"),
 			Self::ImportMidi => tr("Import MIDI file"),
+			Self::ImportWavetable(..) => tr("Import WAV…"),
 			Self::ExportFolder => tr("Export into folder"),
 			Self::UnpackFolder => tr("Extract the project archive into"),
 			Self::RelinkFolder => tr("Search for missing files in"),
@@ -254,6 +257,7 @@ pub fn file_dialog(
 				.add_filter("Audio", crate::state::AUDIO_EXTENSIONS)
 				.pick_file(),
 			FileAction::ImportMidi => dialog.add_filter("MIDI", &["mid", "midi"]).pick_file(),
+			FileAction::ImportWavetable(..) => dialog.add_filter("WAV", &["wav"]).pick_file(),
 			FileAction::ExportFolder
 			| FileAction::UnpackFolder
 			| FileAction::RelinkFolder

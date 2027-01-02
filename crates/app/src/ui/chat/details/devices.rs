@@ -181,6 +181,13 @@ pub(super) fn fill(c: &mut Card, name: &str, a: &Value, r: &Value) -> bool {
 			}
 		}
 		"set_modulators" => modulators(c, a, r),
+		"set_arpeggiator" => {
+			let s = &a["settings"];
+			c.toggle(tr("Arpeggiator"), &s["enabled"]);
+			count(c, tr("Rate"), &s["rate"]);
+			count(c, tr("Octaves"), &s["octaves"]);
+			list_count(c, tr("Steps"), s, "steps");
+		}
 		"set_output_routes" => {
 			if let Some(routes) = a["routes"].as_array() {
 				if routes.is_empty() {
@@ -401,6 +408,7 @@ fn lfo_shape(c: &mut Card, m: &Value, preview: bool) -> Option<&'static str> {
 		LfoShape::Saw => tr("Saw"),
 		LfoShape::Square => tr("Square"),
 		LfoShape::Random => tr("Random"),
+		LfoShape::Drawn(_) => tr("Custom"),
 	})
 }
 

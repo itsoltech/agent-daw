@@ -435,7 +435,7 @@
       "title": "Widen a held chord with detuned saws",
       "area": "Synthesis",
       "review": "The unison spread in `poly_synth` covers the distance between the outside voices. Their panning also changes the stereo image. Check sustained notes in mono as well as stereo before choosing the voice count.",
-      "body": "**Musical goal**\n\nLet the last chord of a section spread across the stereo field while the bass stays centered.\n\n**When to use it**\n\nTry this on a sparse arrangement with an upper synth part that holds long enough to reveal slow beating between voices.\n\n**Procedure**\n\n1. Loop a short pickup and the held chord. Save a single sawtooth voice as version A.\n2. On a copy in `poly_synth`, set `unison=3` and `unison_detune=18`. The outside voices sit 9 cents either side of center and are panned apart.\n3. Match the volume to A. Compare first over the bass alone, then with the whole arrangement.\n4. Fold both versions to mono. Repeat with two voices and check whether you miss the centered pitch.\n\n**Listen and adjust**\n\nFollow the top note through the chord change. Narrow the spread if the pitch wavers. If the mono chord sounds thin, reduce the voice count or keep A and widen only a separate high layer.\n\n**Limits**\n\nDetuning a pure sub can destabilize the low end. A mix full of wide pads may benefit more from leaving this part narrow. Restore A if the pickup loses definition.",
+      "body": "**Musical goal**\n\nLet the last chord of a section spread across the stereo field while the bass stays centered.\n\n**When to use it**\n\nTry this on a sparse arrangement with an upper synth part that holds long enough to reveal slow beating between voices.\n\n**Procedure**\n\n1. Loop a short pickup and the held chord. Save a single sawtooth voice as version A.\n2. On a copy in `poly_synth`, keep `mono=0` for chords. Set `unison=3`, `unison_detune=18` and `unison_width=100`. The outside voices sit 9 cents either side of center and are panned apart.\n3. Match the volume to A. Compare first over the bass alone, then with the whole arrangement.\n4. Fold both versions to mono. Repeat with two voices and check whether you miss the centered pitch.\n\n**Listen and adjust**\n\nFollow the top note through the chord change. Reduce `unison_detune` if the pitch wavers. If the mono chord sounds thin, reduce the voice count or keep A and widen only a separate high layer.\n\n**Limits**\n\nDetuning a pure sub can destabilize the low end. A mix full of wide pads may benefit more from leaving this part narrow. Restore A if the pickup loses definition.",
       "source": "Production exercise T044 · round 7",
       "keywords": "wide saw stack detune unison detuning stereo spread width beating sawtooth pad pitch tuning mono compatibility",
       "round": 7
@@ -501,7 +501,7 @@
       "title": "Time a pitch slide to a drum accent",
       "area": "Synthesis",
       "review": "An exponential glide can leave a pitch error after the displayed time has elapsed. Measure the error at the musical accent. Some synths retain the last pitch through a rest, so test both separated and connected notes.",
-      "body": "**Musical goal**\n\nLet a bass note slide upward into a drum accent and settle in tune by the time the accent lands.\n\n**When to use it**\n\nPick a single-note part with a little space before the beat. A sustained chord underneath makes late arrivals easy to hear.\n\n**Procedure**\n\n1. Keep a copy with glide off. Start the destination note an eighth note before the accent in both test versions.\n2. On the second copy, try `glide` at 55 ms. Play a whole-step rise, then a leap of a fifth.\n3. Repeat both moves after a short rest between notes. Check for an unexpected slide on the first note back.\n4. Choose a pitch tolerance for the accent, such as 10 cents. Compare the pitch there with the reference using a tuner or pitch trace.\n\n**Listen and adjust**\n\nShorten the slide if the larger leap arrives late. If only one transition benefits, automate glide for that pair or draw a pitch bend and reset it afterward.\n\n**Limits**\n\nAn exponential slide approaches its target gradually. The previous pitch may persist across silence. Keep the unbent version for dense chords, precise attacks or slides that clash with another line.",
+      "body": "**Musical goal**\n\nLet a bass note slide upward into a drum accent and settle in tune by the time the accent lands.\n\n**When to use it**\n\nPick a single-note part with a little space before the beat. A sustained chord underneath makes late arrivals easy to hear.\n\n**Procedure**\n\n1. Keep a copy with glide off. Start the destination note an eighth note before the accent in both test versions.\n2. On the second copy, overlap the notes and try `glide` at 55 ms. Play a whole-step rise, then a leap of a fifth.\n3. Repeat both moves after a short rest between notes. Check for an unexpected slide on the first note back.\n4. Choose a pitch tolerance for the accent, such as 10 cents. Compare the pitch there with the reference using a tuner or pitch trace.\n\n**Listen and adjust**\n\nShorten the slide if the larger leap arrives late. If only one transition benefits, automate glide for that pair or draw a pitch bend and reset it afterward.\n\n**Limits**\n\nIn `poly_synth` with `mono=0`, the slide approaches its target gradually and can start from a pitch played before a rest. With `mono=1`, glide takes the set time and requires overlapping keys (G062). Keep the unbent version for dense chords, precise attacks or slides that clash with another line.",
       "source": "Production exercise T050 · round 7",
       "keywords": "portamento glide pitch bend slide transition bass lead melody legato note timing interval tuning cents",
       "round": 7
@@ -720,8 +720,8 @@
       "kind": "technique",
       "title": "Supply a weak bass fundamental with a mono layer",
       "area": "Stereo and space",
-      "review": "Reinforce only pitches that are missing in mono. Confirm note timing, overlapping releases and the balance where the new layer meets the old bass. A unison count of one still allows overlapping notes.",
-      "body": "**Musical goal**\n\nKeep a moving stereo bass texture above a dependable low note that survives mono playback.\n\n**When to use it**\n\nChoose a short bass figure with known notes and rhythms. Confirm that folding the mix to mono weakens the lowest pitches before adding anything.\n\n**Procedure**\n\n1. Save the original bass. Loop a figure that includes a rest and a pitch change.\n2. On a copy, high-pass the wide layer near the upper edge of the weak region. Keep enough harmonics to recognize the line.\n3. Play the same notes on a centered sine oscillator. Begin with the new fader down and raise it slowly in mono.\n4. Match the attacks and note lengths. Listen for overlapping releases at the pitch change. Setting `unison=1` still allows several notes to ring together.\n5. Switch between the original and the rebuilt bass at comparable loudness, first alone and then with the kick.\n\n**Listen and adjust**\n\nCheck for a swell or gap near the crossover. Move the cutoff slightly, correct tuning or adjust note starts. Restore the original if the kick disappears or the rests fill up.\n\n**Limits**\n\nA new layer consumes headroom. Skip it when the existing bass translates well or you cannot identify the notes reliably. Narrowing the original low band may be enough.",
+      "review": "Reinforce only pitches that are missing in mono. Confirm note timing, overlapping releases and the balance where the new layer meets the old bass. Check the number of held notes separately from the width of each sound.",
+      "body": "**Musical goal**\n\nKeep a moving stereo bass texture above a dependable low note that survives mono playback.\n\n**When to use it**\n\nChoose a short bass figure with known notes and rhythms. Confirm that folding the mix to mono weakens the lowest pitches before adding anything.\n\n**Procedure**\n\n1. Save the original bass. Loop a figure that includes a rest and a pitch change.\n2. On a copy, high-pass the wide layer near the upper edge of the weak region. Keep enough harmonics to recognize the line.\n3. Play the same notes on a centered sine oscillator. Begin with the new fader down and raise it slowly in mono.\n4. Match the attacks and note lengths. Listen for overlapping releases at the pitch change. In `poly_synth`, `unison=1` gives one copy per note. For a line that follows only the most recently held key, try `mono=1`.\n5. Switch between the original and the rebuilt bass at comparable loudness, first alone and then with the kick.\n\n**Listen and adjust**\n\nCheck for a swell or gap near the crossover. Move the cutoff slightly, correct tuning or adjust note starts. Restore the original if the kick disappears or the rests fill up.\n\n**Limits**\n\nA new layer consumes headroom. Skip it when the existing bass translates well or you cannot identify the notes reliably. Narrowing the original low band may be enough.",
       "source": "Production exercise T075 · round 10",
       "keywords": "sub bass mono low end fundamental sine wave centered bass MIDI crossover stereo width phase overlap synth layering",
       "round": 10
@@ -1476,7 +1476,7 @@
       "title": "Choosing how much room to give the kick",
       "area": "Low frequencies",
       "review": "Confirm an audible clash at the same time and frequencies before ducking. A correctly connected trigger says little about how the bass line feels.",
-      "body": "Mark each kick against the bass notes. If the parts already separate cleanly, leave them alone. For one troublesome overlap, draw a small gain dip on a duplicate bass lane and check how the neighboring notes connect.\n\nFor a recurring pulse, try kick-triggered ducking (T001). If the upper bass line needs to ring through, target just the band competing with the kick (T002). Use gain automation if no trigger input is available. Bypass the edit and compare the groove.",
+      "body": "Mark each kick against the bass notes. If the parts already separate cleanly, leave them alone. For one troublesome overlap, draw a small gain dip on a duplicate bass lane and check how the neighboring notes connect.\n\nFor a recurring pulse, compare kick-triggered compression (T001) with a drawn cut that follows the beat (G066) or a separate kick track (G067). If the upper bass line needs to ring through, target just the band competing with the kick (T002). For irregular hits without a trigger input, draw gain automation. Bypass the edit and compare the groove.",
       "source": "Listening guide G010",
       "keywords": "bass kick masking frequency overlap low end sidechain volume automation ducking dynamic EQ pulse"
     },
@@ -1606,7 +1606,7 @@
       "title": "Choosing what drives a change in tone",
       "area": "Modulation",
       "review": "Inspect existing automation and test the combined range when all sources peak. A filter may move without much audible effect if its sweep misses the harmonics.",
-      "body": "To place a single swell at the end of a bridge, draw it on the timeline. To follow playing intensity, compare level-controlled drive (T113) with level-controlled filtering (T114). Sweep the filter across audible harmonics.\n\nFor a recurring pulse, audition a transport-synchronized cycle (T116). Try restarting it at each note for a consistent attack (T118). Play the strongest accent where automation is highest. Reduce depth if the combined movement pins the control at its limit. Compare with modulation bypassed.",
+      "body": "To place a single swell at the end of a bridge, draw it on the timeline. To follow playing intensity, compare level-controlled drive (T113) with level-controlled filtering (T114). Sweep the filter across audible harmonics.\n\nFor a recurring pulse, audition a transport-synchronized cycle (T116). Try restarting it at each note for a consistent attack (T118). To put the peak earlier in the cycle, draw a custom LFO (G064). Play the strongest accent where automation is highest. Reduce depth if the combined movement pins the control at its limit. Compare with modulation bypassed.",
       "source": "Listening guide G023",
       "keywords": "automation modulation LFO filter envelope follower drive amplitude time dynamics cycle tremolo retrigger depth"
     },
@@ -1979,6 +1979,76 @@
       "body": "Use two bars with a short pickup into a chord and a rest after it. Keep the original as a reference. Listen to the kick and bass together, then add the chords and melody. Decide which problem you hear before changing anything.\n\nIf every part leans on the same subdivision, try a MIDI comparison with G059 and leave the patches alone. If the rhythm works but each repeated hit sounds identical, keep the notes and test one instrument. Try G053 for the snare, G054 for piano releases or G055 for bass attacks. Check layered drums with G056 and keys with G057.\n\nIf the playing works dry but the instruments seem to occupy different spaces, try one shared return with G058. Compare each step at matched loudness through the next downbeat. Keep the simpler version when the pickup is harder to follow. Use P129 to plan the first test.",
       "source": "Listening guide G060",
       "keywords": "realistic natural live band virtual instruments sound human feel stiff mechanical performance groove articulation room ensemble playing together"
+    },
+    {
+      "id": "G061",
+      "kind": "guide",
+      "title": "Control unison width on a Poly Synth supersaw",
+      "area": "Sound design",
+      "review": "Check the width in stereo and the held pitch in mono. Compare attacks at the same velocity.",
+      "body": "Load Skyline Supersaw on poly_synth. Play three short, separated notes at the same velocity. Repeat the last pitch and hold it for two beats. The preset stacks 16 copies per note. With unison_detune at 48 cents, the outer copies sit 24 cents either side of each oscillator’s pitch.\n\nCompare unison_width at 100% and 30% against a centered bass. Keep the notes, copy count and detune fixed. Match loudness and fold each pass to mono. Width changes the stereo image. Even at 0% the copies still beat against each other. If the held note sounds out of tune, restore the width and try 24 cents of total detune.\n\nFor P130, compare phase_spread at 100% and 0% on the short notes. Listen for a more consistent attack as the starting phases stop varying. Try unison at 8 if the stack masks another line or uses too much CPU. For chords see T044.",
+      "source": "Listening guide G061",
+      "keywords": "poly synth skyline supersaw unison width phase spread stereo detune tuning attack copies voices beating mono trance edm lead"
+    },
+    {
+      "id": "G062",
+      "kind": "guide",
+      "title": "Connect a Poly Synth lead with mono and legato",
+      "area": "Sound design",
+      "review": "Hold a low key through a higher note and listen to the return. Compare a connected slide with the first attack after a rest.",
+      "body": "On a copy of Honey Slide in poly_synth, set pitch_env to 0 so the opening scoop stays out of the test. Keep mono and legato on and glide at 158 ms. With the sustain pedal up, hold C, add the G above it for half a second and release G while C is still down. The lead slides up and back to the most recently held key.\n\nPlay C, G and C again with small gaps. In mono, glide joins different pitches only when the keys overlap. A fresh phrase starts at its own pitch. Repeat the overlapping version with legato off. The slides remain, but the envelopes restart on each change. Listen for a second attack over the drums.\n\nUse P131 to time the return. Shorten glide if the low C arrives late. Turn legato back on. Restore pitch_env to −1.5 semitones with pitch_decay at 187 ms and listen for the scoop on fresh attacks. G052 gives a related test on Hybrid Synth.",
+      "source": "Listening guide G062",
+      "keywords": "poly synth honey slide mono legato glide portamento lead connected keys overlap return last note priority pitch env decay scoop"
+    },
+    {
+      "id": "G063",
+      "kind": "guide",
+      "title": "Hear a wavetable morph in Cathedral Glass",
+      "area": "Sound design",
+      "review": "Compare two positions on one held pitch before changing tables. The preset also moves the balance between oscillators.",
+      "body": "Use Cathedral Glass on Poly Synth. On a test copy, remove the preset LFO and set osc_mix to 0 to hear oscillator 1 alone. Keep osc1_wave at 4 for Wavetable and osc1_table at 12 for Glass. The 16 built-in tables each have a continuous position control from 0 to 1.\n\nPlay the same long note twice at the same velocity. Compare osc1_position at 0.2 and 0.8 with the filter fixed. Listen for high octaves and fifths above the chime. Repeat an octave higher at matched loudness. High notes have fewer upper harmonics available. For a more metallic ring, try the same two positions on FM Bell, table 10.\n\nReturn to Glass and compare with the saved preset. Its sine LFO moves both position and osc_mix over four beats. If the shimmer covers the melody, reduce the position depth first. Try P132 to check which motion you want to keep. For a custom sweep see G064.",
+      "source": "Listening guide G063",
+      "keywords": "poly synth wavetable morph oscillator osc1 wave table position glass cathedral bell fm chime harmonics shimmer texture lfo sweep"
+    },
+    {
+      "id": "G064",
+      "kind": "guide",
+      "title": "Draw a custom LFO for growl bass",
+      "area": "Modulation",
+      "review": "Move the peak earlier while keeping the cycle length and depth fixed. Then start a note off the beat and listen for a restart.",
+      "body": "Start with a copy of Triplet Maw on Poly Synth. In MOD, Alt+click the filter_cutoff target to remove it from the LFO. Leave the Growl table at osc1_position 0.5 and set its modulation depth to +30%. Change Sync from 1/8T to 1/4, choose Song and set Phase to 0°. Hold one low note for a bar.\n\nChoose Draw. The 17 points span one cycle. Draw straight lines from −100% at the start to +100% halfway across and back to −100% at the end. Now redraw with the peak at the first quarter of the cycle. Both curves aim for positions 0.2 to 0.8. Listen for an earlier bite and a longer fall. Matching the endpoints avoids a jump at the repeat.\n\nTry P133 with a late pickup. Song follows the timeline. Note restarts the shared LFO on each attack. If automation pushes the sweep against a limit, lower its depth. In producer chat, set_modulators replaces the full list on the device. Preserve the other sources and targets.",
+      "source": "Listening guide G064",
+      "keywords": "drawn custom draw lfo curve modulation waveform sync beats song note retrigger phase depth growl bass triplet maw filter cutoff osc1 position set modulators dubstep"
+    },
+    {
+      "id": "G065",
+      "kind": "guide",
+      "title": "Turn a held chord into an arpeggiator pattern",
+      "area": "MIDI performance",
+      "review": "Listen through three repeats of an eight-step rhythm. A rest can land on a different pitch each time.",
+      "body": "Use Mandarin Pick on a Poly Synth track. Hold C, E and G together for two bars of 4/4 from the start of the song. In Arpeggiator choose Straight. It plays Up across one octave at 1/16, with eight steps and no swing. Compare Gate at 70% and 45% across all steps. If the notes still run together, shorten amp_release on a test copy.\n\nIn the Velocity lane, set step 4 to zero. Listen for the missing attacks on C, then G, then E. The pitch cycle keeps moving through the rest. The three pitches and eight steps line up again after 24 sixteenths. Try a small amount of Swing to delay the second step of each pair. Gate follows the resulting step length.\n\nUse P134 to compare with the original chord. The arpeggiator changes playback and audio renders. MIDI export keeps the source notes. In producer chat, set_arpeggiator replaces the track pattern. To bypass it, keep the current settings and change only enabled to false.",
+      "source": "Listening guide G065",
+      "keywords": "arp arpeggio held chord straight mandarin pick gate velocity swing steps pattern rests set arpeggiator midi sequence pluck trance"
+    },
+    {
+      "id": "G066",
+      "kind": "guide",
+      "title": "Shape a quarter-note pump with Volume Shaper in Beat mode",
+      "area": "Mixing",
+      "review": "Skip one kick and listen to the pad. A dip that continues through the gap tells you the envelope is following the grid.",
+      "body": "Insert Volume Shaper (volume_shaper) on a sustained pad. Try Four to the Floor at 120 BPM in 4/4. Beat mode with Sync at 1/4 (sync 9) repeats every 500 ms. Leave one kick out of the second bar. The curve repeats even on that empty beat.\n\nThe 17 points from p0 to p16 divide the cycle into 16 equal intervals. On this preset p4 sits at 43% after 125 ms and p8 reaches 100% after 250 ms. Raise p4 to 60% and leave p8 alone. Listen for more chord behind the tail of the drum. Lower p4 again if the kick loses definition.\n\nFor P135, restore the preset and compare Depth at 90% and 50%. At 50% a zero point leaves half the linear gain, about a 6 dB cut before smoothing. Shape rounds the corners between points. Try a little more Smooth if a sharp edge clicks. For cuts that follow actual hits see G067.",
+      "source": "Listening guide G066",
+      "keywords": "volume shaper beat mode pump pumping sync quarter note tempo grid offbeat four floor pad depth shape smooth points curve rhythmic ducking house edm"
+    },
+    {
+      "id": "G067",
+      "kind": "guide",
+      "title": "Trigger Volume Shaper from a sidechain kick",
+      "area": "Mixing",
+      "review": "Count triggers against the drum part. Check a soft hit, a close pair and a rest before drawing a new curve.",
+      "body": "Put Volume Shaper (volume_shaper) on a sustained bass and load Kick Lock. In Sidechain mode choose the separate kick track as Key source. Use Listen to check the key, then turn Listen off. With no key connected the bass passes dry. Play a syncopated bar and watch Trigger. Each accepted hit starts the curve again. During a long gap the bass returns to full level.\n\nKick Lock starts with Threshold at −21 dB and Hold at 60 ms. If a quiet kick falls short, try lowering Threshold. For two distinct triggers the key must drop about 6 dB below Threshold for 8 ms between hits. Hold sets the minimum spacing. Shorten it for a missed close pair once the key falls far enough. Lengthen it if the tail of a single hit causes extra triggers.\n\nTime sets the length of one pass, here 160 ms. Once the count is right, shorten Time if the next bass accent disappears or reduce Depth from 87.5% if the cut is too deep. Use P136 to plan a comparison with the steady pulse in G066.",
+      "source": "Listening guide G067",
+      "keywords": "volume shaper sidechain trigger kick lock bass ducking external key source threshold hold time depth irregular syncopated double hits missed retrigger"
     },
     {
       "id": "V001",
@@ -2469,6 +2539,76 @@
       "body": "The kick and bass land together and the keyboard pickup sits where I want it. The repeated snare sounds identical on every stroke. How can I tell whether the problem is in the strike or the space around it? Keep the timing and dynamics intact. Give me a two-bar listening plan without editing.",
       "source": "Prompt exercise P129",
       "keywords": "producer chat realistic natural live band virtual instruments sound human feel stiff mechanical performance groove articulation room ensemble playing together"
+    },
+    {
+      "id": "P130",
+      "kind": "prompt",
+      "title": "Keep a wide hook in tune",
+      "area": "Producer chat",
+      "review": "Use G061. Change one setting per pass. Check both the short attacks and the held note.",
+      "body": "My Skyline Supersaw hook fills the stereo field but the last note wavers against the bass even in mono. Give me a listening plan that keeps the width I like. Explain how far the outer voices move at 48 cents of detune and which control to try if only the attacks vary. Leave the patch untouched.",
+      "source": "Prompt exercise P130",
+      "keywords": "producer chat poly synth skyline supersaw unison width phase spread stereo detune tuning attack copies voices beating mono trance edm lead"
+    },
+    {
+      "id": "P131",
+      "kind": "prompt",
+      "title": "Land the returning note on the kick",
+      "area": "Producer chat",
+      "review": "Use G062. Compare the same pitches with and without overlap, then isolate the attack envelope.",
+      "body": "On Honey Slide I hold C and tap a higher G. I let go of G 120 ms before the kick, but the low C still sounds sharp at the hit. How can I keep the connected attack and land in tune? Explain what happens if I lift both keys and how to hear the opening scoop separately. Advice only.",
+      "source": "Prompt exercise P131",
+      "keywords": "producer chat poly synth honey slide mono legato glide portamento lead connected keys overlap return last note priority pitch env decay scoop"
+    },
+    {
+      "id": "P132",
+      "kind": "prompt",
+      "title": "Separate the chime from the octave shimmer",
+      "area": "Producer chat",
+      "review": "Use G063. Isolate the first oscillator and keep the register fixed for the initial comparison.",
+      "body": "A Cathedral Glass note rings under the first line of my hook. The top gets busy halfway through the bar. How can I tell whether I hear the wavetable moving or the second oscillator coming forward? Give me two listening tests and a reason to repeat one an octave higher. Keep the project unchanged.",
+      "source": "Prompt exercise P132",
+      "keywords": "producer chat poly synth wavetable morph oscillator osc1 wave table position glass cathedral bell fm chime harmonics shimmer texture lfo sweep"
+    },
+    {
+      "id": "P133",
+      "kind": "prompt",
+      "title": "Move the bass growl ahead of the snare",
+      "area": "Producer chat",
+      "review": "Use G064. Keep the range fixed. Use an offbeat entrance to tell a song cycle from a note restart.",
+      "body": "I want Triplet Maw to rise quickly and close slowly once per quarter note. One bass note lasts a bar and the next starts an eighth late. Sketch two drawn LFO shapes with the same endpoints and depth. Which retrigger setting keeps the peak on the grid? Explain how to protect my other modulation routes. Plan only.",
+      "source": "Prompt exercise P133",
+      "keywords": "producer chat drawn custom draw lfo curve modulation waveform sync beats song note retrigger phase depth growl bass triplet maw filter cutoff osc1 position set modulators dubstep"
+    },
+    {
+      "id": "P134",
+      "kind": "prompt",
+      "title": "Find the missing note in a repeating pluck",
+      "area": "Producer chat",
+      "review": "Use G065. Count the pitches through a silent step and check the phrase with the pattern bypassed.",
+      "body": "My C major triad plays upward in sixteenths. I want a rest on step 4 of an eight-step cycle. Why does the missing pitch change on the next repeat? Suggest how to hear the gap clearly on Mandarin Pick and compare with the held chord. Tell me what a MIDI export would contain. No edits.",
+      "source": "Prompt exercise P134",
+      "keywords": "producer chat arp arpeggio held chord straight mandarin pick gate velocity swing steps pattern rests set arpeggiator midi sequence pluck trance"
+    },
+    {
+      "id": "P135",
+      "kind": "prompt",
+      "title": "Bring the chord back before the offbeat",
+      "area": "Producer chat",
+      "review": "Use G066. Compare the recovery timing with the size of the cut. Listen across a missing kick.",
+      "body": "My pad swells between quarter-note kicks at 120 BPM. I like the pulse through a drum break but the chord comes back too late. Using Four to the Floor, show where to draw more gain at 125 ms while keeping the offbeat level. How would a change in Depth sound different? Give me a test plan only.",
+      "source": "Prompt exercise P135",
+      "keywords": "producer chat volume shaper beat mode pump pumping sync quarter note tempo grid offbeat four floor pad depth shape smooth points curve rhythmic ducking house edm"
+    },
+    {
+      "id": "P136",
+      "kind": "prompt",
+      "title": "Catch two quick kicks and leave the break open",
+      "area": "Producer chat",
+      "review": "Use G067. Check key level and trigger spacing before adjusting recovery.",
+      "body": "I use Kick Lock on bass under a syncopated kick. Two short hits 50 ms apart both clear the threshold, with a quiet gap between them, yet I hear one dip. I want the bass to stay up through the following rest. Explain what to check on the trigger counter, which setting could hide the second hit and how to test the recovery. Advice only.",
+      "source": "Prompt exercise P136",
+      "keywords": "producer chat volume shaper sidechain trigger kick lock bass ducking external key source threshold hold time depth irregular syncopated double hits missed retrigger"
     }
   ]
 }

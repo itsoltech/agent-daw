@@ -1411,8 +1411,10 @@ fn device_body(ui: &mut Ui, state: &mut AppState, r: DeviceRef) -> bool {
 		compact_delay(ui, state, r);
 		return true;
 	}
-	if let Some(id @ ("chorus" | "saturator" | "gain" | "pitch_correct" | "guitar_amp" | "wah")) =
-		d.builtin_id()
+	if let Some(
+		id @ ("chorus" | "saturator" | "gain" | "pitch_correct" | "guitar_amp" | "wah"
+		| "volume_shaper"),
+	) = d.builtin_id()
 	{
 		compact_modulation(ui, state, r, id);
 		return true;
@@ -1703,13 +1705,14 @@ fn compact_delay(ui: &mut Ui, state: &mut AppState, r: DeviceRef) {
 
 /// Compact effects with a dedicated editor instead of the slider list.
 fn compact_modulation(ui: &mut Ui, state: &mut AppState, r: DeviceRef, id: &str) {
-	use crate::ui::devices::{chorus, gain, guitar, pitch_correct, saturator};
+	use crate::ui::devices::{chorus, gain, guitar, pitch_correct, saturator, volume_shaper};
 	const SALT: &str = "inspector";
 	let Some(info) = cadenza_dsp::device_info(id) else {
 		return;
 	};
 	let width = ui.available_width() - 8.0;
 	let height = match id {
+		"volume_shaper" => volume_shaper::compact_height(width, state, r),
 		"chorus" => chorus::compact_height(width),
 		"saturator" => saturator::compact_height(width),
 		"guitar_amp" | "wah" => guitar::compact_height(width, id),
@@ -1732,6 +1735,7 @@ fn compact_modulation(ui: &mut Ui, state: &mut AppState, r: DeviceRef, id: &str)
 		salt: SALT,
 	};
 	match id {
+		"volume_shaper" => volume_shaper::body(ui, state, &cx),
 		"chorus" => chorus::chorus_body(ui, state, &cx),
 		"saturator" => saturator::saturator_body(ui, state, &cx),
 		"guitar_amp" | "wah" => guitar::body(ui, state, &cx),

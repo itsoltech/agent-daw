@@ -1,15 +1,15 @@
 //! The Poly Synth editor body (design `17 Instruments`, 17a), laid out left to right as
 //! the signal flows: OSC 1 + OSC 2 + NOISE (wave cards, osc 2 semitones / cents dragged
-//! ⇕, unison voices, detune / mix / noise) → FILTER (12 / 24 dB, the exact response with
-//! one node: ⇔ cutoff, ⇕ resonance, wheel = env amount, dashed = the env peak) → AMP and
+//! ⇕, unison, phase, drift, pitch envelope, mono / legato) → FILTER (five modes, 12 / 24 dB,
+//! one response node: ⇔ cutoff, ⇕ resonance, wheel = env amount, dashed = env peak) → AMP and
 //! FILTER ENVELOPE (kit ADSR editors) → OUTPUT (trigger-aligned scope of the probe,
 //! velocity / glide / gain), over an on-screen keyboard (A–K on the computer keyboard
-//! while the editor has the focus, Z / X octave). Below 1000 px the sections wrap into
-//! two rows, below 560 px they stack; both scroll. Each envelope has A / D / S / R
+//! while the editor has the focus, Z / X octave). The sections wrap into two rows when
+//! space is tight and stack below 600 px. Each envelope has A / D / S / R
 //! knobs under its picture (one row, 2 × 2 when narrow), so every stage carries the
 //! control menu, automation and the modulation ring. Compact (inspector): wave cards,
 //! the filter display, both envelopes small with their stage knobs, and S knobs. The
-//! pure logic lives in [`crate::state::poly_synth_editor`].
+//! editor state lives in [`crate::state::poly_synth_editor`].
 
 use crate::i18n::{tr, trf};
 use std::collections::VecDeque;
@@ -23,8 +23,9 @@ use egui::{
 use crate::state::AppState;
 use crate::state::device_display::{self, AdsrStage, DbRange, VoicePos};
 use crate::state::poly_synth_editor::{
-	self as ps, CUTOFF, ENV_AMOUNT, Env, GAIN, GLIDE, KEY_TRACK, NOISE, NodeStart, OSC_MIX,
-	OSC2_CENTS, OSC2_SEMI, RESONANCE, SLOPE, UNISON, UNISON_DETUNE, VEL_SENS, WAVE_NAMES,
+	self as ps, CUTOFF, DRIFT, ENV_AMOUNT, Env, FILTER_MODE, FILTER_MODES, GAIN, GLIDE, KEY_TRACK,
+	LEGATO, MONO, NOISE, NodeStart, OSC_MIX, OSC2_CENTS, OSC2_SEMI, PHASE_SPREAD, PITCH_DECAY,
+	PITCH_ENV, RESONANCE, SLOPE, UNISON, UNISON_DETUNE, UNISON_WIDTH, VEL_SENS, WAVE_NAMES,
 	WAVE_PARAMS,
 };
 use crate::state::selection::DeviceRef;
@@ -41,9 +42,13 @@ use crate::ui::widgets::Gesture;
 const GAP: f32 = 8.0;
 const TITLE_H: f32 = 22.0;
 /// Below this width the sections stack vertically (responsive rule 5).
-pub const STACK_BELOW: f32 = 560.0;
-/// The single row needs this much; narrower docks wrap it into two rows.
-const ROW_MIN: f32 = 1000.0;
+pub const STACK_BELOW: f32 = 600.0;
+/// Minimum width of one row before adding the optional wavetable column.
+const ROW_MIN: f32 = 1050.0;
+const OSC_MIN_W: f32 = 400.0;
+const OSC_KNOBS_W: f32 = 7.0 * 56.0;
+/// Two wave rows, tuning readouts and a row of S knobs below the voice switches.
+const OSC_MIN_H: f32 = 218.0;
 /// Below this width the knobs shrink and the arrows narrow.
 const SMALL_BELOW: f32 = 1100.0;
 /// Scope: the probe's output, every `DECIMATE`th sample (25 ms on 300 points at 48 kHz).
@@ -96,6 +101,8 @@ struct SynthView {
 	wheel: Option<WheelEdit>,
 	/// A wavetable picture drag: (osc, start position, travel).
 	position: Option<(usize, f32, f32)>,
+	/// Both oscillators share a single embedded table, including after undo.
+	custom: ps::CustomTableCache,
 }
 
 type Shared = Arc<Mutex<SynthView>>;
@@ -209,6 +216,12 @@ fn dock(
 	if !live.is_idle() {
 		ui.ctx().request_repaint();
 	}
+	let wavetable = !wavetable_oscs(state, cx).is_empty();
+	let side_w = if wavetable {
+		wavetable_column_for(rect.width()) + 14.0
+	} else {
+		0.0
+	};
 	if rect.width() < STACK_BELOW {
 		let mut inner = ui.new_child(
 			UiBuilder::new()
@@ -220,14 +233,13 @@ fn dock(
 			.auto_shrink([false, false])
 			.show(&mut inner, |ui| {
 				let w = ui.available_width();
-				let wavetable = !wavetable_oscs(state, cx).is_empty();
 				let (area, _) = ui.allocate_exact_size(
 					vec2(w, stacked_height(wavetable, w - 4.0)),
 					Sense::hover(),
 				);
 				stacked(ui, state, cx, v, &voices, area, now);
 			});
-	} else if rect.width() < ROW_MIN {
+	} else if rect.width() < ROW_MIN + side_w {
 		let mut inner = ui.new_child(
 			UiBuilder::new()
 				.max_rect(top)
@@ -238,11 +250,7 @@ fn dock(
 			.auto_shrink([false, false])
 			.show(&mut inner, |ui| {
 				let w = ui.available_width();
-				let min = if wavetable_oscs(state, cx).is_empty() {
-					WRAP_ROW_MIN
-				} else {
-					WRAP_ROW_MIN + WT_H + GAP
-				};
+				let min = WRAP_ROW_MIN + if wavetable { WT_H + GAP } else { 0.0 };
 				let row_h = top.height().max(min);
 				let second_h = wrap_second_h(w - 4.0, row_h);
 				let (area, _) =
@@ -250,7 +258,16 @@ fn dock(
 				wrapped(ui, state, cx, v, &voices, area, row_h, now);
 			});
 	} else {
-		row(ui, state, cx, v, &voices, top, now);
+		// In a shallow dock the second row of ADSR knobs must scroll above the keyboard.
+		let height = top.height().max(OSC_MIN_H);
+		let [_, _, _, env_w, _] = row_widths(top.width(), side_w);
+		let needed =
+			height.max(TITLE_H + 2.0 * GAP + ENV_DISPLAY_MIN + env_knobs_h(env_col(env_w)));
+		let body = BodyCx { rect: top, ..*cx };
+		devices::compact_scroll(ui, &body, needed, |ui, area| {
+			let main = area.with_max_y(area.top() + height);
+			row(ui, state, cx, v, &voices, main, now);
+		});
 	}
 	ui.painter().hline(
 		(rect.left() - 8.0)..=(rect.right() + 8.0),
@@ -258,6 +275,21 @@ fn dock(
 		Stroke::new(1.0, theme::BORDER_SUBTLE),
 	);
 	keyboard::keyboard_row(ui, state, cx, keys, kb, now);
+}
+
+/// Reserve room for two columns of ADSR knobs and three output knobs even when
+/// a wavetable opens beside the oscillators.
+fn row_widths(width: f32, side_w: f32) -> [f32; 5] {
+	let arrow = if width - side_w < SMALL_BELOW {
+		18.0
+	} else {
+		28.0
+	};
+	let osc = (width * 0.25).clamp(OSC_MIN_W, 480.0) + side_w;
+	let rest = width - osc - 3.0 * arrow;
+	let env = (rest * 0.43).max(252.0);
+	let out = (rest * 0.24).max(168.0);
+	[osc, arrow, rest - env - out, env, out]
 }
 
 /// The sections left to right with → between them.
@@ -270,18 +302,13 @@ fn row(
 	area: Rect,
 	now: f64,
 ) {
-	let small = area.width() < SMALL_BELOW;
-	let arrow = if small { 18.0 } else { 28.0 };
-	let osc_w = (area.width() * 0.225).clamp(344.0, 430.0)
-		+ if wavetable_oscs(state, cx).is_empty() {
-			0.0
-		} else {
-			wavetable_column_for(area.width()) + 14.0
-		};
-	let rest = area.width() - osc_w - 3.0 * arrow;
-	let filter_w = rest * 0.33;
-	let env_w = rest * 0.43;
-	let out_w = rest - filter_w - env_w;
+	let side_w = if wavetable_oscs(state, cx).is_empty() {
+		0.0
+	} else {
+		wavetable_column_for(area.width()) + 14.0
+	};
+	let [osc_w, arrow, filter_w, env_w, out_w] = row_widths(area.width(), side_w);
+	let small = out_w < 3.0 * (KnobSize::M.diameter() + 8.0);
 	let knob = KnobSize::S;
 	let display_h = (area.height() - TITLE_H - 2.0 * GAP - devices::knob_height(knob)).max(80.0);
 	let mut x = area.left();
@@ -294,7 +321,8 @@ fn row(
 	let a1 = next(arrow);
 	let filter = next(filter_w);
 	let a2 = next(arrow);
-	let env = next(env_w);
+	let env_h = TITLE_H + 2.0 * GAP + ENV_DISPLAY_MIN + env_knobs_h(env_col(env_w));
+	let env = next(env_w).with_max_y(area.top() + area.height().max(env_h));
 	let a3 = next(arrow);
 	let out = next(out_w);
 	for a in [a1, a2, a3] {
@@ -303,7 +331,7 @@ fn row(
 			pos2(a.center().x, area.top() + TITLE_H + GAP + display_h * 0.5),
 		);
 	}
-	osc_section(ui, state, cx, v, osc, small, true);
+	osc_section(ui, state, cx, v, osc, side_w);
 	filter_section(ui, state, cx, v, filter, display_h, knob);
 	envelopes(ui, state, cx, env, display_h, voices);
 	let knob = output_knob(small, area.height(), display_h);
@@ -389,7 +417,7 @@ fn wrapped(
 		second.top() - 9.0,
 		Stroke::new(1.0, theme::BORDER_SUBTLE),
 	);
-	let osc_w = ((area.width() - arrow) * 0.48).clamp(344.0, 430.0);
+	let osc_w = ((area.width() - arrow) * 0.48).clamp(OSC_MIN_W, 540.0);
 	let osc = first.with_max_x(first.left() + osc_w);
 	let filter = first.with_min_x(osc.right() + arrow);
 	arrow_at(
@@ -399,7 +427,7 @@ fn wrapped(
 			first.top() + TITLE_H + GAP + display_h * 0.5,
 		),
 	);
-	osc_section(ui, state, cx, v, osc, true, false);
+	osc_section(ui, state, cx, v, osc, 0.0);
 	filter_section(ui, state, cx, v, filter, display_h, knob);
 	let env = second.with_max_x(second.left() + (area.width() - arrow) * WRAP_ENV_SHARE);
 	let out = second.with_min_x(env.right() + arrow);
@@ -423,7 +451,6 @@ fn wrapped(
 	);
 }
 
-const STACK_OSC_H: f32 = 214.0;
 const STACK_FILTER_DISPLAY: f32 = 150.0;
 const STACK_ENV_DISPLAY: f32 = 110.0;
 const STACK_SCOPE: f32 = 96.0;
@@ -432,7 +459,9 @@ const STACK_SCOPE: f32 = 96.0;
 fn stack_heights(wavetable: bool, width: f32) -> [f32; 4] {
 	let knob = devices::knob_height(KnobSize::S);
 	[
-		STACK_OSC_H + if wavetable { WT_H + GAP } else { 0.0 },
+		OSC_MIN_H
+			+ if width < OSC_KNOBS_W { knob + GAP } else { 0.0 }
+			+ if wavetable { WT_H + GAP } else { 0.0 },
 		TITLE_H + GAP + STACK_FILTER_DISPLAY + GAP + knob,
 		TITLE_H + GAP + STACK_ENV_DISPLAY + GAP + env_knobs_h(env_col(width)),
 		TITLE_H + GAP + STACK_SCOPE + GAP + knob,
@@ -473,7 +502,7 @@ fn stacked(
 			Stroke::new(1.0, theme::BORDER_SUBTLE),
 		);
 	}
-	osc_section(ui, state, cx, v, osc, true, false);
+	osc_section(ui, state, cx, v, osc, 0.0);
 	filter_section(ui, state, cx, v, filter, STACK_FILTER_DISPLAY, KnobSize::S);
 	envelopes(ui, state, cx, env, STACK_ENV_DISPLAY, voices);
 	output_section(ui, state, cx, v, out, STACK_SCOPE, KnobSize::S, now);
@@ -495,8 +524,62 @@ fn knob_cells(ui: &mut Ui, state: &mut AppState, cx: &BodyCx, rect: Rect, knobs:
 
 // --- OSC ------------------------------------------------------------------------------
 
-const OSC_NAME_W: f32 = 46.0;
-const READOUT_W: f32 = 50.0;
+const OSC_NAME_W: f32 = 40.0;
+const READOUT_W: f32 = 58.0;
+const TUNING_H: f32 = 24.0;
+
+/// A long localized oscillator name must leave room for all five wave cards.
+fn osc_label(ui: &Ui, row: Rect, osc: usize) {
+	let font = theme::semibold(11.5);
+	let label = trf("Osc {n}", &[("n", &(osc + 1))]);
+	let text = ui
+		.painter()
+		.layout_no_wrap(label, font.clone(), theme::TEXT);
+	let text = if text.size().x > OSC_NAME_W - 3.0 {
+		ui.painter()
+			.layout_no_wrap(format!("OSC {}", osc + 1), font, theme::TEXT)
+	} else {
+		text
+	};
+	ui.painter().galley(
+		row.left_center() - vec2(0.0, text.size().y * 0.5),
+		text,
+		theme::TEXT,
+	);
+}
+
+fn voice_switches(ui: &mut Ui, state: &mut AppState, cx: &BodyCx, head: Rect) {
+	let mut bar = ui.new_child(
+		UiBuilder::new()
+			.max_rect(head)
+			.layout(Layout::right_to_left(Align::Center)),
+	);
+	bar.spacing_mut().item_spacing.x = 6.0;
+	// Keep legato editable in poly mode, including its MIDI and automation menu.
+	for (param, label) in [(LEGATO, tr("Legato")), (MONO, tr("Mono"))] {
+		device_kit::param_toggle(&mut bar, state, cx.r, param, label, VIOLET_LIGHT);
+	}
+}
+
+fn oscillator_knobs() -> [KnobDef; 7] {
+	let s = KnobSize::S;
+	[
+		KnobDef::new(OSC_MIX, tr("Osc mix"), s),
+		KnobDef::new(UNISON, tr("Unison"), s).step(1.0),
+		KnobDef::new(UNISON_DETUNE, tr("Detune"), s),
+		KnobDef::new(UNISON_WIDTH, tr("Width"), s),
+		KnobDef::new(PHASE_SPREAD, tr("Phase"), s),
+		KnobDef::new(DRIFT, tr("Drift"), s),
+		KnobDef::new(NOISE, tr("Noise"), s),
+	]
+}
+
+fn pitch_knobs() -> [KnobDef; 2] {
+	[
+		KnobDef::new(PITCH_ENV, tr("Pitch env"), KnobSize::S).step(1.0),
+		KnobDef::new(PITCH_DECAY, tr("Pitch decay"), KnobSize::S),
+	]
+}
 
 fn osc_section(
 	ui: &mut Ui,
@@ -504,57 +587,55 @@ fn osc_section(
 	cx: &BodyCx,
 	v: &mut SynthView,
 	rect: Rect,
-	small: bool,
-	side: bool,
+	side_w: f32,
 ) {
 	let tables = wavetable_oscs(state, cx);
-	// Short docks (one row) put the wavetable panels in a column right of the cards.
-	let rect = if side && !tables.is_empty() {
-		let column = rect.with_min_x(rect.right() - wavetable_column(rect.width()));
+	// Wide docks put the wavetable panels in a column right of the cards.
+	let rect = if side_w > 0.0 {
+		let split = rect.right() - side_w;
+		let column = rect.with_min_x(split + 14.0);
 		wavetable_column_panels(ui, state, cx, v, column, &tables);
-		rect.with_max_x(column.left() - 14.0)
+		rect.with_max_x(split)
 	} else {
 		rect
 	};
-	let side = side && !tables.is_empty();
 	title(ui, rect, "OSC 1 + OSC 2 + NOISE");
+	voice_switches(ui, state, cx, rect.with_max_y(rect.top() + TITLE_H));
 	let knob_h = devices::knob_height(KnobSize::S);
-	let rows_top = rect.top() + TITLE_H + GAP;
-	let strip = if tables.is_empty() || side {
-		0.0
+	let (cols, height) = if rect.width() < OSC_KNOBS_W {
+		(4, knob_h * 2.0 + GAP)
 	} else {
-		WT_H + GAP
+		(7, knob_h)
 	};
-	let row_h =
-		((rect.height() - TITLE_H - 2.0 * GAP - knob_h - 6.0 - strip) * 0.5).clamp(34.0, 46.0);
-	if !tables.is_empty() && !side {
-		let top = rows_top + 2.0 * row_h + 6.0 + GAP;
-		let strip = Rect::from_min_size(pos2(rect.left(), top), vec2(rect.width(), WT_H));
+	let knobs = rect.with_min_y(rect.bottom() - height);
+	let mut upper = Rect::from_min_max(
+		pos2(rect.left(), rect.top() + TITLE_H + GAP),
+		pos2(rect.right(), knobs.top() - GAP),
+	);
+	if !tables.is_empty() && side_w == 0.0 {
+		let strip = upper.with_min_y(upper.bottom() - WT_H);
 		wavetable_strip(ui, state, cx, v, strip, &tables);
+		upper.max.y = strip.top() - GAP;
 	}
-	let readouts_w = 2.0 * READOUT_W + 12.0;
+	// The pitch envelope affects both oscillators. Give it a shared column
+	// beside the wave cards and keep the tuning fields directly below osc 2.
+	let pitch_w = (upper.width() * 0.36).clamp(144.0, 164.0);
+	let pitch = upper.with_min_x(upper.right() - pitch_w);
+	let waves = upper.with_max_x(pitch.left() - GAP);
+	let gap = 4.0;
+	let row_h = ((waves.height() - TUNING_H) * 0.5 - gap).min(48.0);
 	for (osc, param) in WAVE_PARAMS.into_iter().enumerate() {
 		let row = Rect::from_min_size(
-			pos2(rect.left(), rows_top + osc as f32 * (row_h + 6.0)),
-			vec2(rect.width(), row_h),
+			pos2(waves.left(), waves.top() + osc as f32 * (row_h + gap)),
+			vec2(waves.width(), row_h),
 		);
-		ui.painter().text(
-			pos2(row.left(), row.center().y),
-			Align2::LEFT_CENTER,
-			trf("Osc {n}", &[("n", &(osc + 1))]),
-			theme::semibold(12.0),
-			theme::TEXT,
-		);
-		let cards_w = row.width() - OSC_NAME_W - readouts_w - 6.0;
-		let card_w = (cards_w / WAVE_NAMES.len() as f32 - 6.0).clamp(26.0, 52.0);
+		osc_label(ui, row, osc);
+		let step = (row.width() - OSC_NAME_W + gap) / WAVE_NAMES.len() as f32;
 		let selected = ps::wave_index(value(state, cx, param));
 		for w in 0..WAVE_NAMES.len() {
 			let card = Rect::from_min_size(
-				pos2(
-					row.left() + OSC_NAME_W + w as f32 * (card_w + 6.0),
-					row.top() + 2.0,
-				),
-				vec2(card_w, row_h - 4.0),
+				pos2(row.left() + OSC_NAME_W + w as f32 * step, row.top()),
+				vec2(step - gap, row_h),
 			);
 			wave_card(
 				ui,
@@ -564,58 +645,34 @@ fn osc_section(
 				osc,
 				w,
 				w == selected,
-				(!small || card_w >= 44.0) && card_w >= 40.0,
+				card.width() >= 36.0 && row_h >= 32.0,
 			);
 		}
-		if osc == 1 {
-			let right = row.right();
-			for (i, (id, label)) in [(OSC2_SEMI, tr("Semi")), (OSC2_CENTS, tr("Cents"))]
-				.into_iter()
-				.enumerate()
-			{
-				let x = right - (2 - i) as f32 * (READOUT_W + 6.0);
-				let r = Rect::from_min_size(pos2(x, row.center().y - 18.0), vec2(READOUT_W, 24.0));
-				tune_readout(ui, state, cx, v, r, id);
-				ui.painter().text(
-					pos2(r.center().x, r.bottom() + 8.0),
-					Align2::CENTER_CENTER,
-					label,
-					theme::medium(10.5),
-					theme::TEXT_FAINT,
-				);
-			}
-		}
 	}
-	let knobs = Rect::from_min_max(pos2(rect.left(), rect.bottom() - knob_h), rect.max);
-	let cell = knobs.width() / 4.0;
-	let at = |i: usize| {
-		Rect::from_min_size(
-			pos2(knobs.left() + i as f32 * cell, knobs.top()),
-			vec2(cell, knob_h),
-		)
-	};
-	knob_cells(
-		ui,
-		state,
-		cx,
-		at(0),
-		&[KnobDef::new(OSC_MIX, tr("Osc mix"), KnobSize::S)],
-	);
-	unison(ui, state, cx, at(1));
-	knob_cells(
-		ui,
-		state,
-		cx,
-		at(2),
-		&[KnobDef::new(UNISON_DETUNE, tr("Detune"), KnobSize::S)],
-	);
-	knob_cells(
-		ui,
-		state,
-		cx,
-		at(3),
-		&[KnobDef::new(NOISE, tr("Noise"), KnobSize::S)],
-	);
+	let y = waves.top() + 2.0 * (row_h + gap);
+	for (i, (id, label)) in [(OSC2_SEMI, tr("Semi")), (OSC2_CENTS, tr("Cents"))]
+		.into_iter()
+		.enumerate()
+	{
+		let right = waves.left() + waves.width() * (i + 1) as f32 * 0.5;
+		let r = Rect::from_min_size(pos2(right - READOUT_W, y), vec2(READOUT_W, TUNING_H));
+		ui.painter().text(
+			r.left_center() - vec2(gap, 0.0),
+			Align2::RIGHT_CENTER,
+			crate::ui::mixer::elide(
+				ui,
+				label,
+				&theme::medium(10.5),
+				waves.width() * 0.5 - READOUT_W - gap,
+			),
+			theme::medium(10.5),
+			theme::TEXT_FAINT,
+		);
+		tune_readout(ui, state, cx, v, r, id);
+	}
+	let pitch = pitch.with_max_y(y + TUNING_H);
+	knob_cells(ui, state, cx, pitch, &pitch_knobs());
+	devices::knob_grid(ui, state, cx, knobs, &oscillator_knobs(), cols);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -684,11 +741,7 @@ fn wave_card(
 	} else {
 		theme::TEXT_FAINT
 	};
-	let pic_h = if caption {
-		rect.height() * 0.5
-	} else {
-		rect.height() - 10.0
-	};
+	let pic_h = rect.height() - if caption { 21.0 } else { 10.0 };
 	let pic = Rect::from_min_size(
 		pos2(rect.left() + 5.0, rect.top() + 5.0),
 		vec2(rect.width() - 10.0, pic_h),
@@ -704,7 +757,7 @@ fn wave_card(
 		p.text(
 			pos2(rect.center().x, rect.bottom() - 8.0),
 			Align2::CENTER_CENTER,
-			name,
+			crate::ui::mixer::elide(ui, name, &theme::medium(size), rect.width() - 3.0),
 			theme::medium(size),
 			if selected {
 				theme::TEXT
@@ -799,40 +852,6 @@ fn tune_readout(
 	}
 }
 
-fn unison(ui: &mut Ui, state: &mut AppState, cx: &BodyCx, cell: Rect) {
-	let seg = Rect::from_center_size(
-		pos2(cell.center().x, cell.top() + 4.0 + 20.0 + 12.0),
-		vec2(124.0, 24.0),
-	);
-	unison_selector(ui, state, cx, seg);
-	ui.painter().text(
-		pos2(cell.center().x, seg.bottom() + 12.0),
-		Align2::CENTER_CENTER,
-		tr("Unison voices"),
-		theme::medium(11.0),
-		theme::TEXT_DIM,
-	);
-}
-
-/// The 1–4 unison voices segmented, drawn from `rect`'s left edge.
-fn unison_selector(ui: &mut Ui, state: &mut AppState, cx: &BodyCx, rect: Rect) {
-	let current = value(state, cx, UNISON).round().clamp(1.0, 4.0) as usize - 1;
-	let mut child = ui.new_child(
-		UiBuilder::new()
-			.max_rect(rect)
-			.layout(Layout::left_to_right(Align::Center)),
-	);
-	if let Some(i) = device_kit::segmented(
-		&mut child,
-		Id::new(("poly-synth-unison", cx.salt, cx.r.device)),
-		&["1", "2", "3", "4"],
-		current,
-	) && i != current
-	{
-		state.commit_param(cx.r.track, cx.r.device, UNISON, (i + 1) as f32);
-	}
-}
-
 // --- Filter ---------------------------------------------------------------------------
 
 fn finish_wheel(ui: &Ui, state: &mut AppState, cx: &BodyCx, v: &mut SynthView) {
@@ -882,26 +901,151 @@ fn wheel_env(ui: &Ui, state: &mut AppState, cx: &BodyCx, v: &mut SynthView, notc
 		.request_repaint_after(std::time::Duration::from_secs_f64(WHEEL_REST));
 }
 
-fn slope_selector(ui: &mut Ui, state: &mut AppState, cx: &BodyCx, right_center: Pos2) {
-	let slope = value(state, cx, SLOPE).round().clamp(0.0, 1.0) as usize;
-	let rect = Rect::from_min_max(
-		pos2(right_center.x - 130.0, right_center.y - 12.0),
-		pos2(right_center.x, right_center.y + 12.0),
+/// One control menu for each discrete parameter, including all its individual
+/// segments. Reset and paste only ever write whole indices.
+fn choice_menu(
+	ui: &Ui,
+	state: &mut AppState,
+	cx: &BodyCx,
+	param: &'static str,
+	resp: &egui::Response,
+) {
+	let Some(info) = cx.info.param(param) else {
+		return;
+	};
+	let r = cx.r;
+	let address = cadenza_core::ParamAddress::device(r.track, r.device, param);
+	crate::ui::activity::param(ui.painter(), state, r.device, param, resp.rect);
+	if state.is_automated(&address) {
+		ui.painter().hline(
+			resp.rect.x_range(),
+			resp.rect.bottom(),
+			Stroke::new(1.5, theme::AUTOMATION),
+		);
+	}
+	let current = value(state, cx, param).round();
+	let fmt = crate::state::device::param_choices(cx.info.id, param)
+		.map_or(ValueFmt::unit(info.unit), ValueFmt::choices);
+	let menu = device_kit::control_menu(
+		resp,
+		state,
+		address,
+		ControlInfo {
+			value: current,
+			min: info.min,
+			max: info.max,
+			default: info.default,
+			fmt,
+			tip: matches!(param, FILTER_MODE | SLOPE).then_some(info.description),
+		},
 	);
-	let mut child = ui.new_child(
+	if let Some(to) = menu {
+		state.commit_param(r.track, r.device, param, to.round());
+	}
+}
+
+/// Use the same picker in the dock and inspector. The menu gets a separate
+/// popup ID from right-click automation, even on a narrow panel.
+fn choice_picker(
+	ui: &mut Ui,
+	state: &mut AppState,
+	cx: &BodyCx,
+	rect: Rect,
+	param: &'static str,
+	label: &str,
+	name: &str,
+) -> egui::Response {
+	let id = Id::new(("poly-synth-choice", cx.salt, cx.r.device, param));
+	let resp = ui
+		.interact(rect, id, Sense::click())
+		.on_hover_cursor(CursorIcon::PointingHand);
+	resp.widget_info(|| {
+		egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, ui.is_enabled(), label)
+	});
+	let p = ui.painter();
+	p.rect(
+		rect,
+		CornerRadius::same(4),
+		if resp.hovered() {
+			theme::BG_WIDGET
+		} else {
+			theme::BG_RAISED
+		},
+		Stroke::new(1.0, theme::BORDER),
+		StrokeKind::Inside,
+	);
+	p.text(
+		pos2(rect.left() + 7.0, rect.center().y),
+		Align2::LEFT_CENTER,
+		crate::ui::mixer::elide(ui, name, &theme::medium(10.5), rect.width() - 24.0),
+		theme::medium(10.5),
+		theme::TEXT,
+	);
+	p.text(
+		pos2(rect.right() - 7.0, rect.center().y),
+		Align2::RIGHT_CENTER,
+		"\u{25be}",
+		theme::medium(10.0),
+		theme::TEXT_FAINT,
+	);
+	choice_menu(ui, state, cx, param, &resp);
+	resp
+}
+
+fn filter_header(ui: &mut Ui, state: &mut AppState, cx: &BodyCx, rect: Rect) {
+	let mut bar = ui.new_child(
 		UiBuilder::new()
-			.max_rect(rect)
+			.max_rect(rect.with_max_y(rect.top() + TITLE_H))
 			.layout(Layout::right_to_left(Align::Center)),
 	);
-	if let Some(i) = device_kit::segmented(
-		&mut child,
-		Id::new(("poly-synth-slope", cx.salt, cx.r.device)),
-		&["12 dB", "24 dB"],
-		slope,
-	) && i != slope
+	bar.spacing_mut().item_spacing.x = 6.0;
+	let slope = if rect.width() >= 215.0 {
+		["12 dB", "24 dB"]
+	} else {
+		["12", "24"]
+	};
+	let id = Id::new(("poly-synth-slope", cx.salt, cx.r.device));
+	let selected = usize::from(value(state, cx, SLOPE) >= 0.5);
+	if let Some(i) = device_kit::segmented(&mut bar, id, &slope, selected)
+		&& i != selected
 	{
 		state.commit_param(cx.r.track, cx.r.device, SLOPE, i as f32);
 	}
+	if let Some(resp) = (0..slope.len())
+		.filter_map(|i| ui.ctx().read_response(id.with(i)))
+		.reduce(|a, b| a | b)
+	{
+		choice_menu(ui, state, cx, SLOPE, &resp);
+	}
+
+	let selected = ps::filter_mode(value(state, cx, FILTER_MODE));
+	let (picker, _) =
+		bar.allocate_exact_size(vec2(bar.available_width().min(112.0), 20.0), Sense::hover());
+	if bar.available_width() >= 60.0 {
+		title(ui, rect, tr("FILTER"));
+	}
+	let resp = choice_picker(
+		&mut bar,
+		state,
+		cx,
+		picker,
+		FILTER_MODE,
+		tr("Filter Mode"),
+		tr(FILTER_MODES[selected]),
+	);
+	egui::Popup::menu(&resp)
+		.id(resp.id.with("modes"))
+		.show(|ui| {
+			ui.set_min_width(picker.width());
+			for (i, label) in FILTER_MODES.iter().enumerate() {
+				if ui.selectable_label(i == selected, tr(label)).clicked() {
+					if i != selected {
+						state.commit_param(cx.r.track, cx.r.device, FILTER_MODE, i as f32);
+					}
+					ui.close();
+				}
+			}
+		});
 }
 
 /// The filter response with its node; `caption` adds the gesture hint at the bottom.
@@ -918,9 +1062,10 @@ fn filter_display(
 	let res = value(state, cx, RESONANCE);
 	let slope = value(state, cx, SLOPE) >= 0.5;
 	let env = value(state, cx, ENV_AMOUNT);
-	let response = |f: f32| ps::response_db(cutoff, res, slope, f);
+	let mode = ps::filter_mode(value(state, cx, FILTER_MODE));
+	let response = |f: f32| ps::mode_response_db(mode, cutoff, res, slope, f);
 	let node_db = response(cutoff);
-	let ai = [CUTOFF, RESONANCE, ENV_AMOUNT]
+	let ai = [CUTOFF, RESONANCE, ENV_AMOUNT, FILTER_MODE, SLOPE]
 		.iter()
 		.any(|p| state.ai_change(r.device, p).is_some());
 	let nodes = [FreqNode {
@@ -1008,7 +1153,7 @@ fn filter_display(
 				pos2(
 					x_of(f),
 					y_of(
-						ps::response_db(peak, res, slope, f)
+						ps::mode_response_db(mode, peak, res, slope, f)
 							.clamp(range.min - 6.0, range.max + 6.0),
 					),
 				)
@@ -1072,21 +1217,7 @@ fn filter_section(
 	display_h: f32,
 	knob: KnobSize,
 ) {
-	title(
-		ui,
-		rect,
-		if rect.width() >= 330.0 {
-			tr("FILTER \u{b7} LOW-PASS")
-		} else {
-			tr("FILTER")
-		},
-	);
-	slope_selector(
-		ui,
-		state,
-		cx,
-		pos2(rect.right(), rect.top() + TITLE_H * 0.5),
-	);
+	filter_header(ui, state, cx, rect);
 	let display = Rect::from_min_size(
 		pos2(rect.left(), rect.top() + TITLE_H + GAP),
 		vec2(rect.width(), display_h),
@@ -1319,7 +1450,7 @@ fn scope(ui: &mut Ui, v: &mut SynthView, rect: Rect, label: &str, now: f64) {
 
 const COMPACT_ROW_H: f32 = 34.0;
 const COMPACT_ENV_H: f32 = 84.0;
-const COMPACT_UNISON_H: f32 = 30.0;
+const COMPACT_VOICE_H: f32 = 30.0;
 
 fn compact_filter_h(width: f32) -> f32 {
 	(width * 0.5).clamp(110.0, 170.0)
@@ -1329,14 +1460,22 @@ fn compact_env_col(width: f32) -> f32 {
 	(width - 8.0) * 0.5
 }
 
-fn compact_knobs() -> [KnobDef; 10] {
+fn compact_knobs() -> [KnobDef; 16] {
 	let s = KnobSize::S;
+	let [mix, unison, detune, width, phase, drift, noise] = oscillator_knobs();
+	let [pitch_env, pitch_decay] = pitch_knobs();
 	[
 		KnobDef::new(OSC2_SEMI, tr("Semi"), s),
 		KnobDef::new(OSC2_CENTS, tr("Cents"), s),
-		KnobDef::new(OSC_MIX, tr("Osc mix"), s),
-		KnobDef::new(UNISON_DETUNE, tr("Detune"), s),
-		KnobDef::new(NOISE, tr("Noise"), s),
+		pitch_env,
+		pitch_decay,
+		mix,
+		unison,
+		detune,
+		width,
+		phase,
+		drift,
+		noise,
 		KnobDef::new(ENV_AMOUNT, tr("Env amt"), s).color(VIOLET_LIGHT),
 		KnobDef::new(KEY_TRACK, tr("Key track"), s).color(VIOLET_LIGHT),
 		KnobDef::new(VEL_SENS, tr("Velocity"), s),
@@ -1349,8 +1488,8 @@ fn compact_knobs() -> [KnobDef; 10] {
 /// wavetable ([`wavetable_count`]).
 pub fn compact_height(width: f32, wavetables: usize) -> f32 {
 	2.0 * COMPACT_ROW_H
-		+ wavetables as f32 * (COMPACT_WT_H + 6.0)
-		+ COMPACT_UNISON_H
+		+ wavetables as f32 * (WT_H + 6.0)
+		+ COMPACT_VOICE_H
 		+ 6.0 + TITLE_H
 		+ compact_filter_h(width)
 		+ 6.0 + TITLE_H
@@ -1363,13 +1502,7 @@ fn compact(ui: &mut Ui, state: &mut AppState, cx: &BodyCx, v: &mut SynthView, re
 	let mut y = rect.top();
 	for (osc, param) in WAVE_PARAMS.into_iter().enumerate() {
 		let row = Rect::from_min_size(pos2(rect.left(), y), vec2(rect.width(), COMPACT_ROW_H));
-		ui.painter().text(
-			pos2(row.left(), row.center().y),
-			Align2::LEFT_CENTER,
-			trf("Osc {n}", &[("n", &(osc + 1))]),
-			theme::semibold(11.5),
-			theme::TEXT,
-		);
+		osc_label(ui, row, osc);
 		let name_w = 42.0;
 		let card_w = (row.width() - name_w) / WAVE_NAMES.len() as f32 - 4.0;
 		let selected = ps::wave_index(value(state, cx, param));
@@ -1387,31 +1520,15 @@ fn compact(ui: &mut Ui, state: &mut AppState, cx: &BodyCx, v: &mut SynthView, re
 	}
 	let tables = wavetable_oscs(state, cx);
 	for &osc in &tables {
-		let r = Rect::from_min_size(pos2(rect.left(), y + 4.0), vec2(rect.width(), COMPACT_WT_H));
-		wavetable_panel(ui, state, cx, v, r, osc, true);
+		let r = Rect::from_min_size(pos2(rect.left(), y + 4.0), vec2(rect.width(), WT_H));
+		wavetable_panel(ui, state, cx, v, r, osc);
 		y = r.bottom() + 2.0;
 	}
-	let uni = Rect::from_min_size(pos2(rect.left(), y), vec2(rect.width(), COMPACT_UNISON_H));
-	ui.painter().text(
-		pos2(uni.left(), uni.center().y),
-		Align2::LEFT_CENTER,
-		tr("Unison"),
-		theme::medium(11.0),
-		theme::TEXT_DIM,
-	);
-	unison_selector(
-		ui,
-		state,
-		cx,
-		Rect::from_min_size(
-			pos2(uni.left() + 42.0, uni.center().y - 12.0),
-			vec2(124.0, 24.0),
-		),
-	);
-	y = uni.bottom() + 6.0;
+	let voice = Rect::from_min_size(pos2(rect.left(), y), vec2(rect.width(), COMPACT_VOICE_H));
+	voice_switches(ui, state, cx, voice);
+	y = voice.bottom() + 6.0;
 	let head = Rect::from_min_size(pos2(rect.left(), y), vec2(rect.width(), TITLE_H));
-	title(ui, head, tr("FILTER"));
-	slope_selector(ui, state, cx, pos2(head.right(), head.center().y));
+	filter_header(ui, state, cx, head);
 	let display = Rect::from_min_size(
 		pos2(rect.left(), head.bottom()),
 		vec2(rect.width(), compact_filter_h(rect.width())),
@@ -1448,7 +1565,6 @@ fn compact(ui: &mut Ui, state: &mut AppState, cx: &BodyCx, v: &mut SynthView, re
 /// The wavetable strip in the OSC section (header + picture beside the position knob).
 const WT_H: f32 = 106.0;
 const WT_HEADER: f32 = 20.0;
-const COMPACT_WT_H: f32 = 92.0;
 const WT_POINTS: usize = 96;
 const WT_KNOB_W: f32 = 66.0;
 
@@ -1464,12 +1580,7 @@ pub fn wavetable_count(state: &AppState, r: DeviceRef) -> usize {
 
 /// Width of the side column of wavetable panels for a row `width` wide (the dock).
 fn wavetable_column_for(width: f32) -> f32 {
-	(width * 0.15).clamp(240.0, 320.0)
-}
-
-/// The side column's width inside an OSC section `width` wide that holds it.
-fn wavetable_column(width: f32) -> f32 {
-	(width - 344.0 - 14.0).clamp(200.0, 320.0)
+	(width * 0.15).clamp(200.0, 320.0)
 }
 
 /// The wavetable panels stacked in a column (one per wavetable oscillator).
@@ -1488,7 +1599,7 @@ fn wavetable_column_panels(
 			pos2(rect.left(), rect.top() + i as f32 * (h + 8.0)),
 			vec2(rect.width(), h),
 		);
-		wavetable_panel(ui, state, cx, v, r, osc, false);
+		wavetable_panel(ui, state, cx, v, r, osc);
 	}
 }
 
@@ -1508,7 +1619,7 @@ fn wavetable_strip(
 			pos2(rect.left() + i as f32 * (w + 10.0), rect.top()),
 			vec2(w, rect.height()),
 		);
-		wavetable_panel(ui, state, cx, v, r, osc, false);
+		wavetable_panel(ui, state, cx, v, r, osc);
 	}
 }
 
@@ -1521,37 +1632,29 @@ fn wavetable_panel(
 	v: &mut SynthView,
 	rect: Rect,
 	osc: usize,
-	compact: bool,
 ) {
 	let table = ps::table_index(value(state, cx, ps::TABLE_PARAMS[osc]));
-	let head = Rect::from_min_size(rect.min, vec2(rect.width() - WT_KNOB_W - 6.0, WT_HEADER));
-	ui.painter().text(
-		pos2(head.left(), head.center().y),
+	// The full header spans the position knob too. Two tables side by side
+	// can each have as little as 165 px, including the knob.
+	let head = rect.with_max_y(rect.top() + WT_HEADER);
+	let label = if head.width() < 185.0 {
+		trf("Osc {n}", &[("n", &(osc + 1))])
+	} else {
+		trf("OSC {n} TABLE", &[("n", &(osc + 1))])
+	};
+	let caption = ui.painter().text(
+		head.left_center(),
 		Align2::LEFT_CENTER,
-		trf("OSC {n} TABLE", &[("n", &(osc + 1))]),
+		label,
 		theme::semibold(10.0),
 		theme::TEXT_FAINT,
 	);
-	let picker = Rect::from_min_max(
-		pos2(
-			(head.right() - 104.0).max(head.left() + 72.0),
-			head.top() + 1.0,
-		),
-		pos2(head.right(), head.bottom() - 1.0),
-	);
+	let picker = head.with_min_x((head.right() - 112.0).max(caption.right() + 6.0));
 	table_picker(ui, state, cx, picker, osc, table);
-	let pic = Rect::from_min_max(
-		pos2(rect.left(), head.bottom() + 3.0),
-		pos2(head.right(), rect.bottom()),
-	);
+	let bottom = rect.with_min_y(head.bottom() + 3.0);
+	let cell = bottom.with_min_x(bottom.right() - WT_KNOB_W);
+	let pic = bottom.with_max_x(cell.left() - 6.0);
 	waterfall(ui, state, cx, v, pic, osc, table);
-	let knob_h = devices::knob_height(KnobSize::S);
-	let top = if compact {
-		rect.top()
-	} else {
-		rect.top() + ((rect.height() - knob_h) * 0.5).max(0.0)
-	};
-	let cell = Rect::from_min_size(pos2(rect.right() - WT_KNOB_W, top), vec2(WT_KNOB_W, knob_h));
 	knob_cells(
 		ui,
 		state,
@@ -1570,61 +1673,70 @@ fn table_picker(
 	table: usize,
 ) {
 	let param = ps::TABLE_PARAMS[osc];
-	let name = crate::i18n::tr_str(ps::TABLE_NAMES[table]);
-	let resp = ui
-		.interact(
-			rect,
-			Id::new(("poly-synth-table", cx.salt, cx.r.device, osc)),
-			Sense::click(),
-		)
-		.on_hover_cursor(CursorIcon::PointingHand);
-	resp.widget_info(|| {
-		egui::WidgetInfo::labeled(
-			egui::WidgetType::ComboBox,
-			true,
-			trf("Osc {n} table", &[("n", &(osc + 1))]),
-		)
-	});
-	let p = ui.painter();
-	p.rect(
+	let resp = choice_picker(
+		ui,
+		state,
+		cx,
 		rect,
-		CornerRadius::same(4),
-		if resp.hovered() {
-			theme::BG_WIDGET
-		} else {
-			theme::BG_RAISED
-		},
-		Stroke::new(1.0, theme::BORDER),
-		StrokeKind::Inside,
+		param,
+		&trf("Osc {n} table", &[("n", &(osc + 1))]),
+		tr(ps::TABLE_NAMES[table]),
 	);
-	p.text(
-		pos2(rect.left() + 7.0, rect.center().y),
-		Align2::LEFT_CENTER,
-		name,
-		theme::medium(10.5),
-		theme::TEXT,
-	);
-	p.text(
-		pos2(rect.right() - 7.0, rect.center().y),
-		Align2::RIGHT_CENTER,
-		"\u{25be}",
-		theme::medium(10.0),
-		theme::TEXT_FAINT,
-	);
-	egui::Popup::menu(&resp).show(|ui| {
-		ui.set_min_width(140.0);
-		for (i, t) in ps::TABLE_NAMES.iter().enumerate() {
-			if ui
-				.selectable_label(i == table, crate::i18n::tr_str(t))
-				.clicked()
-			{
-				if i != table {
-					state.commit_param(cx.r.track, cx.r.device, param, i as f32);
+	egui::Popup::menu(&resp)
+		.id(resp.id.with("tables"))
+		.show(|ui| {
+			if let Some(action) = table_menu(ui, table) {
+				match action {
+					TableAction::Import => {
+						state.file_dialog(crate::jobs::FileAction::ImportWavetable(cx.r, osc))
+					}
+					TableAction::Select(i) if i != table => {
+						state.commit_param(cx.r.track, cx.r.device, param, i as f32);
+					}
+					TableAction::Select(_) => {}
 				}
 				ui.close();
 			}
-		}
-	});
+		});
+}
+
+enum TableAction {
+	Select(usize),
+	Import,
+}
+
+/// Two columns of built-ins and one row for the shared custom slot.
+fn table_menu(ui: &mut Ui, selected: usize) -> Option<TableAction> {
+	ui.set_width(264.0);
+	let mut picked = None;
+	let rows = ps::CUSTOM_TABLE.div_ceil(2);
+	egui::ScrollArea::vertical()
+		.max_height(ui.ctx().content_rect().height() * 0.8)
+		.show(ui, |ui| {
+			ui.columns(2, |cols| {
+				for (i, name) in ps::TABLE_NAMES[..ps::CUSTOM_TABLE].iter().enumerate() {
+					if cols[i / rows]
+						.selectable_label(i == selected, tr(name))
+						.clicked()
+					{
+						picked = Some(TableAction::Select(i));
+					}
+				}
+			});
+			ui.separator();
+			ui.columns(2, |cols| {
+				if cols[0]
+					.selectable_label(selected == ps::CUSTOM_TABLE, tr("Custom"))
+					.clicked()
+				{
+					picked = Some(TableAction::Select(ps::CUSTOM_TABLE));
+				}
+				if cols[1].button(tr("Import WAV…")).clicked() {
+					picked = Some(TableAction::Import);
+				}
+			});
+		});
+	picked
 }
 
 /// Where a frame at `pos` (0 front .. 1 back) sits in the waterfall: its left edge,
@@ -1767,7 +1879,10 @@ fn waterfall(
 	let (x1, _, y1, _) = frame_geometry(rect, 1.0);
 	let axis = |t: f32| pos2(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t);
 	p.line_segment([axis(0.0), axis(1.0)], Stroke::new(1.0, theme::BORDER));
-	for (pos, samples) in ps::waterfall(table, WT_POINTS) {
+	let preview = v
+		.custom
+		.preview(table, state.device(r).and_then(|d| d.state.as_deref()));
+	for (pos, samples) in preview.waterfall(WT_POINTS) {
 		let near = (1.0 - (pos - current).abs()).max(0.0);
 		let alpha = (36.0 + 84.0 * near.powi(3)) as u8;
 		p.add(frame_line(
@@ -1789,7 +1904,7 @@ fn waterfall(
 			p.add(frame_line(
 				rect,
 				edge,
-				&ps::frame(table, edge, WT_POINTS),
+				&preview.frame(edge, WT_POINTS),
 				Stroke::new(1.0, theme::MOD.gamma_multiply(0.55)),
 			));
 		}
@@ -1797,7 +1912,7 @@ fn waterfall(
 			p.add(frame_line(
 				rect,
 				now,
-				&ps::frame(table, now, WT_POINTS),
+				&preview.frame(now, WT_POINTS),
 				Stroke::new(1.5, theme::MOD),
 			));
 			p.circle_filled(axis(now), 3.0, theme::MOD);
@@ -1808,15 +1923,27 @@ fn waterfall(
 	p.add(frame_line(
 		rect,
 		current,
-		&ps::frame(table, current, WT_POINTS),
+		&preview.frame(current, WT_POINTS),
 		Stroke::new(2.0, ink),
 	));
 	p.circle_filled(axis(current), 3.5, ink);
-	p.text(
-		pos2(rect.right() - 6.0, rect.bottom() - 4.0),
-		Align2::RIGHT_BOTTOM,
+	let tag = p.layout_no_wrap(
 		ps::position_tag(table, current),
 		theme::mono(10.0),
+		theme::TEXT_DIM,
+	);
+	let tag = if tag.size().x + 12.0 <= rect.width() {
+		tag
+	} else {
+		p.layout_no_wrap(
+			crate::i18n::num(current as f64, 2),
+			theme::mono(10.0),
+			theme::TEXT_DIM,
+		)
+	};
+	p.galley(
+		rect.right_bottom() - vec2(6.0, 4.0) - tag.size(),
+		tag,
 		theme::TEXT_DIM,
 	);
 }
@@ -1845,5 +1972,116 @@ fn paint_wavetable_icon(p: &egui::Painter, rect: Rect, color: Color32) {
 			pts,
 			Stroke::new(if front { 1.5 } else { 1.0 }, c),
 		));
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use cadenza_model::{Command, Device, Track, TrackKind};
+	use egui_kittest::{Harness, kittest::Queryable};
+
+	#[test]
+	fn dock_and_inspector_share_the_voice_and_pitch_knobs() {
+		let compact = compact_knobs();
+		for knob in oscillator_knobs().into_iter().chain(pitch_knobs()) {
+			let mut matching = compact.iter().filter(|k| k.id == knob.id);
+			let other = matching.next().unwrap();
+			assert_eq!((knob.label, knob.step), (other.label, other.step));
+			assert!(
+				matching.next().is_none(),
+				"duplicate control for {}",
+				knob.id
+			);
+		}
+		for side in [0.0, wavetable_column_for(ROW_MIN) + 14.0] {
+			let [osc, _, filter, env, out] = row_widths(ROW_MIN + side, side);
+			assert!(osc - side >= OSC_KNOBS_W);
+			assert!(filter >= 164.0, "both filter selectors fit");
+			assert!(env_col(env) >= 120.0, "two ADSR knobs per row");
+			assert!(out >= 3.0 * 56.0);
+		}
+	}
+
+	#[test]
+	fn compact_table_and_mode_menus_keep_their_own_targets() {
+		let mut state = AppState::headless();
+		let synth = Device::builtin("poly_synth", "Synth");
+		let device = synth.id;
+		let track = Track::new("Keys", TrackKind::Instrument).with_instrument(synth);
+		let r = DeviceRef {
+			track: Some(track.id),
+			device,
+		};
+		assert!(state.apply(Command::AddTrack { track, index: None }));
+		assert!(state.commit_params(
+			r.track,
+			r.device,
+			&WAVE_PARAMS.map(|id| (id, ps::WAVETABLE as f32)),
+			"Waves"
+		));
+		let mut h = Harness::builder()
+			.with_size(vec2(300.0, 530.0))
+			.build_ui_state(
+				move |ui, state: &mut AppState| {
+					if theme::needs_apply(ui.ctx()) {
+						theme::apply(ui.ctx());
+						ui.ctx().request_discard("fonts");
+						return;
+					}
+					let cx = BodyCx {
+						r,
+						info: ps::info(),
+						rect: ui.available_rect_before_wrap(),
+						frames: &[],
+						compact: true,
+						accent: VIOLET,
+						salt: "inspector",
+					};
+					poly_synth_body(ui, state, &cx, None);
+				},
+				state,
+			);
+		h.run_steps(3);
+		for (label, param, index) in [
+			("Osc 1 table", ps::OSC1_TABLE, 7),
+			("Osc 2 table", ps::OSC2_TABLE, ps::CUSTOM_TABLE),
+		] {
+			h.get_by_label(label).click();
+			h.run_steps(3);
+			assert!(h.query_by_label("Import WAV…").is_some());
+			for name in ps::TABLE_NAMES {
+				assert!(h.query_by_label(name).is_some(), "{name}");
+			}
+			h.get_by_label(ps::TABLE_NAMES[index]).click();
+			h.run_steps(3);
+			assert_eq!(
+				h.state().param_value(r.track, device, param),
+				Some(index as f32)
+			);
+		}
+		h.get_by_label("Filter Mode").click();
+		h.run_steps(3);
+		for mode in FILTER_MODES {
+			assert!(h.query_by_label(mode).is_some(), "{mode}");
+		}
+		h.get_by_label("Comb").click();
+		h.run_steps(2);
+		assert_eq!(
+			h.state().param_value(r.track, device, FILTER_MODE),
+			Some(4.0)
+		);
+		// Right-clicking a choice opens the control menu, leaving the value alone.
+		for label in ["Filter Mode", "Osc 2 table"] {
+			h.get_by_label(label).click_secondary();
+			h.run_steps(3);
+			assert!(h.query_by_label("Comb Saw").is_none());
+			h.get_by_label("Reset").click();
+			h.run_steps(3);
+		}
+		let shown = |param| devices::shown(h.state(), r, ps::info(), param);
+		assert_eq!(shown(FILTER_MODE), 0.0);
+		assert_eq!(shown(ps::OSC2_TABLE), 0.0);
+		assert_eq!(shown(ps::OSC1_TABLE), 7.0);
 	}
 }

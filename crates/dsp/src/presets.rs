@@ -5,6 +5,7 @@
 mod drum_designer;
 mod drum_sampler;
 mod effects;
+mod electronic;
 mod guitar;
 mod hybrid_synth;
 mod instrument_rack;
@@ -13,6 +14,7 @@ mod poly_synth;
 mod recordings;
 mod studio_room;
 mod vintage;
+mod volume_shaper;
 
 pub use drum_sampler::KIT_SAMPLES;
 
@@ -449,6 +451,21 @@ const TIGHT_SYNTH_KIT: FactoryPreset = sampled(
 )
 .category("Retro");
 
+// Preserve the original bank's indices and expose one contiguous, static slice.
+static POLY_SYNTH: [FactoryPreset; poly_synth::PRESETS.len() + electronic::PRESETS.len()] = {
+	let mut bank = [poly_synth::PRESETS[0]; poly_synth::PRESETS.len() + electronic::PRESETS.len()];
+	let mut i = 0;
+	while i < bank.len() {
+		bank[i] = if i < poly_synth::PRESETS.len() {
+			poly_synth::PRESETS[i]
+		} else {
+			electronic::PRESETS[i - poly_synth::PRESETS.len()]
+		};
+		i += 1;
+	}
+	bank
+};
+
 /// Factory presets of the built-in device `id` (empty for unknown ids).
 pub fn factory_presets(id: &str) -> &'static [FactoryPreset] {
 	match id {
@@ -456,7 +473,7 @@ pub fn factory_presets(id: &str) -> &'static [FactoryPreset] {
 		"hybrid_synth" => hybrid_synth::PRESETS,
 		"instrument_rack" => instrument_rack::PRESETS,
 		"vintage" => vintage::PRESETS,
-		"poly_synth" => &poly_synth::PRESETS,
+		"poly_synth" => &POLY_SYNTH,
 		"drum_machine" => instruments::DRUM_MACHINE,
 		"electric_piano" => instruments::ELECTRIC_PIANO,
 		"sampler" => instruments::SAMPLER,
@@ -478,6 +495,7 @@ pub fn factory_presets(id: &str) -> &'static [FactoryPreset] {
 		"resonant_saturator" => effects::RESONANT_SATURATOR,
 		"guitar_amp" => guitar::AMP,
 		"wah" => guitar::WAH,
+		"volume_shaper" => volume_shaper::PRESETS,
 		_ => &[],
 	}
 }

@@ -17,9 +17,11 @@ pub struct ModulatorArg {
 	/// the modulator at the same position, or a new one.
 	#[serde(default)]
 	pub id: Option<ModulatorId>,
-	/// `type: "lfo"` (shape sine|triangle|saw|square|random, rate_hz or sync_beats,
-	/// phase 0..1, retrigger free|note|transport) or `type: "envelope"` (source
-	/// own_input|sidechain, attack_ms, release_ms, gain_db).
+	/// `type: "lfo"` accepts shape sine|triangle|saw|square|random or
+	/// `{"drawn":[-100,-75,-50,-25,0,25,50,75,100,75,50,25,0,-25,-50,-75,-100]}`.
+	/// Drawn curves linearly connect 17 integer levels (-100..100) over one cycle.
+	/// Use rate_hz or sync_beats, phase 0..1 and retrigger free|note|transport.
+	/// `type: "envelope"` accepts source own_input|sidechain, attack_ms, release_ms, gain_db.
 	#[serde(flatten)]
 	pub kind: ModulatorKind,
 	/// Moves each parameter by a depth of -1..1 times its plain value range.
@@ -386,5 +388,23 @@ mod tests {
 			project.device(Some(pad_id), synth_id).unwrap().modulators[0].id,
 			first
 		);
+		let drawn = |end: i8| {
+			let mut levels = [0; cadenza_model::modulation::LFO_POINTS];
+			levels[0] = -100;
+			levels[16] = end;
+			serde_json::from_value(serde_json::json!({
+				"track_id": pad_id, "device_id": synth_id,
+				"modulators": [{"type":"lfo", "shape":{"drawn":levels}, "retrigger":"note",
+					"sync_beats":1.0, "targets":[{"param":"gain", "depth":0.1}]}]
+			}))
+			.unwrap()
+		};
+		let out = set_modulators(&mut session, drawn(100)).unwrap();
+		assert_eq!(out.modulators, ["LFO drawn 1/4 retrig note -> gain +0.10"]);
+		assert!(set_modulators(&mut session, drawn(101)).is_err());
+		let project = session.document().project();
+		let current = &project.device(Some(pad_id), synth_id).unwrap().modulators[0];
+		assert_eq!(current.id, first);
+		assert_eq!(current.describe(), out.modulators[0]);
 	}
 }

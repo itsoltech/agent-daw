@@ -7,6 +7,7 @@
 //! per quantum, and the output is bit-identical for any host block size.
 
 pub mod analysis;
+mod arpeggiator;
 mod audio_clip;
 mod audio_host;
 mod automation;
@@ -32,6 +33,7 @@ mod render;
 mod samples;
 mod schedule;
 pub mod snippet;
+pub mod wavetable;
 
 pub use analysis::{BandEnergy, LevelStats, MixReport, TrackLevel};
 pub use audio_clip::apply_clip_gains;

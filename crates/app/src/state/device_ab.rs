@@ -1,14 +1,15 @@
 //! A/B compare of the device editor and the undo hint of its header (design `14 Device
 //! Kit`, "Toggle, segmented selector, A/B, preset bar").
 //!
-//! A [`Compare`] keeps two full param states of one device as view state. The slot you
-//! are on IS the device's live params (whatever you edit belongs to it), so only the other
-//! slot is stored: switching swaps the live params with it. [`StepTouches`] remembers
+//! A [`Compare`] tracks two device patches. The active slot is the live device, so
+//! switching only needs to store the patch being left, including a Poly Synth's
+//! embedded table. [`StepTouches`] remembers
 //! which devices each undo step changed, so the header shows the undo label only when
 //! the step it would undo touched this device.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use super::device::Patch;
 use cadenza_core::DeviceId;
 use cadenza_model::{Device, Project};
 
@@ -52,16 +53,16 @@ pub fn is_compare_label(label: &str) -> bool {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Compare {
 	active: Slot,
-	/// The params of the slot you are not on.
-	other: Params,
+	/// The patch of the inactive slot.
+	other: Patch,
 }
 
 impl Compare {
-	/// Both slots start as the device's current params, on A.
-	pub fn new(current: &Params) -> Self {
+	/// Both slots start as the current patch, on A.
+	pub fn new(current: Patch) -> Self {
 		Self {
 			active: Slot::A,
-			other: current.clone(),
+			other: current,
 		}
 	}
 
@@ -74,29 +75,29 @@ impl Compare {
 		if slot == self.active {
 			current
 		} else {
-			&self.other
+			&self.other.params
 		}
 	}
 
 	/// What to apply to switch to `slot`: `None` when already on it, `Some(None)` when
-	/// the slots are equal (the switch needs no edit), else the params to set.
-	pub fn switch_to(&self, slot: Slot, current: &Params) -> Option<Option<Params>> {
+	/// the slots are equal (the switch needs no edit), else the patch to set.
+	pub fn switch_to(&self, slot: Slot, current: &Patch) -> Option<Option<Patch>> {
 		if slot == self.active {
 			return None;
 		}
-		Some((self.other != *current).then(|| self.other.clone()))
+		Some((!self.same(current)).then(|| self.other.clone()))
 	}
 
-	/// The switch happened (or an A/B step was undone / redone): `current` (the params
+	/// The switch happened (or an A/B step was undone / redone): `current` (the patch
 	/// before it) becomes the slot left, and the other slot is the active one.
-	pub fn flip(&mut self, current: &Params) {
-		self.other = current.clone();
+	pub fn flip(&mut self, current: Patch) {
+		self.other = current;
 		self.active = self.active.other();
 	}
 
 	/// "A→B": copies the slot you are on onto the other one.
-	pub fn copy(&mut self, current: &Params) {
-		self.other = current.clone();
+	pub fn copy(&mut self, current: Patch) {
+		self.other = current;
 	}
 
 	/// Label of [`Compare::copy`], pointing from the active slot.
@@ -104,8 +105,8 @@ impl Compare {
 		format!("{}→{}", self.active.name(), self.active.other().name())
 	}
 
-	/// Whether both slots hold the same params.
-	pub fn same(&self, current: &Params) -> bool {
+	/// Whether both slots hold the same patch.
+	pub fn same(&self, current: &Patch) -> bool {
 		self.other == *current
 	}
 }
@@ -239,14 +240,17 @@ pub fn undo_hint(label: &str) -> String {
 mod tests {
 	use super::*;
 
-	fn p(pairs: &[(&str, f32)]) -> Params {
-		pairs.iter().map(|(k, v)| ((*k).to_owned(), *v)).collect()
+	fn p(pairs: &[(&str, f32)]) -> Patch {
+		Patch {
+			params: pairs.iter().map(|(k, v)| ((*k).to_owned(), *v)).collect(),
+			wavetable: None,
+		}
 	}
 
 	#[test]
 	fn switching_swaps_the_live_params_with_the_other_slot() {
 		let a = p(&[("gain", 0.0)]);
-		let mut c = Compare::new(&a);
+		let mut c = Compare::new(a.clone());
 		assert_eq!(c.active(), Slot::A);
 		assert!(c.same(&a), "both slots start as the current params");
 		assert_eq!(c.switch_to(Slot::A, &a), None, "already on A");
@@ -254,27 +258,35 @@ mod tests {
 		// Editing A (the live params) then switching restores B's params.
 		let edited = p(&[("gain", 3.0)]);
 		assert_eq!(c.switch_to(Slot::B, &edited), Some(Some(a.clone())));
-		c.flip(&edited);
+		c.flip(edited.clone());
 		assert_eq!(c.active(), Slot::B);
-		assert_eq!(c.params(Slot::A, &a), &edited, "A kept the live edit");
-		assert_eq!(c.params(Slot::B, &a), &a);
+		assert_eq!(
+			c.params(Slot::A, &a.params),
+			&edited.params,
+			"A kept the live edit"
+		);
+		assert_eq!(c.params(Slot::B, &a.params), &a.params);
 		// Back to A brings the edit back.
-		assert_eq!(c.switch_to(Slot::A, &a), Some(Some(edited.clone())));
+		assert_eq!(c.switch_to(Slot::A, &a), Some(Some(edited)));
 	}
 
 	#[test]
 	fn the_active_slot_tracks_live_edits_and_copies_onto_the_other() {
 		let start = p(&[("ratio", 4.0)]);
-		let mut c = Compare::new(&start);
-		c.flip(&start);
+		let mut c = Compare::new(start.clone());
+		c.flip(start);
 		assert_eq!(c.active(), Slot::B);
 		let tweaked = p(&[("ratio", 8.0)]);
-		assert_eq!(c.params(Slot::B, &tweaked), &tweaked, "B is what plays");
+		assert_eq!(
+			c.params(Slot::B, &tweaked.params),
+			&tweaked.params,
+			"B is what plays"
+		);
 		assert_eq!(c.copy_label(), "B→A");
-		c.copy(&tweaked);
+		c.copy(tweaked.clone());
 		assert!(c.same(&tweaked));
-		assert_eq!(c.params(Slot::A, &tweaked), &tweaked);
-		c.flip(&tweaked);
+		assert_eq!(c.params(Slot::A, &tweaked.params), &tweaked.params);
+		c.flip(tweaked);
 		assert_eq!(c.copy_label(), "A→B");
 	}
 

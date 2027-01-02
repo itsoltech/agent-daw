@@ -170,6 +170,12 @@ pub struct ListPresetsArgs {
 	/// character: "trap", "warm", "supersaw").
 	#[serde(default)]
 	pub query: Option<String>,
+	/// Index of the first matching preset. Continue at next_offset from the previous page.
+	#[serde(default)]
+	pub offset: usize,
+	/// Number of matches to return. Omit for all matches.
+	#[serde(default)]
+	pub limit: Option<usize>,
 }
 
 /// Above this many matches without a filter, descriptions are left out.
@@ -192,6 +198,10 @@ pub struct ListPresetsOutput {
 	/// Device id (list_devices style).
 	pub device: String,
 	pub presets: Vec<PresetOut>,
+	pub offset: usize,
+	pub total: usize,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub next_offset: Option<usize>,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub note: Option<String>,
 }
@@ -264,9 +274,17 @@ pub fn list_presets(
 		None
 	};
 
+	let total = presets.len();
+	let offset = args.offset.min(total);
+	let count = args.limit.unwrap_or(total).max(1).min(total - offset);
+	presets.drain(..offset);
+	presets.truncate(count);
 	Ok(ListPresetsOutput {
 		device: device_key(&device),
 		presets,
+		offset,
+		total,
+		next_offset: (offset + count < total).then_some(offset + count),
 		note,
 	})
 }
@@ -279,13 +297,13 @@ pub fn list_presets_tool(
 ) -> Result<ListPresetsOutput, McpError> {
 	let filtered = args.category.is_some() || args.query.is_some();
 	let mut out = list_presets(session, args)?;
-	if !filtered && out.presets.len() > DESCRIBED_PRESETS {
+	if !filtered && out.total > DESCRIBED_PRESETS {
 		for p in &mut out.presets {
 			p.description.clear();
 		}
 		out.note = Some(format!(
 			"{} presets; pass category or query to get their descriptions",
-			out.presets.len()
+			out.total
 		));
 	}
 	Ok(out)
@@ -310,7 +328,7 @@ pub struct LoadPresetOutput {
 	pub source: PresetSource,
 	/// Explicit params now set on the device (others are at the preset's/plugin's values).
 	pub params: BTreeMap<String, f32>,
-	/// Plugin state stored with the device.
+	/// Plugin state or a custom wavetable stored with the device.
 	pub has_state: bool,
 	/// Sample zones now loaded (sampler / drum_sampler presets).
 	#[serde(skip_serializing_if = "Option::is_none")]
@@ -563,6 +581,8 @@ pub fn save_preset(
 		}
 		let hosting = session.plugin_hosting().clone();
 		cadenza_engine::capture_state(&device, Some(&catalog), &hosting)?.or(device.state.clone())
+	} else if device.builtin_id() == Some("poly_synth") {
+		device.state.clone()
 	} else {
 		None
 	};

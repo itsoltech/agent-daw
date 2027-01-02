@@ -2471,6 +2471,122 @@ fn device_editor_presets_load_in_one_step_and_track_edits() {
 }
 
 #[test]
+fn replacing_a_custom_table_marks_the_preset_and_ab_restores_the_waveform() {
+	use cadenza_audio_io::{AudioBuffer, ExportOptions, WavSampleFormat};
+	use device_ab::Slot;
+
+	let (mut s, keys) = state_with_song();
+	let r = DeviceRef {
+		track: Some(keys),
+		device: s.project().tracks[0].instrument.as_ref().unwrap().id,
+	};
+	let root = tempfile::tempdir().unwrap();
+	s.session().set_preset_dir(root.path().join("presets"));
+	let import = |s: &mut AppState, harmonic: f32| {
+		let path = root.path().join("table.wav");
+		let samples = (0..64)
+			.map(|i| (std::f32::consts::TAU * i as f32 * harmonic / 64.0).sin())
+			.collect();
+		let buffer = AudioBuffer::from_planar(48_000, vec![samples]).unwrap();
+		let options = ExportOptions::wav(WavSampleFormat::Float32);
+		cadenza_audio_io::export(&buffer, &path, &options).unwrap();
+		s.finish_dialog(FileAction::ImportWavetable(r, 0), Some(path));
+		s.device(r).unwrap().state.clone().unwrap()
+	};
+	let first = import(&mut s, 1.0);
+	let params = s.device(r).unwrap().params.clone();
+	assert!(s.save_device_preset(r, "Custom cycle", false));
+	assert!(!s.preset_status(r).dirty);
+	s.compare(r);
+
+	let second = import(&mut s, 2.0);
+	assert_ne!(first, second);
+	assert_eq!(s.device(r).unwrap().params, params);
+	assert!(s.preset_status(r).dirty);
+	s.undo();
+	assert!(!s.preset_status(r).dirty);
+	s.redo();
+	assert!(s.preset_status(r).dirty);
+
+	let check = |s: &AppState, slot, table: &str| {
+		assert_eq!(s.compare_slot(r), slot);
+		assert_eq!(s.device(r).unwrap().state.as_deref(), Some(table));
+		assert_eq!(s.device(r).unwrap().params, params);
+		assert_eq!(s.preset_status(r).dirty, table != first);
+	};
+	let before = s.document().history_labels().len();
+	assert!(s.switch_compare(r, Slot::B));
+	assert_eq!(s.document().history_labels().len(), before + 1);
+	check(&s, Slot::B, &first);
+	s.undo();
+	check(&s, Slot::A, &second);
+	s.redo();
+	check(&s, Slot::B, &first);
+	assert!(s.toggle_compare(r));
+	check(&s, Slot::A, &second);
+
+	// Copying A onto B makes a subsequent switch a view-only change.
+	let before = s.document().history_labels().len();
+	s.copy_compare(r);
+	assert!(s.toggle_compare(r));
+	check(&s, Slot::B, &second);
+	assert_eq!(s.document().history_labels().len(), before);
+
+	let preset = s
+		.device_presets(r)
+		.iter()
+		.find(|p| p.user && p.name == "Custom cycle")
+		.unwrap()
+		.clone();
+	assert!(s.load_device_preset(r, &preset));
+	check(&s, Slot::B, &first);
+	s.undo();
+	check(&s, Slot::B, &second);
+	s.redo();
+	check(&s, Slot::B, &first);
+}
+
+#[test]
+fn ab_can_clear_an_inactive_table_and_keeps_other_device_state_live() {
+	let (mut s, keys) = state_with_song();
+	let synth = DeviceRef {
+		track: Some(keys),
+		device: s.project().tracks[0].instrument.as_ref().unwrap().id,
+	};
+	let device = cadenza_model::Device::builtin("reverb", "Reverb");
+	let reverb = DeviceRef {
+		track: Some(keys),
+		device: device.id,
+	};
+	assert!(s.apply(Command::InsertDevice {
+		track: Some(keys),
+		device,
+		index: None
+	}));
+	for r in [synth, reverb] {
+		s.compare(r);
+		assert!(s.apply(Command::SetDeviceState {
+			track: r.track,
+			device: r.device,
+			state: Some("opaque".into()),
+			params: None,
+		}));
+	}
+	assert!(s.toggle_compare(synth));
+	assert!(s.device(synth).unwrap().state.is_none());
+	assert!(s.toggle_compare(synth));
+	assert_eq!(s.device(synth).unwrap().state.as_deref(), Some("opaque"));
+
+	let before = s.document().history_labels().len();
+	assert!(s.toggle_compare(reverb));
+	assert_eq!(s.document().history_labels().len(), before);
+	s.commit_param(reverb.track, reverb.device, "size", 80.0);
+	assert!(s.toggle_compare(reverb));
+	assert!(s.device(reverb).unwrap().params.is_empty());
+	assert_eq!(s.device(reverb).unwrap().state.as_deref(), Some("opaque"));
+}
+
+#[test]
 fn listen_follows_the_open_editor_and_never_reaches_the_document() {
 	use cadenza_engine::Listen;
 	let (mut s, keys) = state_with_song();

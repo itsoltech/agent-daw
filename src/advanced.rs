@@ -25,6 +25,7 @@ fn available(name: &str) -> bool {
             | "capture_plugin_state"
             | "set_sidechain"
             | "set_midi_input"
+            | "set_arpeggiator"
             | "set_modulators"
             | "set_output_routes"
             | "insert_device"
@@ -115,9 +116,9 @@ fn production_refs(ctx: &Context, name: &str, payload: &mut Value) -> Result<()>
         Ok(())
     };
     match name {
-        "analyze_alignment" | "analyze_distortion" | "set_modulators" | "list_presets"
-        | "load_preset" | "save_preset" | "set_device_params" | "set_bypass" | "load_sample"
-        | "set_zone" | "set_pad" | "update_track" | "insert_device" => {
+        "analyze_alignment" | "analyze_distortion" | "set_arpeggiator" | "set_modulators"
+        | "list_presets" | "load_preset" | "save_preset" | "set_device_params" | "set_bypass"
+        | "load_sample" | "set_zone" | "set_pad" | "update_track" | "insert_device" => {
             for key in [
                 "track_id",
                 "reference_track_id",

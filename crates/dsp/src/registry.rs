@@ -3,7 +3,7 @@
 use crate::effects::{
 	amp_cab, chorus, compressor, delay, eq, gain, guitar_amp, limiter, multiband_saturator,
 	pitch_correct, rate_reducer, resonant_saturator, reverb, saturator, studio_room,
-	transient_shaper, vintage, wah,
+	transient_shaper, vintage, volume_shaper, wah,
 };
 use crate::instruments::{
 	drum_designer, drum_machine, drum_sampler, electric_piano, hybrid_synth, instrument_rack,
@@ -11,7 +11,7 @@ use crate::instruments::{
 };
 use crate::processor::{DeviceInfo, Processor};
 
-static REGISTRY: [&DeviceInfo; 26] = [
+static REGISTRY: [&DeviceInfo; 27] = [
 	&poly_synth::INFO,
 	&instrument_rack::INFO,
 	&hybrid_synth::INFO,
@@ -38,6 +38,7 @@ static REGISTRY: [&DeviceInfo; 26] = [
 	&resonant_saturator::INFO,
 	&guitar_amp::INFO,
 	&wah::INFO,
+	&volume_shaper::INFO,
 ];
 
 /// Every built-in device, instruments first.
@@ -94,6 +95,7 @@ pub fn create(id: &str) -> Option<Box<dyn Processor>> {
 		"resonant_saturator" => Box::new(resonant_saturator::ResonantSaturator::new()),
 		"guitar_amp" => Box::new(guitar_amp::GuitarAmp::new()),
 		"wah" => Box::new(wah::Wah::new()),
+		"volume_shaper" => Box::new(volume_shaper::VolumeShaper::new()),
 		_ => return None,
 	})
 }

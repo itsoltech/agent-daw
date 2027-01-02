@@ -17,4 +17,5 @@ pub mod saturator;
 pub mod studio_room;
 pub mod transient_shaper;
 pub mod vintage;
+pub mod volume_shaper;
 pub mod wah;

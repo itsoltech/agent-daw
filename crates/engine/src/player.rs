@@ -482,6 +482,7 @@ impl AudioCore {
 			next.set_recording(self.tap.is_some());
 			if let Some(old) = &self.graph {
 				next.continue_count_in(old);
+				next.continue_arpeggio(old);
 			}
 			if let Some(old) = self.graph.replace(next) {
 				// Cannot fail: a slot was checked above and only this thread pushes.
@@ -690,6 +691,7 @@ impl AudioCore {
 						MidiEvent::NoteOff { pitch, .. } => {
 							self.preview_held[usize::from(pitch >> 6) & 1] &= !(1 << (pitch & 63));
 						}
+						MidiEvent::AllNotesOff { .. } => self.preview_held = [0; 2],
 						_ => {}
 					}
 					if let Some(g) = &mut self.graph {

@@ -496,7 +496,8 @@ impl CadenzaServer {
 			large library of genre sounds: Bass, 808, Lead, Pluck, Keys, Bell, Pad, Choir, \
 			Strings, Brass, Arp, FX; plugins expose their own) and user presets saved with \
 			save_preset. Narrow it with `category` and/or `query` (genre or character words) \
-			to get descriptions. Plugins are loaded to list theirs, so this can take a moment."
+			to get descriptions. Pass limit and resume with offset=next_offset until absent. \
+			Plugins are loaded to list theirs, so this can take a moment."
 	)]
 	fn list_presets(
 		&self,
@@ -549,6 +550,16 @@ impl CadenzaServer {
 	// -- routing ----------------------------------------------------------------------
 
 	#[tool(
+		description = "Replace the MIDI arpeggiator on an instrument track, keeping source chords intact. Applies to live notes, playback and audio renders. For a sixteenth-note pulse use settings {mode: up_down, rate: 4, octaves: 2, swing: 0, steps: [{velocity: 110, gate: 65}, {velocity: 80, gate: 45}]}. Velocity 0 is a rest. For bypass, copy settings from get_project with enabled=false. MIDI export keeps the original notes."
+	)]
+	fn set_arpeggiator(
+		&self,
+		Parameters(args): Parameters<tracks::SetArpeggiatorArgs>,
+	) -> Result<(), ErrorData> {
+		self.run_mut(|s| tracks::set_arpeggiator(s, args))
+	}
+
+	#[tool(
 		description = "Feeds a device's sidechain (key) input from another track: e.g. a \
 			compressor on the bass or pads keyed by the kick ducks them on every kick (EDM \
 			pump, kick/bass separation); a de-esser or gate keyed by a guide track. track_id + \
@@ -556,7 +567,7 @@ impl CadenzaServer {
 			source_track_id is the trigger track (omit/null to disconnect). pre_fader: true \
 			taps the source before its fader and mute, so a muted 'ghost' kick track can key \
 			without being heard. Works with the built-in compressor (try its 'Sidechain Pump' \
-			preset) and plugins with a sidechain input (see get_device_info). Delay \
+			preset), volume_shaper (mode 1) and plugins with a sidechain input (see get_device_info). Delay \
 			compensation keeps the key aligned; routes that would form a feedback loop are \
 			rejected."
 	)]
@@ -591,7 +602,8 @@ impl CadenzaServer {
 			ducking an EQ band (envelope source sidechain + sidechain_track_id). Each target \
 			is {param, depth}: depth -1..1 of the param's range (LFO swings +/- depth; an \
 			envelope moves toward +depth as the signal gets louder over -60..0 dBFS). LFO: \
-			shape sine|triangle|saw|square|random, rate_hz 0.01..40 or sync_beats in quarter \
+			shape sine|triangle|saw|square|random or {\"drawn\":[17 integers from -100 to 100]}, \
+			rate_hz 0.01..40 or sync_beats in quarter \
 			notes (0.125 = 1/32, 0.25 = 1/16, 0.5 = 1/8, 1 = 1/4, 4 = one 4/4 bar), phase \
 			0..1, retrigger free|note (instruments: every note-on)|transport (locked to the \
 			song position). Envelope: source own_input|sidechain, attack_ms, release_ms, \

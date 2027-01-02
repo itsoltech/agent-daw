@@ -2,7 +2,7 @@
 //!
 //! Notes are cut at their clip's end. When playback starts (or seeks) in the middle of a
 //! note, its regular note-on lies before the start position and is never replayed by
-//! [`MidiSchedule::collect`] alone — only its (harmless) note-off would be. To avoid that
+//! [`MidiSchedule::collect`] alone — only its note-off would be. To avoid that
 //! silence, [`MidiSchedule::chase`] finds notes whose span covers the new position and
 //! re-triggers them with a note-on at offset 0; their already-scheduled note-off still
 //! fires normally; so they sound for their remaining length instead of not at all.
@@ -348,10 +348,20 @@ impl MidiSchedule {
 	/// Appends a note-on at `offset` for every note that is already sounding at `sample`
 	/// (started strictly before it and not yet ended), so a start/seek (or a loop wrap)
 	/// landing inside a note re-triggers it instead of leaving it silent for its remaining
-	/// length. Does not touch the cursor: call alongside [`Self::seek`], not instead of
-	/// it. `self.notes` is sorted by `start`, so the scan can stop as soon as it passes
-	/// `sample`; it never allocates.
-	pub fn chase(&self, sample: i64, offset: u32, out: &mut Vec<MidiEvent>) {
+	/// length. Call after [`Self::seek`] at the same sample. Consumes the note-offs
+	/// at the destination and leaves all other events for [`Self::collect`]. Never allocates.
+	pub fn chase(&mut self, sample: i64, offset: u32, out: &mut Vec<MidiEvent>) {
+		// A reset or loop release has already cleared the previous voices. Notes ending
+		// exactly here are excluded from the chase. Their offs would cut a newly chased
+		// note of the same pitch. They sort first, so skip just that run. A schedule
+		// swap calls seek without chase and still needs those offs.
+		while self
+			.events
+			.get(self.cursor)
+			.is_some_and(|e| e.sample == sample && matches!(e.kind, EventKind::NoteOff { .. }))
+		{
+			self.cursor += 1;
+		}
 		// Controllers first (their value before `sample`, or their resting value), so
 		// re-triggered notes start bent / pedalled like they would have.
 		for lane in &self.controls {
@@ -552,7 +562,8 @@ mod tests {
 	fn chase_retriggers_a_note_that_is_already_sounding() {
 		let tempo = TempoMap::constant(120.0);
 		let clip = clip_with(0, PPQ * 4, &[(60, 0, PPQ * 2)]);
-		let s = MidiSchedule::from_clips(&[clip], &tempo, 48_000.0);
+		let mut s = MidiSchedule::from_clips(&[clip], &tempo, 48_000.0);
+		s.seek(10_000);
 		let mut out = Vec::with_capacity(4);
 		// Same position as `seek_into_a_note_skips_its_note_on`: `collect` alone would never
 		// replay this note's note-on, so `chase` must supply it instead.
@@ -573,7 +584,8 @@ mod tests {
 		// Starts exactly at sample 0: `collect` will deliver its note-on normally, so
 		// `chase` must not also fire one (that would double-trigger it).
 		let clip = clip_with(0, PPQ * 4, &[(60, 0, PPQ * 2)]);
-		let s = MidiSchedule::from_clips(&[clip], &tempo, 48_000.0);
+		let mut s = MidiSchedule::from_clips(&[clip], &tempo, 48_000.0);
+		s.seek(0);
 		let mut out = Vec::with_capacity(4);
 		s.chase(0, 0, &mut out);
 		assert!(out.is_empty(), "{out:?}");
@@ -583,10 +595,100 @@ mod tests {
 	fn chase_skips_notes_that_have_already_ended() {
 		let tempo = TempoMap::constant(120.0);
 		let clip = clip_with(0, PPQ * 4, &[(60, 0, PPQ)]); // ends at sample 24_000
-		let s = MidiSchedule::from_clips(&[clip], &tempo, 48_000.0);
+		let mut s = MidiSchedule::from_clips(&[clip], &tempo, 48_000.0);
+		s.seek(30_000);
 		let mut out = Vec::with_capacity(4);
 		s.chase(30_000, 0, &mut out);
 		assert!(out.is_empty(), "{out:?}");
+	}
+
+	#[test]
+	fn seek_and_chase_preserve_a_long_note_when_shorter_copies_end() {
+		use cadenza_model::{ControllerLane, ControllerPoint};
+
+		// One tick is 25 samples. Two voices end at the seek, one continues
+		// for another tick and a new pitch starts with a bend.
+		let clip = clip_with(0, PPQ, &[(60, 0, 3), (60, 0, 2), (60, 1, 1), (67, 2, 1)])
+			.with_controllers([ControllerLane {
+				controller: Controller::PitchBend,
+				points: vec![ControllerPoint::new(Tick(2), 0.5)],
+			}]);
+		let mut s = MidiSchedule::from_clips(&[clip], &TempoMap::constant(120.0), 48_000.0);
+		let mut out = Vec::with_capacity(6);
+		let capacity = out.capacity();
+		let on = |pitch| MidiEvent::NoteOn {
+			offset: 0,
+			pitch,
+			velocity: 0.8,
+		};
+		let bend = |value| MidiEvent::PitchBend { offset: 0, value };
+		let off = |offset, pitch| MidiEvent::NoteOff { offset, pitch };
+
+		s.seek(50);
+		s.chase(50, 0, &mut out);
+		s.collect(50, QUANTUM, 0, &mut out);
+		assert_eq!(
+			out,
+			[
+				bend(0.0),
+				on(60),
+				bend(0.5),
+				on(67),
+				off(25, 60),
+				off(25, 67),
+			]
+		);
+
+		// A live schedule swap seeks without chasing. Keep the original order.
+		out.clear();
+		s.seek(50);
+		s.collect(50, QUANTUM, 0, &mut out);
+		assert_eq!(
+			out,
+			[
+				off(0, 60),
+				off(0, 60),
+				bend(0.5),
+				on(67),
+				off(25, 60),
+				off(25, 67),
+			]
+		);
+		assert_eq!(out.capacity(), capacity);
+	}
+
+	#[test]
+	fn loop_releases_before_rechasing_an_overlapping_pitch() {
+		// Loop beats 1–2. The short C ends at the loop start, the long C
+		// spans the loop and the G plays exactly once per pass.
+		let clip = clip_with(
+			0,
+			PPQ * 4,
+			&[(60, 0, PPQ * 3), (60, 0, PPQ), (67, PPQ, PPQ)],
+		);
+		let mut s = MidiSchedule::from_clips(&[clip], &TempoMap::constant(120.0), 48_000.0);
+		let mut out = Vec::with_capacity(4);
+		let capacity = out.capacity();
+		let (start, end) = (24_000, 48_000);
+		s.seek(start);
+		s.chase(start, 0, &mut out);
+		s.collect(start, QUANTUM, 0, &mut out);
+		for at in [0u32, 7] {
+			out.clear();
+			s.collect(end - i64::from(at), at as usize, 0, &mut out);
+			s.release(end, at, &mut out);
+			s.seek(start);
+			s.chase(start, at, &mut out);
+			s.collect(start, QUANTUM - at as usize, at, &mut out);
+			let off = |pitch| MidiEvent::NoteOff { offset: at, pitch };
+			let on = |pitch| MidiEvent::NoteOn {
+				offset: at,
+				pitch,
+				velocity: 0.8,
+			};
+			assert_eq!(out, [off(60), off(67), on(60), on(67)]);
+			assert_eq!(out.capacity(), capacity);
+		}
 	}
 
 	#[test]
@@ -695,6 +797,7 @@ mod controller_tests {
 		);
 		// Starting at beat 2: the bend and the pedal are chased.
 		out.clear();
+		s.seek(48_000);
 		s.chase(48_000, 0, &mut out);
 		assert!(out.contains(&MidiEvent::PitchBend {
 			offset: 0,
@@ -707,6 +810,7 @@ mod controller_tests {
 		}));
 		// Before the first bend: the lane rests at center.
 		out.clear();
+		s.seek(10);
 		s.chase(10, 0, &mut out);
 		assert!(out.contains(&MidiEvent::PitchBend {
 			offset: 0,

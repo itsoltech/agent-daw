@@ -4,6 +4,7 @@
 //! Only this crate mutates [`Project`]; every other crate goes through [`Document::execute`].
 
 mod apply;
+pub mod arpeggiator;
 pub mod audio_notes;
 pub mod command;
 pub mod controller;
@@ -22,6 +23,7 @@ pub mod summary;
 pub mod takes;
 pub mod validate;
 
+pub use arpeggiator::{ArpMode, ArpStep, Arpeggiator};
 pub use audio_notes::{
 	AudioNote, AudioNoteFlag, AudioNotePatch, AudioNotesSummary, NoteEdits, NoteSpan,
 };

@@ -621,6 +621,12 @@ impl PianoUi {
 			state.view.piano.frame(&t.clip, self.width, self.height);
 		}
 		arrange::toolbar_divider(ui);
+		if filled_chip(ui, tr("Arp"), None)
+			.on_hover_text(tr("Play held notes in a repeating pattern"))
+			.clicked()
+		{
+			super::arpeggiator::open(ui.ctx(), state, t.track);
+		}
 		if filled_chip(ui, tr("Humanize"), None)
 			.on_hover_text(tr(
 				"Preview timing, velocity and length changes on the selected notes or the whole clip",

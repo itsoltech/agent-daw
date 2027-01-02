@@ -22,7 +22,9 @@ pub use crate::effects::limiter::{
 };
 pub use crate::effects::reverb::{DUCK_FLOOR_DB, DUCK_FULL_DB, reverb_duck_db};
 pub use crate::effects::saturator::{Mode as SaturatorMode, saturator_shape};
-pub use crate::instruments::poly_synth::{WAVE_WAVETABLE, poly_synth_filter_response_db};
+pub use crate::instruments::poly_synth::{
+	WAVE_WAVETABLE, poly_synth_filter_mode_response_db, poly_synth_filter_response_db,
+};
 pub use crate::instruments::sampler::sampler_filter_response_db;
 pub use crate::util::svf::{SvfOutput, svf_magnitude_db};
 pub use crate::util::wavetable::{

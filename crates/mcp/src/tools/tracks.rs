@@ -477,6 +477,29 @@ mod tests {
 	}
 
 	#[test]
+	fn arpeggiator_is_visible_in_the_summary_and_undoable() {
+		let mut session = Session::new();
+		let track = synth_track(&mut session);
+		let set = |s: &mut Session, swing| {
+			let args = serde_json::from_value(serde_json::json!({
+				"track_id": track,
+				"settings": { "mode": "up_down", "swing": swing, "steps": [{"velocity": 0}, {"gate": 40}] }
+			}))
+			.unwrap();
+			set_arpeggiator(s, args)
+		};
+		set(&mut session, 14).unwrap();
+		assert!(set(&mut session, 99).is_err());
+		let summary = crate::tools::project::get_project(&session);
+		let a = summary.tracks[0].arpeggiator.as_ref().unwrap();
+		assert!(a.enabled);
+		assert_eq!(a.swing, 14);
+		assert_eq!(a.steps[0].velocity, 0);
+		session.document_mut().undo().unwrap();
+		assert!(session.document().project().tracks[0].arpeggiator.is_none());
+	}
+
+	#[test]
 	fn set_automation_takes_shape_and_tension() {
 		let mut session = Session::new();
 		let track = synth_track(&mut session);
@@ -655,6 +678,22 @@ mod tests {
 		.unwrap_err();
 		assert!(matches!(err, McpError::Model(_)), "{err}");
 	}
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetArpeggiatorArgs {
+	pub track_id: TrackId,
+	/// Full replacement. Use enabled=false to bypass a pattern.
+	pub settings: cadenza_model::Arpeggiator,
+}
+
+pub fn set_arpeggiator(session: &mut Session, args: SetArpeggiatorArgs) -> Result<(), McpError> {
+	session.document_mut().execute(Command::SetArpeggiator {
+		track: args.track_id,
+		settings: Some(args.settings),
+	})?;
+	Ok(())
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

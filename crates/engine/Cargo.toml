@@ -16,6 +16,7 @@ audio-asio = ["cpal/asio"]
 audio-jack = ["cpal/jack"]
 
 [dependencies]
+base64.workspace = true
 cadenza-core.workspace = true
 cadenza-model.workspace = true
 cadenza-dsp.workspace = true

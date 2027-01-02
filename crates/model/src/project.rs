@@ -87,6 +87,9 @@ pub struct Track {
 	pub color: Option<String>,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub instrument: Option<Device>,
+	/// Per-track MIDI processing before the instrument. Source clips remain editable.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub arpeggiator: Option<Box<crate::Arpeggiator>>,
 	/// Kept sorted by (start, id).
 	#[serde(default)]
 	pub clips: Vec<Clip>,
@@ -227,7 +230,8 @@ pub struct Device {
 	/// Plain (unnormalized) values by param id; missing params use the device default.
 	#[serde(default)]
 	pub params: BTreeMap<String, f32>,
-	/// Opaque plugin state, base64. Explicit `params` are applied on top of it.
+	/// Base64 plugin state or an embedded Poly Synth wavetable. Explicit `params`
+	/// are applied on top of it.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub state: Option<String>,
 	/// Track feeding the device's sidechain (key) input, e.g. a kick ducking a bass
@@ -777,6 +781,7 @@ impl Track {
 			kind,
 			color: None,
 			instrument: None,
+			arpeggiator: None,
 			clips: Vec::new(),
 			channel: Channel::default(),
 			input: None,

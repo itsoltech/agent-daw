@@ -220,6 +220,53 @@ fn presets_bring_their_modulators_and_replace_the_devices_own() {
 }
 
 #[test]
+fn poly_synth_user_presets_embed_the_wavetable_and_factory_loads_clear_it() {
+	let dir = tempfile::tempdir().unwrap();
+	let mut s = session(&dir, false);
+	let (t, id) = track(&mut s, "Lead", "instrument", Some("poly_synth"));
+	let id = id.unwrap();
+	let file = dir.path().join("osc.wav");
+	let mut wave = hound::WavWriter::create(
+		&file,
+		hound::WavSpec {
+			channels: 1,
+			sample_rate: 48000,
+			bits_per_sample: 32,
+			sample_format: hound::SampleFormat::Float,
+		},
+	)
+	.unwrap();
+	for i in 0..128 {
+		wave.write_sample((i as f32 * std::f32::consts::TAU / 128.).sin())
+			.unwrap();
+	}
+	wave.finalize().unwrap();
+	let cmd = cadenza_engine::wavetable::import(
+		s.document().project().device(Some(t), id).unwrap(),
+		Some(t),
+		1,
+		&file,
+	)
+	.unwrap();
+	s.document_mut().execute(cmd).unwrap();
+	let snapshot = |s: &Session| s.document().project().device(Some(t), id).unwrap().clone();
+	let custom = snapshot(&s);
+	assert!(custom.state.is_some());
+	assert_eq!(custom.params["osc2_table"], 16.);
+	std::fs::remove_file(file).unwrap();
+	let patch = json!({"track_id":t, "device_id":id, "name":"Air test"});
+	presets::save_preset(&mut s, args(patch.clone())).unwrap();
+	presets::load_preset(
+		&mut s,
+		args(json!({"track_id":t, "device_id":id, "name":"Sub Bass"})),
+	)
+	.unwrap();
+	assert!(snapshot(&s).state.is_none());
+	presets::load_preset(&mut s, args(patch)).unwrap();
+	assert_eq!(snapshot(&s), custom);
+}
+
+#[test]
 fn list_presets_filters_by_category_and_words() {
 	let dir = tempfile::tempdir().unwrap();
 	let mut s = session(&dir, false);
@@ -232,6 +279,14 @@ fn list_presets_filters_by_category_and_words() {
 		presets::list_presets_tool(s, args(a)).unwrap()
 	};
 	let all = list(&mut s, json!({}));
+	assert!(all.total >= 250);
+	let page = list(&mut s, json!({ "offset": 91, "limit": 4 }));
+	assert_eq!(page.total, all.presets.len());
+	assert_eq!(page.next_offset, Some(95));
+	assert_eq!(page.presets[2].name, all.presets[93].name);
+	let last = list(&mut s, json!({ "offset": all.total - 1, "limit": 10 }));
+	assert_eq!(last.presets.len(), 1);
+	assert!(last.next_offset.is_none());
 	assert!(all.presets.iter().all(|p| p.description.is_empty()));
 	assert!(all.note.unwrap().contains("category or query"));
 	let basses = list(&mut s, json!({ "category": "808" }));

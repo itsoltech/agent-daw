@@ -12,6 +12,8 @@ use crate::ModelError;
 pub const MAX_MODULATORS: usize = 8;
 /// At most this many targets per modulator.
 pub const MAX_TARGETS: usize = 16;
+/// A custom LFO has 16 equal segments and independently editable endpoints.
+pub const LFO_POINTS: usize = 17;
 pub const RATE_HZ_RANGE: (f32, f32) = (0.01, 40.0);
 /// Cycle length range in quarter notes for a tempo-synced LFO.
 pub const SYNC_BEATS_RANGE: (f32, f32) = (0.0625, 64.0);
@@ -104,9 +106,13 @@ pub enum LfoShape {
 	Square,
 	/// A new random value each cycle (sample and hold).
 	Random,
+	/// One cycle of linearly interpolated bipolar percentages (-100..100).
+	/// Point 16 is the value just before the cycle wraps to point 0.
+	Drawn(#[schemars(inner(range(min = -100, max = 100)))] [i8; LFO_POINTS]),
 }
 
 impl LfoShape {
+	/// The five named shapes. Drawn cycles carry their own points.
 	pub const ALL: [LfoShape; 5] = [
 		LfoShape::Sine,
 		LfoShape::Triangle,
@@ -122,6 +128,7 @@ impl LfoShape {
 			LfoShape::Saw => "saw",
 			LfoShape::Square => "square",
 			LfoShape::Random => "random",
+			LfoShape::Drawn(_) => "drawn",
 		}
 	}
 }
@@ -302,11 +309,23 @@ pub(crate) fn validate_modulators(
 		}
 		match &m.kind {
 			ModulatorKind::Lfo {
+				shape,
 				rate_hz,
 				sync_beats,
 				phase,
 				..
 			} => {
+				if let LfoShape::Drawn(points) = shape {
+					for (i, &v) in points.iter().enumerate() {
+						if !(-100..=100).contains(&v) {
+							return Err(ModelError::invalid(
+								format!("drawn point {i} of {at}"),
+								v,
+								"must be an integer from -100 to 100",
+							));
+						}
+					}
+				}
 				range(format!("rate_hz of {at}"), *rate_hz, RATE_HZ_RANGE, " Hz")?;
 				if let Some(b) = sync_beats {
 					range(
@@ -397,4 +416,64 @@ pub(crate) fn validate_modulators(
 /// `v` rounded to 3 decimals, printed without float noise.
 fn round3(v: f32) -> f64 {
 	(f64::from(v) * 1000.0).round() / 1000.0
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::{Command, Device, Document, Project};
+
+	#[test]
+	fn named_shapes_keep_their_strings_and_drawn_cycles_have_fixed_length() {
+		for shape in LfoShape::ALL {
+			let value = serde_json::to_value(shape).unwrap();
+			assert_eq!(value, shape.name());
+			assert_eq!(serde_json::from_value::<LfoShape>(value).unwrap(), shape);
+		}
+		for len in [LFO_POINTS - 1, LFO_POINTS + 1] {
+			let value = serde_json::json!({"drawn": vec![0; len]});
+			assert!(serde_json::from_value::<LfoShape>(value).is_err());
+		}
+	}
+
+	#[test]
+	fn drawn_cycles_round_trip_undo_and_reject_bad_levels() {
+		let mut project = Project::new("Drawn cycle");
+		let device = Device::builtin("eq", "EQ");
+		let id = device.id;
+		project.master.inserts.push(device);
+		let mut doc = Document::new(project.clone());
+		let mut lfo = Modulator::lfo(ModulatorId::new());
+		lfo.targets.push(ModTarget {
+			param: "peak2_gain".into(),
+			depth: 0.25,
+		});
+		let change = |end: i8| {
+			let mut m = lfo.clone();
+			let mut points = [0; LFO_POINTS];
+			points[0] = -100;
+			points[LFO_POINTS - 1] = end;
+			if let ModulatorKind::Lfo { shape, .. } = &mut m.kind {
+				*shape = LfoShape::Drawn(points);
+			}
+			Command::SetModulators {
+				track: None,
+				device: id,
+				modulators: vec![m],
+			}
+		};
+		doc.execute(change(100)).unwrap();
+		let json = doc.project().to_json_string().unwrap();
+		assert_eq!(Project::from_json_str(&json).unwrap(), *doc.project());
+		doc.undo().unwrap();
+		assert_eq!(doc.project(), &project);
+		doc.redo().unwrap();
+		for invalid in [-101, 101] {
+			assert!(doc.execute(change(invalid)).is_err());
+			assert_eq!(doc.project().to_json_string().unwrap(), json);
+			let mut value = serde_json::to_value(doc.project()).unwrap();
+			value["master"]["inserts"][0]["modulators"][0]["shape"]["drawn"][0] = invalid.into();
+			assert!(Project::from_json_str(&value.to_string()).is_err());
+		}
+	}
 }

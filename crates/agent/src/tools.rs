@@ -468,10 +468,16 @@ impl ToolBridge {
 					("map_stress" | "edit_breaths", _) if value["applied"] == false => Effect::None,
 					_ => Effect::Mutated,
 				};
-				let content = if name == "list_devices" {
-					let Some(page) = device_page(&mut value, self.max_result_chars) else {
-						let message = "Device details exceed the result limit. Use compact=true \
-						               or get_device_info with a narrower param_query.";
+				let content = if matches!(name, "list_devices" | "list_presets") {
+					let presets = name == "list_presets";
+					let Some(page) = catalog_page(&mut value, self.max_result_chars, presets)
+					else {
+						let message = if presets {
+							"Preset details exceed the result limit. Try an unfiltered list for names."
+						} else {
+							"Device details exceed the result limit. Use compact=true \
+							 or get_device_info with a narrower param_query."
+						};
 						return (self.error(message.into()), None);
 					};
 					page
@@ -884,28 +890,31 @@ pub fn compact(value: &Value) -> String {
 }
 
 /// Keep the producer's discovery response valid JSON as the catalog grows.
-/// Prefer all names and IDs to long descriptions. If necessary, shorten the
-/// page at an entry boundary and resume at the first device left out.
-fn device_page(value: &mut Value, budget: usize) -> Option<String> {
+/// Keep requested preset descriptions. Device descriptions can be retrieved separately.
+/// Shorten the page at an entry boundary and resume at the first entry left out.
+fn catalog_page(value: &mut Value, budget: usize, presets: bool) -> Option<String> {
 	let mut text = compact(value);
 	if text.chars().count() <= budget {
 		return Some(text);
 	}
 	let offset = value["offset"].as_u64()?;
-	for device in value["devices"].as_array_mut()? {
-		device.as_object_mut()?.remove("description");
+	let field = if presets { "presets" } else { "devices" };
+	if !presets {
+		for device in value[field].as_array_mut()? {
+			device.as_object_mut()?.remove("description");
+		}
 	}
 	loop {
 		text = compact(value);
 		if text.chars().count() <= budget {
 			return Some(text);
 		}
-		let devices = value["devices"].as_array_mut()?;
-		if devices.len() <= 1 {
+		let entries = value[field].as_array_mut()?;
+		if entries.len() <= 1 {
 			return None;
 		}
-		let keep = devices.len() / 2;
-		devices.truncate(keep);
+		let keep = entries.len() / 2;
+		entries.truncate(keep);
 		value["next_offset"] = Value::from(offset + keep as u64);
 	}
 }
@@ -1301,6 +1310,45 @@ mod tests {
 			assert_eq!(page["next_offset"], seen.len());
 		}
 		assert_eq!(seen, expected);
+	}
+
+	#[tokio::test]
+	async fn synth_presets_fit_the_chat_budget_and_resume_without_gaps() {
+		let (policy, _dir) = policy();
+		let bridge = ToolBridge::new(CadenzaServer::new(), policy, false, 16_000);
+		let track = bridge
+			.dispatch(
+				"create_track",
+				json!({
+					"name":"EDM", "kind":"instrument", "instrument":{"device":"poly_synth"}
+				}),
+			)
+			.await;
+		assert!(!track.is_error, "{}", track.content);
+		let ids: Value = serde_json::from_str(&track.content).unwrap();
+		let mut seen = std::collections::BTreeSet::new();
+		loop {
+			let response = bridge
+				.dispatch(
+					"list_presets",
+					json!({
+						"track_id":ids["track_id"],"device_id":ids["instrument_device_id"],"offset":seen.len()
+					}),
+				)
+				.await;
+			assert!(!response.is_error, "{}", response.content);
+			let page: Value = serde_json::from_str(&response.content).unwrap();
+			assert_eq!(page["offset"], seen.len());
+			for p in page["presets"].as_array().unwrap() {
+				assert!(seen.insert(p["name"].as_str().unwrap().to_owned()));
+			}
+			if page.get("next_offset").is_none() {
+				assert_eq!(page["total"], seen.len());
+				break;
+			}
+			assert_eq!(page["next_offset"], seen.len());
+		}
+		assert!(seen.len() >= 250);
 	}
 
 	#[tokio::test]

@@ -63,6 +63,12 @@ Compose
   midi quantize @c1 --grid 1/16 --strength 0.85     midi notes list @c1
   clip duplicate @c1 --at 4 --linked                midi export FILE.mid
   midi humanize @c1 --timing 0.02 --velocity 6 --seed 0  (simple random offsets)
+  midi arp @t1 --mode up_down --rate 4 --octaves 2 --swing 12 --steps 110:70,80:45,0,95:60:12
+  midi arp @t1 [--off | --on | --clear]            no flags reads the current pattern
+  midi wavetable @t1 FILE.wav [--osc 1|2]           embed and select the shared Poly Synth table
+    WAV: one power-of-two cycle (64–2048 frames) or up to 256 × 2048 frames. Stores up to 32 cycles.
+  Modes up, down, up_down, as_played, random. Rate = 1, 2, 3, 4, 6 or 8 steps per beat.
+  1–16 comma-separated steps, velocity%[:gate%[:semitones]], 0 is a rest. MIDI export keeps chords.
 
 Humanize MIDI
   humanize profiles                                humanize preview @c1 --profile keys

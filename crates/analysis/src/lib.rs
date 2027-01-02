@@ -37,6 +37,15 @@ use loudness::LoudnessMeter;
 /// Level reported for silence (dBFS / LUFS).
 pub const FLOOR_DB: f32 = -144.0;
 
+/// Very long rests let IIR histories decay into subnormals, making the
+/// analysis of a silent track much slower than that of a playing one.
+/// This cutoff is far below even the smallest nonzero f32 input.
+fn clear_residue(z: &mut f64) {
+	if z.abs() < 1e-100 {
+		*z = 0.0;
+	}
+}
+
 /// Mean-square energy per frequency band of the mid (L+R)/2 signal, dB re full scale.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct BandEnergy {
@@ -171,6 +180,27 @@ mod tests {
 		]
 		.iter()
 		.all(|v| v.is_finite())
+	}
+
+	#[test]
+	fn measurements_after_a_long_rest_are_independent_of_block_size() {
+		let mut signal = vec![0.0; 144_037];
+		for i in 0..4096 {
+			let s = (i as f32 * 0.271).sin() * 0.35;
+			signal[i] = s;
+			signal[i + 139_941] = s;
+		}
+		let measure = |block| {
+			let mut a = Analyzer::new(48_000);
+			for x in signal.chunks(block) {
+				a.push(x, x);
+			}
+			a.finish()
+		};
+		let stats = measure(signal.len());
+		assert!(stats.lufs_integrated > FLOOR_DB);
+		assert_eq!(stats, measure(32));
+		assert_eq!(stats, measure(317));
 	}
 
 	#[test]

@@ -427,6 +427,9 @@ pub fn preset_modulators(preset: &FactoryPreset) -> Vec<Modulator> {
 /// Loads factory `preset` into a new `device`: its params, zones and modulators.
 pub fn apply_preset(device: &mut Device, preset: &FactoryPreset) -> Result<(), EngineError> {
 	device.zones = preset_zones(preset)?;
+	if device.builtin_id() == Some("poly_synth") {
+		device.state = None;
+	}
 	device.params = preset
 		.params
 		.iter()

@@ -2912,6 +2912,10 @@ fn track_menu(
 		edit_notes_button(ui, state, state.note_editor_target(track.id));
 		ui.separator();
 	}
+	if track.kind == TrackKind::Instrument {
+		super::arpeggiator::menu(ui, state, Some(track.id));
+		ui.separator();
+	}
 	if ui.button(tr("Rename")).clicked() {
 		*rename = Some((track.id, track.name.clone()));
 		ui.close();

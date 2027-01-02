@@ -3524,16 +3524,18 @@ impl AppState {
 
 	// --- A/B compare and the undo hint --------------------------------------------
 
-	fn device_params(&self, r: DeviceRef) -> device_ab::Params {
-		self.device(r).map(|d| d.params.clone()).unwrap_or_default()
-	}
-
-	/// The A/B state of `r`, both slots set to its current params the first time.
+	/// The editor reads this every frame. Snapshot the initial patch only once,
+	/// even when it contains a large custom table.
 	pub fn compare(&mut self, r: DeviceRef) -> &device_ab::Compare {
-		let current = self.device_params(r);
-		self.compares
-			.entry(r.device)
-			.or_insert_with(|| device_ab::Compare::new(&current))
+		self.compares.entry(r.device).or_insert_with(|| {
+			let patch = self
+				.doc
+				.project
+				.device(r.track, r.device)
+				.map(device::Patch::from)
+				.unwrap_or_default();
+			device_ab::Compare::new(patch)
+		})
 	}
 
 	/// The slot `r` is on (A until the editor switched it).
@@ -3543,17 +3545,25 @@ impl AppState {
 			.map_or(device_ab::Slot::A, |c| c.active())
 	}
 
-	/// Switches `r` to `slot`: its params become that slot's in ONE undo step
+	/// Switches `r` to `slot`: its patch becomes that slot's in ONE undo step
 	/// ("Compare B"); nothing to undo when both slots are equal.
 	pub fn switch_compare(&mut self, r: DeviceRef, slot: device_ab::Slot) -> bool {
-		let current = self.device_params(r);
-		let Some(state) = self.device(r).map(|d| d.state.clone()) else {
+		let Some(live) = self.device(r) else {
 			return false;
 		};
+		let current = device::Patch::from(live);
+		let synth = live.builtin_id() == Some("poly_synth");
 		let Some(apply) = self.compare(r).switch_to(slot, &current) else {
 			return false;
 		};
-		if let Some(params) = apply {
+		if let Some(patch) = apply {
+			// An empty custom slot clears an imported table. Leave opaque
+			// state on all other devices untouched.
+			let state = if synth {
+				patch.wavetable
+			} else {
+				self.device(r).and_then(|d| d.state.clone())
+			};
 			self.switching = true;
 			let ok = self.apply(Command::Batch {
 				label: slot.label(),
@@ -3561,7 +3571,7 @@ impl AppState {
 					track: r.track,
 					device: r.device,
 					state,
-					params: Some(params),
+					params: Some(patch.params),
 				}],
 			});
 			self.switching = false;
@@ -3570,7 +3580,7 @@ impl AppState {
 			}
 		}
 		if let Some(c) = self.compares.get_mut(&r.device) {
-			c.flip(&current);
+			c.flip(current);
 		}
 		true
 	}
@@ -3583,13 +3593,13 @@ impl AppState {
 
 	/// "A→B": the slot `r` is on is copied onto the other one (view state, no undo step).
 	pub fn copy_compare(&mut self, r: DeviceRef) {
-		let current = self.device_params(r);
+		let Some(current) = self.device(r).map(device::Patch::from) else {
+			return;
+		};
 		self.compare(r);
 		if let Some(c) = self.compares.get_mut(&r.device) {
-			c.copy(&current);
-		}
-		let label = self.compares.get(&r.device).map(|c| c.copy_label());
-		if let Some(label) = label {
+			c.copy(current);
+			let label = c.copy_label();
 			self.notices
 				.info(trf("Copied {label}", &[("label", &label)]));
 		}
@@ -3627,7 +3637,7 @@ impl AppState {
 			let old = device_ab::devices(&before.project);
 			for id in &touched {
 				if let (Some(c), Some(d)) = (self.compares.get_mut(id), old.get(id)) {
-					c.flip(&d.params);
+					c.flip(device::Patch::from(*d));
 				}
 			}
 		}
@@ -3783,6 +3793,8 @@ impl AppState {
 			device_id: r.device,
 			category: None,
 			query: None,
+			offset: 0,
+			limit: None,
 		};
 		let listed = cadenza_mcp::tools::presets::list_presets(&mut self.session(), args);
 		match listed {
@@ -3820,14 +3832,7 @@ impl AppState {
 		let Some(out) = self.edit_session(|s| load_preset(s, args)) else {
 			return false;
 		};
-		self.loaded_presets.insert(
-			r.device,
-			device::LoadedPreset {
-				name: out.name,
-				user: entry.user,
-				params: out.params,
-			},
-		);
+		self.remember_preset(r, out.name, entry.user);
 		true
 	}
 
@@ -3844,23 +3849,23 @@ impl AppState {
 		if self.edit_session(|s| save_preset(s, args)).is_none() {
 			return false;
 		}
-		let params = self.device(r).map(|d| d.params.clone()).unwrap_or_default();
-		self.loaded_presets.insert(
-			r.device,
-			device::LoadedPreset {
-				name: name.trim().to_owned(),
-				user: true,
-				params,
-			},
-		);
+		self.remember_preset(r, name.trim().to_owned(), true);
 		self.device_presets = None;
 		self.notices
 			.info(trf("Saved preset '{name}'", &[("name", &name.trim())]));
 		true
 	}
 
-	/// The preset `r` is on and whether its params moved away from it: the one loaded
-	/// or saved here, else a factory preset with exactly these params.
+	/// Capture the complete patch after the preset tool has updated the session.
+	fn remember_preset(&mut self, r: DeviceRef, name: String, user: bool) {
+		if let Some(patch) = self.device(r).map(device::Patch::from) {
+			self.loaded_presets
+				.insert(r.device, device::LoadedPreset { name, user, patch });
+		}
+	}
+
+	/// The last loaded or saved preset and whether the patch has changed,
+	/// falling back to an exact factory match.
 	pub fn preset_status(&self, r: DeviceRef) -> device::PresetStatus {
 		let Some(d) = self.device(r) else {
 			return device::PresetStatus::default();
@@ -3870,7 +3875,7 @@ impl AppState {
 		};
 		device::preset_status(
 			info,
-			&d.params,
+			d,
 			self.loaded_presets.get(&r.device),
 			cadenza_dsp::factory_presets(info.id),
 		)
@@ -4559,6 +4564,9 @@ impl AppState {
 			FileAction::MixReference => self.mix.reference = Some(path),
 			FileAction::MatchReference => self.finish_match_file(path),
 			FileAction::ImportMidi => self.import_midi(&path),
+			FileAction::ImportWavetable(r, osc) => {
+				poly_synth_editor::import_wavetable(self, r, osc, &path);
+			}
 			FileAction::ExportMpe => self.finish_export_mpe(&path),
 			FileAction::ExportRack(r) => {
 				self.export_rack(r, &path);

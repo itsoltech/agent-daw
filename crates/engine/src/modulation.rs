@@ -54,6 +54,15 @@ pub fn lfo_value(shape: LfoShape, cycles: f64, seed: u64) -> f32 {
 			let h = splitmix(seed ^ cycle.wrapping_mul(0x9E37_79B9_7F4A_7C15));
 			((h >> 40) as f32 / (1u64 << 24) as f32) * 2.0 - 1.0
 		}
+		LfoShape::Drawn(points) => {
+			// A phase just below one may round up to one in f32. Read
+			// the end of the last segment, leaving wraparound to the clock.
+			let x = p as f32 * (points.len() - 1) as f32;
+			let i = (x as usize).min(points.len() - 2);
+			let a = f32::from(points[i]);
+			let b = f32::from(points[i + 1]);
+			((a + (b - a) * (x - i as f32)) * 0.01).clamp(-1.0, 1.0)
+		}
 	}
 }
 
@@ -355,6 +364,70 @@ fn coef(ms: f32, sample_rate: f64) -> f32 {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use cadenza_model::{ModTarget, Modulator, modulation::LFO_POINTS};
+
+	#[test]
+	fn drawn_curve_interpolates_and_wraps_at_the_cycle_boundary() {
+		let mut points = [0; LFO_POINTS];
+		points[0] = -100;
+		points[1] = 50;
+		points[16] = 100;
+		let shape = LfoShape::Drawn(points);
+		assert_eq!(lfo_value(shape, 0.0, 0), -1.0);
+		assert_eq!(lfo_value(shape, 1.0 / 32.0, 0), -0.25);
+		assert_eq!(lfo_value(shape, 1.0 / 16.0, 0), 0.5);
+		assert_eq!(lfo_value(shape, -1.0 / 32.0, 0), 0.5);
+		assert_eq!(lfo_value(shape, 1.0 - f64::EPSILON, 0), 1.0);
+		assert_eq!(lfo_value(shape, 1.0, 123), -1.0);
+	}
+
+	#[test]
+	fn drawn_cycle_retriggers_on_midi_and_tracks_the_automated_base() {
+		let mut device = Device::builtin("poly_synth", "Synth");
+		let mut m = Modulator::lfo(cadenza_core::ModulatorId::new());
+		let mut points = [0; LFO_POINTS];
+		points[1] = -100;
+		points[2] = 100;
+		m.kind = ModulatorKind::Lfo {
+			shape: LfoShape::Drawn(points),
+			rate_hz: 1.0,
+			sync_beats: None,
+			phase: 1.0 / 16.0,
+			retrigger: Retrigger::Note,
+		};
+		m.targets.push(ModTarget {
+			param: "gain".into(),
+			depth: 0.25,
+		});
+		device.modulators.push(m);
+		let mut synth = cadenza_dsp::create("poly_synth").unwrap();
+		let info = synth.info();
+		let gain = info.param_index("gain").unwrap();
+		let span = info.params[gain].max - info.params[gain].min;
+		// One segment per quantum.
+		let mut mods = Modulation::new(
+			&device,
+			info,
+			None,
+			(QUANTUM * 16) as f64,
+			true,
+			|_, reason| panic!("{reason}"),
+		)
+		.unwrap();
+		let t = Transport::default();
+		mods.apply(synth.as_mut(), &[], &t);
+		assert_eq!(mods.targets[0].last, -0.25 * span);
+		assert!(mods.set_base(gain, -12.0));
+		mods.apply(synth.as_mut(), &[], &t);
+		assert_eq!(mods.targets[0].last, -12.0 + 0.25 * span);
+		let note = MidiEvent::NoteOn {
+			offset: 0,
+			pitch: 60,
+			velocity: 1.0,
+		};
+		mods.apply(synth.as_mut(), &[note], &t);
+		assert_eq!(mods.targets[0].last, -12.0 - 0.25 * span);
+	}
 
 	#[test]
 	fn shapes_span_minus_one_to_one() {

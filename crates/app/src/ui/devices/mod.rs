@@ -19,6 +19,7 @@ pub mod reverb;
 pub mod sampler;
 pub mod saturator;
 pub(crate) mod sound_design;
+pub mod volume_shaper;
 
 use cadenza_dsp::DeviceInfo;
 use egui::{Align, Color32, Id, Layout, Rect, Stroke, Ui, UiBuilder, pos2, vec2};

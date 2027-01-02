@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use cadenza_dsp::{DeviceInfo, FactoryPreset, ParamInfo};
+use cadenza_model::Device;
 
 /// How a knob maps its travel (0..1) to values.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -63,8 +64,13 @@ impl KnobSpec {
 			spec.integer = false;
 		} else if matches!(p.unit, "MIDI" | "bit")
 			|| p.id.ends_with("_shift")
-			|| matches!(p.id, "seed" | "drum_seed")
-			|| p.id.starts_with("macro") && p.id.contains("_target")
+			|| matches!(
+				p.id,
+				"seed"
+					| "drum_seed" | "unison"
+					| "osc1_table" | "osc2_table"
+					| "filter_mode" | "sync"
+			) || p.id.starts_with("macro") && p.id.contains("_target")
 		{
 			spec.integer = true;
 		}
@@ -516,12 +522,38 @@ pub fn preset_groups<'a>(entries: &[&'a PresetEntry]) -> Vec<(&'a str, Vec<&'a P
 	groups
 }
 
-/// The preset last loaded into or saved from a device, with the params it set.
+/// The Poly Synth stores its shared custom table even when neither oscillator
+/// currently plays it. Other devices keep their opaque state outside A/B.
+fn wavetable(device: &Device) -> Option<&str> {
+	if device.builtin_id() == Some("poly_synth") {
+		device.state.as_deref()
+	} else {
+		None
+	}
+}
+
+/// The settings tracked by the preset bar and A/B slots.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Patch {
+	pub params: BTreeMap<String, f32>,
+	pub wavetable: Option<String>,
+}
+
+impl From<&Device> for Patch {
+	fn from(device: &Device) -> Self {
+		Self {
+			params: device.params.clone(),
+			wavetable: wavetable(device).map(str::to_owned),
+		}
+	}
+}
+
+/// The preset last loaded into or saved from a device.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LoadedPreset {
 	pub name: String,
 	pub user: bool,
-	pub params: BTreeMap<String, f32>,
+	pub patch: Patch,
 }
 
 /// What the preset bar shows: the preset a device is on and whether it was edited since.
@@ -529,7 +561,7 @@ pub struct LoadedPreset {
 pub struct PresetStatus {
 	pub name: Option<String>,
 	pub user: bool,
-	/// The params differ from the preset's (the amber dot).
+	/// The current patch differs from the preset (the amber dot).
 	pub dirty: bool,
 }
 
@@ -560,25 +592,30 @@ pub fn factory_params(preset: &FactoryPreset) -> BTreeMap<String, f32> {
 		.collect()
 }
 
-/// The preset bar of a device with `params`: the preset loaded or saved here (dirty
-/// when the params moved away from it), else the first factory preset these params
-/// match exactly, else none.
+/// Compare the live patch against the last loaded or saved preset. Factory
+/// presets have no embedded wavetable, so table-bearing patches cannot match
+/// one automatically.
 pub fn preset_status(
-	device: &DeviceInfo,
-	params: &BTreeMap<String, f32>,
+	info: &DeviceInfo,
+	device: &Device,
 	loaded: Option<&LoadedPreset>,
 	factory: &[FactoryPreset],
 ) -> PresetStatus {
+	let table = wavetable(device);
 	if let Some(l) = loaded {
 		return PresetStatus {
 			name: Some(l.name.clone()),
 			user: l.user,
-			dirty: params_differ(device, params, &l.params),
+			dirty: table != l.patch.wavetable.as_deref()
+				|| params_differ(info, &device.params, &l.patch.params),
 		};
+	}
+	if table.is_some() {
+		return PresetStatus::default();
 	}
 	factory
 		.iter()
-		.find(|p| !params_differ(device, params, &factory_params(p)))
+		.find(|p| !params_differ(info, &device.params, &factory_params(p)))
 		.map(|p| PresetStatus {
 			name: Some(p.name.to_owned()),
 			user: false,
@@ -612,6 +649,8 @@ pub fn param_choices(device: &str, param: &str) -> Option<&'static [&'static str
 	Some(match (device, param) {
 		("eq", "hp_slope" | "lp_slope") => &const { [mark("Off"), "12 dB", "24 dB", "48 dB"] },
 		("delay", "sync") => delay_sync_choices(),
+		("volume_shaper", "sync") => &delay_sync_choices()[1..],
+		("volume_shaper", "mode") => &const { [mark("Beat"), mark("Sidechain")] },
 		("saturator", "mode") => &const { [mark("Tape"), mark("Tube"), mark("Hard clip")] },
 		("wah", "mode") => &const { [mark("Manual"), mark("Envelope"), "LFO"] },
 		("vintage", "mode") => &const { [mark("Tape"), mark("Vinyl"), mark("Sampler")] },
@@ -629,6 +668,7 @@ pub fn param_choices(device: &str, param: &str) -> Option<&'static [&'static str
 			&crate::state::poly_synth_editor::TABLE_NAMES
 		}
 		("poly_synth", "filter_slope") => &["12 dB", "24 dB"],
+		("poly_synth", "filter_mode") => &crate::state::poly_synth_editor::FILTER_MODES,
 		("sampler", "mode") => &const { [mark("Gate"), mark("One-shot")] },
 		("sampler", "filter_type") => &const { [mark("Off"), "LP", "HP", "BP"] },
 		("pitch_correct", "key") => &crate::state::pitch_correct_editor::KEY_NAMES,
@@ -1128,15 +1168,17 @@ mod tests {
 			&params(&[("decay", 2.000_000_1)]),
 			&params(&[])
 		));
+		let mut room = Device::builtin("reverb", "Reverb").with_param("size", 20.0);
 		let loaded = LoadedPreset {
 			name: "Room".into(),
 			user: true,
-			params: params(&[("size", 20.0)]),
+			patch: Patch::from(&room),
 		};
-		let status = preset_status(reverb, &params(&[("size", 20.0)]), Some(&loaded), &[]);
+		room.state = Some("opaque".into());
+		let status = preset_status(reverb, &room, Some(&loaded), &[]);
 		assert_eq!(status.name.as_deref(), Some("Room"));
 		assert!(status.user && !status.dirty);
-		let edited = preset_status(reverb, &params(&[("size", 25.0)]), Some(&loaded), &[]);
+		let edited = preset_status(reverb, &room.with_param("size", 25.0), Some(&loaded), &[]);
 		assert!(edited.dirty);
 	}
 
@@ -1145,13 +1187,28 @@ mod tests {
 		let reverb = cadenza_dsp::device_info("reverb").unwrap();
 		let factory = cadenza_dsp::factory_presets("reverb");
 		let first = &factory[0];
-		let status = preset_status(reverb, &factory_params(first), None, factory);
+		let mut live = Device::builtin("reverb", "Reverb");
+		live.params = factory_params(first);
+		let status = preset_status(reverb, &live, None, factory);
 		assert_eq!(status.name.as_deref(), Some(first.name));
 		assert!(!status.dirty);
-		let mut moved = factory_params(first);
-		moved.insert("pre_delay".into(), 249.0);
+		live.params.insert("pre_delay".into(), 249.0);
 		assert_eq!(
-			preset_status(reverb, &moved, None, factory),
+			preset_status(reverb, &live, None, factory),
+			PresetStatus::default()
+		);
+	}
+
+	#[test]
+	fn an_embedded_table_prevents_a_false_factory_match() {
+		let synth = cadenza_dsp::device_info("poly_synth").unwrap();
+		let factory = cadenza_dsp::factory_presets(synth.id);
+		let mut live = Device::builtin(synth.id, synth.name);
+		live.params = factory_params(&factory[0]);
+		assert!(preset_status(synth, &live, None, factory).name.is_some());
+		live.state = Some("custom".into());
+		assert_eq!(
+			preset_status(synth, &live, None, factory),
 			PresetStatus::default()
 		);
 	}
@@ -1248,10 +1305,12 @@ mod tests {
 			param_control("delay", &p("delay", "ping_pong")),
 			ParamControl::Toggle("⇄ Ping-pong".into())
 		);
-		assert!(matches!(
-			param_control("poly_synth", &p("poly_synth", "unison")),
-			ParamControl::Segmented(c) if c == ["1", "2", "3", "4"]
-		));
+		let voices = p("poly_synth", "unison");
+		assert_eq!(param_control("poly_synth", &voices), ParamControl::Knob);
+		assert_eq!(voices.max, 16.0);
+		for id in ["unison", "osc1_table", "osc2_table"] {
+			assert!(KnobSpec::registered(&p("poly_synth", id)).integer);
+		}
 		assert_eq!(param_control("eq", &p("eq", "peak1_q")), ParamControl::Knob);
 	}
 

@@ -1,12 +1,27 @@
 # cadenza-library — contract
 
-The embedded [Knowledge catalog](../knowledge.md) has 237 English entries.
+The embedded [Knowledge catalog](../knowledge.md) has 251 English entries,
+comprising 100 techniques, 67 guides, 64 prompts and 20 plugin listening tests.
 G046–G052 and P115–P121 cover native sound design. G053–G060 and P122–P129
 cover instrument articulation, layered drums and keys, shared room acoustics
-and ensemble phrasing. Preserve older IDs and historical technique rounds
-when extending the snapshot. Run `python3 tools/music_knowledge/verify.py`
-and the library search tests after manual editorial review. The runtime index and lookup
-are native Rust and do not invoke the maintenance tool.
+and ensemble phrasing.
+
+The electronic production guides pair with prompts on the same topics.
+
+| Guide | Prompt | Topic |
+| --- | --- | --- |
+| `G061` | `P130` | [Poly Synth](cadenza-dsp.md#poly-synth) unison and stereo width |
+| `G062` | `P131` | Mono and legato phrasing |
+| `G063` | `P132` | Wavetable selection and morphing |
+| `G064` | `P133` | [Drawn LFO](cadenza-model.md#drawn-lfo) |
+| `G065` | `P134` | [Track arpeggiator](cadenza-engine.md#track-arpeggiator) |
+| `G066` | `P135` | [Volume Shaper](cadenza-dsp.md#volume-shaper) in Beat mode |
+| `G067` | `P136` | Volume Shaper in Sidechain mode |
+
+Preserve older IDs and historical technique rounds when extending the snapshot.
+Run `python3 tools/music_knowledge/verify.py` and the library search tests after manual
+editorial review. The runtime index and lookup are native Rust and do not invoke
+the maintenance tool.
 
 Moved from CLAUDE.md (kept in sync with the code: update it when the contract changes).
 Scope: (phase 18a, design `docs/design/style-library.md`)

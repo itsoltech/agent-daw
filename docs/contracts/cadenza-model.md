@@ -3,6 +3,69 @@
 Moved from CLAUDE.md (kept in sync with the code: update it when the contract changes).
 Core types, `Command` and `Document` are in CLAUDE.md; this file holds the rest.
 
+## Track arpeggiator
+
+`Track::arpeggiator` is an `Option<Box<Arpeggiator>>`. Only instrument tracks
+can hold a pattern. Missing settings skip processing and serialize as an omitted field.
+Project format version 1 stays unchanged. `TrackSummary` includes the full pattern
+when present. `Command::SetArpeggiator { track, settings }` replaces the settings
+in one undo step. `None` clears them. Setting `enabled` to false keeps the pattern
+for later. Only enabled settings enter `freeze_source`.
+
+The model validates settings on edit and project load. `Arpeggiator` and `ArpStep`
+reject unknown fields. Omitted fields use these defaults.
+
+| Field | Default | Accepted values |
+| --- | --- | --- |
+| `enabled` | `true` | Boolean |
+| `mode` | `up` | `up`, `down`, `up_down`, `as_played`, `random` |
+| `rate` | 4 | 1, 2, 3, 4, 6 or 8 steps per quarter note (1/4, 1/8, 1/8T, 1/16, 1/16T, 1/32) |
+| `octaves` | 1 | 1–4 including the played octave |
+| `swing` | 0 | 0–75% of a straight step, delaying the second step of each pair |
+| `steps` | Eight default steps | 1–16 `ArpStep` objects |
+| `steps[].velocity` | 100 | 0–150% of the input velocity. Zero is a rest. |
+| `steps[].gate` | 70 | 1–100% of the step's duration after swing |
+| `steps[].transpose` | 0 | −24 to +24 semitones |
+
+`Arpeggiator::position(beat)` returns the absolute step index and fractional
+progress within the swung step. The [player](cadenza-engine.md#track-arpeggiator)
+and editor share this calculation. The rhythm and pitch cycles repeat independently.
+Rests advance both cycles. The original notes and controller lanes stay in the clip.
+
+## Drawn LFO
+
+An LFO in `Device::modulators` accepts the existing shape strings `sine`, `triangle`,
+`saw`, `square` and `random`. `LfoShape::ALL` lists these five choices. A custom
+cycle uses `LfoShape::Drawn([i8; LFO_POINTS])`. Its JSON `shape` is an object
+with exactly 17 integer levels from −100 to 100. For example, this cycle rises
+from −1 to +1 and returns to −1.
+
+```json
+{"shape":{"drawn":[-100,-75,-50,-25,0,25,50,75,100,75,50,25,0,-25,-50,-75,-100]}}
+```
+
+The array length is fixed on deserialization. `validate_modulators` also checks
+each level on commands and project load. The first and last levels are independent.
+A cycle spans 16 equal linear segments. `sync_beats` (0.0625–64 quarter notes)
+overrides `rate_hz` (0.01–40 Hz). `phase` (0–1) and `retrigger` (`free`, `note`,
+`transport`) apply to drawn and named shapes alike. `SetModulators` replaces the
+device's list, up to eight sources with at most 16 targets each. Each target has
+a unique parameter ID within its source and a signed depth of −1 to +1.
+
+## Custom wavetable
+
+For [Poly Synth](cadenza-dsp.md#poly-synth), `Device::state` carries the imported
+wavetable as base64 in the `.cdz`. The project can reopen without the source WAV.
+Each device has one slot. `osc1_table` and `osc2_table` can select it independently
+with ID 16. The slot belongs to the device even when neither oscillator selects it.
+User presets include this state alongside the parameters and modulators.
+The [WAV importer](cadenza-engine.md#electronic-production-tools) updates the
+slot and oscillator selection together with `Command::SetDeviceState`.
+Before base64 encoding, the payload starts with four ASCII bytes `WT01`,
+followed by 1–32 mono cycles of 2048 signed little-endian 16-bit samples each.
+
+## Automation, clips and project files
+
 Automation segment shapes (FL-style curves): each point's `shape` + `tension` shape the segment
 to the next point through ONE function, `PointShape::interpolate(tension, from, to, t)`
 (`progress` = 0..1 fraction), used by `automation_value`, the engine's per-sample `Curve` and the
@@ -17,13 +80,13 @@ Audio clips store optional `gain_regions` in seconds from the start of the sourc
 be finite, positive in length and disjoint. Ramps stay inside each interval and use at
 most half its duration. Trimming a clip can hide regions without erasing them.
 
-Sample zones (phase 13, `model::sample`): typed structured state of the sample-based built-ins
-(not the opaque `state`, which stays for plugins), all fields but sample/keys optional in JSON
-(format_version 1). Samples are absolute paths like audio clips; `SampleRef.name` keeps the
-original file name so a later "collect project files" can relocate/rename them. Validation:
-keys 0..=127, low <= high, velocity 0..=1, tune ±48, gain -60..=24, end > start, loop_end >
-loop_start, crossfade 0..=10 s, choke groups <= 16, round-robin groups <= 128,
-at most 1024 zones. `root_from_file_name`
+Sample zones (`model::sample`) store the sample-based instruments' mappings in
+`Device::zones`. JSON format version 1 requires `sample`, `key_low`, `key_high`
+and `root_key`. Paths are absolute like audio clips. `SampleRef.name` keeps the original
+file name so "collect project files" can relocate or rename them. Validation
+requires keys 0–127, low ≤ high, velocity 0–1, tune ±48, gain −60 to +24,
+end > start, loop_end > loop_start, crossfade 0–10 s, choke groups ≤ 16,
+round-robin groups ≤ 128 and at most 1024 zones. `root_from_file_name`
 ("Piano C3", "pad_F#2", "Strings_60"; 60 = C4), `zone_summaries` (get_project lists zones).
 
 MIDI Humanize (`model::humanize`) shares one planner across the piano roll, the

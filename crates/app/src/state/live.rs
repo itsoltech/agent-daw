@@ -62,7 +62,7 @@ pub fn diff(old: &Project, new: &Project, live_state: LiveState) -> Option<LiveC
 		}
 		if o.clips != n.clips && o.kind == TrackKind::Instrument && n.kind == o.kind {
 			// Effects fed this track's MIDI hold their own schedule: recompile for them.
-			if feeds_midi(new, n.id) {
+			if feeds_midi(new, n.id) || n.arpeggiator.as_ref().is_some_and(|a| a.enabled) {
 				return None;
 			}
 			o.clips = n.clips.clone();

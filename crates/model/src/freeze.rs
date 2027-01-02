@@ -14,6 +14,8 @@ use crate::project::{AutomationLane, ClipContent, Device, Project, Track, TrackK
 struct FreezeSource<'a> {
 	kind: TrackKind,
 	instrument: Option<Device>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	arpeggiator: Option<&'a crate::Arpeggiator>,
 	inserts: Vec<Device>,
 	clips: Vec<crate::project::Clip>,
 	lanes: Vec<&'a AutomationLane>,
@@ -91,6 +93,7 @@ fn source_bytes(project: &Project, t: &Track) -> Vec<u8> {
 	let source = FreezeSource {
 		kind: t.kind,
 		instrument: t.instrument.as_ref().map(portable),
+		arpeggiator: t.arpeggiator.as_deref().filter(|a| a.enabled),
 		inserts: t.channel.inserts.iter().map(portable).collect(),
 		clips,
 		lanes,

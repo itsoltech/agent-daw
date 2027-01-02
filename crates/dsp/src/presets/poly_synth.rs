@@ -1,11 +1,8 @@
-//! Factory presets of the Poly Synth: a genre library grouped by category. Recipes follow
-//! published sound-design breakdowns of popular styles, adapted to this synth (no pitch
-//! envelope, FM or mono mode yet); levels are matched by `tests/preset_library.rs` in
-//! `cadenza-engine`.
+//! Original Poly Synth bank. Keep the legacy order when appending new sounds.
 
 use super::{FactoryPreset, PresetLfoShape as Shape, PresetModulator as Mod, preset};
 
-pub(super) static PRESETS: [FactoryPreset; 93] = [
+pub(super) const PRESETS: [FactoryPreset; 93] = [
 	preset(
 		"Sub Bass",
 		"Clean, round sine sub with a quiet octave on top so it still reads on small \

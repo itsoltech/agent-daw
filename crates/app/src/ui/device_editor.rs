@@ -276,6 +276,10 @@ impl DeviceEditorUi {
 				self.instrument.clear();
 				crate::ui::devices::eq::eq_body(ui, state, cx);
 			}
+			"volume_shaper" => {
+				self.instrument.clear();
+				crate::ui::devices::volume_shaper::body(ui, state, cx);
+			}
 			"compressor" => {
 				self.instrument.clear();
 				crate::ui::devices::compressor::compressor_body(ui, state, cx);

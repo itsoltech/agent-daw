@@ -1,4 +1,4 @@
-//! Pure logic of the Poly Synth editor (`poly_synth`, design `17 Instruments`, 17a): the
+//! Logic of the Poly Synth editor (`poly_synth`, design `17 Instruments`, 17a): the
 //! wave cards, the osc 2 tuning drags, the filter node (x = cutoff, a vertical drag =
 //! resonance, wheel = env amount) and its env-peak curve, the two envelopes' parameter
 //! bindings and readouts, the trigger-aligned output scope, and the on-screen / computer
@@ -18,9 +18,18 @@ pub const OSC2_CENTS: &str = "osc2_cents";
 pub const OSC_MIX: &str = "osc_mix";
 pub const UNISON: &str = "unison";
 pub const UNISON_DETUNE: &str = "unison_detune";
+pub const UNISON_WIDTH: &str = "unison_width";
+pub const PHASE_SPREAD: &str = "phase_spread";
+pub const DRIFT: &str = "drift";
+pub const MONO: &str = "mono";
+pub const LEGATO: &str = "legato";
+pub const PITCH_ENV: &str = "pitch_env";
+pub const PITCH_DECAY: &str = "pitch_decay";
 pub const NOISE: &str = "noise";
 pub const CUTOFF: &str = "filter_cutoff";
 pub const RESONANCE: &str = "filter_resonance";
+pub const FILTER_MODE: &str = "filter_mode";
+pub const FILTER_MODES: [&str; 5] = ["LP", "HP", "BP", mark("Formant"), mark("Comb")];
 pub const SLOPE: &str = "filter_slope";
 pub const ENV_AMOUNT: &str = "filter_env_amount";
 pub const KEY_TRACK: &str = "filter_key_track";
@@ -43,13 +52,26 @@ pub const WAVE_NAMES: [&str; 5] = [
 ];
 /// The wave value of the wavetable oscillator.
 pub const WAVETABLE: usize = cadenza_dsp::response::WAVE_WAVETABLE;
-/// The built-in tables in `oscN_table` order (names as `cadenza_dsp` lists them).
-pub const TABLE_NAMES: [&str; 5] = [
+/// One custom slot shared by both oscillators, after the built-in bank.
+pub const CUSTOM_TABLE: usize = cadenza_dsp::response::WAVETABLE_COUNT;
+pub const TABLE_NAMES: [&str; CUSTOM_TABLE + 1] = [
 	mark("Basic"),
 	mark("PWM"),
 	mark("Formant"),
 	mark("Harmonics"),
 	mark("Digital"),
+	mark("Sub Drive"),
+	mark("Reese"),
+	mark("Growl"),
+	mark("Acid"),
+	mark("Wavefold"),
+	mark("FM Bell"),
+	mark("Pluck"),
+	mark("Glass"),
+	mark("Brass"),
+	mark("Air"),
+	mark("Comb Saw"),
+	mark("Custom"),
 ];
 /// The oscillators' table and position parameters, osc 1 first.
 pub const TABLE_PARAMS: [&str; 2] = [OSC1_TABLE, OSC2_TABLE];
@@ -102,7 +124,7 @@ pub fn wave_index(value: f32) -> usize {
 	(value.round().clamp(0.0, WAVETABLE as f32)) as usize
 }
 
-/// The table index (0..=4) a table parameter value selects.
+/// The table index (0..=16) a table parameter value selects.
 pub fn table_index(value: f32) -> usize {
 	(value.round().clamp(0.0, (TABLE_NAMES.len() - 1) as f32)) as usize
 }
@@ -129,23 +151,126 @@ pub fn wheel_position(start: f32, notches: f32) -> f32 {
 		/ 1000.0
 }
 
-/// The frames the waterfall draws, back (position 1) to front (position 0): each one's
-/// position and `points` samples of its cycle, read from the synth's own tables.
-pub fn waterfall(table: usize, points: usize) -> Vec<(f32, Vec<f32>)> {
-	(0..WATERFALL_FRAMES)
-		.rev()
-		.map(|i| {
-			let pos = i as f32 / (WATERFALL_FRAMES - 1) as f32;
-			(pos, frame(table, pos, points))
-		})
-		.collect()
+/// Called only on completion of the native WAV picker. Resolve the original
+/// device again, even if the user moved focus to a different editor.
+pub(super) fn import_wavetable(
+	state: &mut super::AppState,
+	r: super::selection::DeviceRef,
+	osc: usize,
+	path: &std::path::Path,
+) {
+	let Some(device) = state
+		.device(r)
+		.filter(|d| d.builtin_id() == Some("poly_synth"))
+	else {
+		state.notices.error(tr("No instrument"));
+		return;
+	};
+	match cadenza_engine::wavetable::import(device, r.track, osc, path) {
+		Ok(command) => {
+			state.apply(command);
+		}
+		Err(error) => state.notices.error(error),
+	}
 }
 
-/// One cycle of `table` at `position`, `points` samples (what the oscillator plays).
+/// One imported cycle. The full-band display interpolates in phase and
+/// between adjacent cycles at the same position as the oscillator.
+const CYCLE: usize = 2048;
+
+/// One decoded slot in temporary egui memory. Import and undo both
+/// invalidate the cache by changing the embedded payload.
+#[derive(Default)]
+pub struct CustomTableCache {
+	encoded: Option<String>,
+	samples: Vec<f32>,
+}
+
+impl CustomTableCache {
+	pub fn preview(&mut self, table: usize, encoded: Option<&str>) -> TablePreview<'_> {
+		if table == CUSTOM_TABLE && self.encoded.as_deref() != encoded {
+			self.samples = encoded
+				.and_then(|s| cadenza_engine::wavetable::decode(s).ok())
+				.unwrap_or_default();
+			self.encoded = encoded.map(str::to_owned);
+		}
+		TablePreview::new(table, &self.samples)
+	}
+}
+
+#[derive(Clone, Copy)]
+pub struct TablePreview<'a> {
+	table: usize,
+	custom: &'a [[f32; CYCLE]],
+}
+
+impl<'a> TablePreview<'a> {
+	pub fn new(table: usize, samples: &'a [f32]) -> Self {
+		let (cycles, tail) = samples.as_chunks::<CYCLE>();
+		let custom = if table == CUSTOM_TABLE
+			&& tail.is_empty()
+			&& (1..=cadenza_dsp::response::WAVETABLE_FRAMES).contains(&cycles.len())
+		{
+			cycles
+		} else {
+			&[]
+		};
+		Self { table, custom }
+	}
+
+	/// The waterfall's frames, back (position 1) to front (position 0).
+	pub fn waterfall(self, points: usize) -> Vec<(f32, Vec<f32>)> {
+		(0..WATERFALL_FRAMES)
+			.rev()
+			.map(|i| {
+				let pos = i as f32 / (WATERFALL_FRAMES - 1) as f32;
+				(pos, self.frame(pos, points))
+			})
+			.collect()
+	}
+
+	/// One cycle at the requested position, sampled at phase i / points.
+	pub fn frame(self, position: f32, points: usize) -> Vec<f32> {
+		if self.custom.is_empty() {
+			let mut out = vec![0.0; points];
+			let table = if self.table == CUSTOM_TABLE {
+				0
+			} else {
+				self.table
+			};
+			cadenza_dsp::response::wavetable_frame(table, position, &mut out);
+			return out;
+		}
+		let last = self.custom.len() - 1;
+		let pos = position.clamp(0.0, 1.0) * last as f32;
+		let a = pos as usize;
+		let b = (a + 1).min(last);
+		let mix = pos - a as f32;
+		(0..points)
+			.map(|i| {
+				let x = i as f32 * CYCLE as f32 / points as f32;
+				let j = (x as usize).min(CYCLE - 1);
+				let fraction = x - j as f32;
+				let sample = |frame: usize| {
+					let cycle = &self.custom[frame];
+					let start = cycle[j];
+					start + (cycle[(j + 1) % CYCLE] - start) * fraction
+				};
+				let first = sample(a);
+				first + (sample(b) - first) * mix
+			})
+			.collect()
+	}
+}
+
+/// The waterfall for a built-in table.
+pub fn waterfall(table: usize, points: usize) -> Vec<(f32, Vec<f32>)> {
+	TablePreview::new(table, &[]).waterfall(points)
+}
+
+/// One cycle of a built-in table.
 pub fn frame(table: usize, position: f32, points: usize) -> Vec<f32> {
-	let mut out = vec![0.0; points];
-	cadenza_dsp::response::wavetable_frame(table, position, &mut out);
-	out
+	TablePreview::new(table, &[]).frame(position, points)
 }
 
 /// "Formant · 0.42": the readout under the picture.
@@ -175,9 +300,27 @@ pub fn drag_cents(start: f32, dy: f32, fine: bool) -> f32 {
 
 // --- Filter ---------------------------------------------------------------------------
 
-/// The filter's magnitude at `freq` as the voice applies it.
+/// Fractional automation selects the nearest mode.
+pub fn filter_mode(value: f32) -> usize {
+	value.round().clamp(0.0, (FILTER_MODES.len() - 1) as f32) as usize
+}
+
+/// The original low-pass response.
 pub fn response_db(cutoff: f32, resonance: f32, slope_24: bool, freq: f32) -> f32 {
-	cadenza_dsp::response::poly_synth_filter_response_db(
+	mode_response_db(0, cutoff, resonance, slope_24, freq)
+}
+
+/// The filter's magnitude at `freq` as the voice applies it, including both stages
+/// of the 24 dB/octave mode.
+pub fn mode_response_db(
+	mode: usize,
+	cutoff: f32,
+	resonance: f32,
+	slope_24: bool,
+	freq: f32,
+) -> f32 {
+	cadenza_dsp::response::poly_synth_filter_mode_response_db(
+		mode,
 		cutoff,
 		resonance,
 		slope_24,
@@ -575,6 +718,41 @@ mod tests {
 	}
 
 	#[test]
+	fn all_filter_modes_follow_the_processor_and_reject_the_right_bands() {
+		assert_eq!(filter_mode(-1.0), 0);
+		assert_eq!(filter_mode(0.5), 1);
+		assert_eq!(filter_mode(1.5), 2);
+		assert_eq!(filter_mode(2.5), 3);
+		assert_eq!(filter_mode(3.5), 4);
+		assert_eq!(filter_mode(5.0), 4);
+		for slope in [false, true] {
+			let db = |mode, freq| mode_response_db(mode, 1000.0, 20.0, slope, freq);
+			for freq in [100.0, 1000.0, 10_000.0] {
+				// Old patches use the original low-pass curve.
+				assert_eq!(
+					db(0, freq),
+					cadenza_dsp::response::poly_synth_filter_response_db(
+						1000.0,
+						20.0,
+						slope,
+						DISPLAY_RATE,
+						freq,
+					)
+				);
+			}
+			assert!(db(0, 100.0) > db(0, 10_000.0) + 20.0);
+			assert!(db(1, 10_000.0) > db(1, 100.0) + 20.0);
+			assert!(db(2, 1000.0) > db(2, 100.0) + 10.0);
+			assert!(db(2, 1000.0) > db(2, 10_000.0) + 10.0);
+			for mode in [3, 4] {
+				let response = [250.0, 1000.0, 1500.0, 4000.0].map(|freq| db(mode, freq));
+				assert!(response.iter().all(|v| v.is_finite()));
+				assert!(response.iter().any(|v| (*v - response[0]).abs() > 0.1));
+			}
+		}
+	}
+
+	#[test]
 	fn osc_tuning_drags_and_wave_copy() {
 		assert_eq!(drag_semitones(7.0, -SEMI_PX * 2.0), 9.0, "up = higher");
 		assert_eq!(drag_semitones(20.0, -SEMI_PX * 10.0), 24.0);
@@ -600,7 +778,11 @@ mod tests {
 		assert!((drag_position(0.5, POSITION_PX, true) - 0.4).abs() < 1e-6);
 		assert_eq!(wheel_position(0.5, 3.0), 0.56);
 		assert_eq!(wheel_position(0.01, -2.0), 0.0);
-		assert_eq!(table_index(7.0), 4);
+		assert_eq!(table_index(-1.0), 0);
+		assert_eq!(table_index(7.0), 7);
+		assert_eq!(table_index(14.5), 15);
+		assert_eq!(table_index(16.0), CUSTOM_TABLE);
+		assert_eq!(table_index(17.0), CUSTOM_TABLE);
 		let frames = waterfall(0, 64);
 		assert_eq!(frames.len(), WATERFALL_FRAMES);
 		assert_eq!(frames[0].0, 1.0, "back frame first");
@@ -609,6 +791,153 @@ mod tests {
 		let sine = &frames.last().unwrap().1;
 		assert!((sine[16] - 1.0).abs() < 0.02 && sine[0].abs() < 0.02);
 		assert!(position_tag(2, 0.4).starts_with("Formant"));
+	}
+
+	#[test]
+	fn both_pickers_match_the_dsp_and_show_each_morph() {
+		assert_eq!(
+			&TABLE_NAMES[..CUSTOM_TABLE],
+			&cadenza_dsp::response::WAVETABLE_NAMES
+		);
+		assert_eq!(TABLE_NAMES.len(), 17);
+		assert_eq!(TABLE_NAMES[16], "Custom");
+		for id in TABLE_PARAMS {
+			let p = param(id);
+			assert_eq!((p.min, p.max, p.default), (0.0, 16.0, 0.0));
+		}
+		for (i, name) in TABLE_NAMES[..CUSTOM_TABLE].iter().enumerate() {
+			assert_eq!(table_index(i as f32), i);
+			assert!(position_tag(i, 0.5).starts_with(tr(name)));
+			let front = frame(i, 0.0, 96);
+			let back = frame(i, 1.0, 96);
+			assert!(front.iter().chain(&back).all(|s| s.is_finite()), "{name}");
+			assert_ne!(front, back, "{name} has a visible morph");
+		}
+	}
+
+	#[test]
+	fn custom_preview_interpolates_frames_and_wraps_phase_within_a_cycle() {
+		let mut samples = vec![0.0; CYCLE * 32];
+		for (i, cycle) in samples.as_chunks_mut::<CYCLE>().0.iter_mut().enumerate() {
+			cycle[0] = i as f32 / 32.0;
+			cycle[CYCLE - 1] = -1.0;
+		}
+		let single = TablePreview::new(CUSTOM_TABLE, &samples[..CYCLE]);
+		let first = single.frame(0.0, 2 * CYCLE);
+		assert_eq!(first, single.frame(1.0, 2 * CYCLE));
+		assert_eq!(first.last(), Some(&-0.5));
+		let full = TablePreview::new(CUSTOM_TABLE, &samples);
+		assert_eq!(full.frame(-1.0, 1), [0.0]);
+		assert_eq!(full.frame(0.5, 1), [15.5 / 32.0]);
+		assert_eq!(full.frame(2.0, 1), [31.0 / 32.0]);
+		assert_eq!(full.waterfall(1).first().unwrap().1, [31.0 / 32.0]);
+		// With no valid import the processor uses Basic, never Comb Saw.
+		for invalid in [&[][..], &samples[..CYCLE - 1]] {
+			assert_eq!(
+				TablePreview::new(CUSTOM_TABLE, invalid).frame(0.1, 96),
+				frame(0, 0.1, 96)
+			);
+		}
+	}
+
+	#[test]
+	fn picked_wav_is_one_undoable_edit_and_the_shared_preview_tracks_undo() {
+		use crate::jobs::FileAction;
+		use crate::state::{AppState, selection::DeviceRef};
+		use cadenza_model::{Command, Device, Track, TrackKind};
+
+		let mut state = AppState::headless();
+		let synth = Device::builtin("poly_synth", "Synth");
+		let device = synth.id;
+		let track = Track::new("Keys", TrackKind::Instrument).with_instrument(synth);
+		let r = DeviceRef {
+			track: Some(track.id),
+			device,
+		};
+		assert!(state.apply(Command::AddTrack { track, index: None }));
+		state.commit_param(r.track, r.device, OSC1_TABLE, CUSTOM_TABLE as f32);
+		let action = FileAction::ImportWavetable(r, 1);
+		let before = state.document().history_labels().len();
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("cycles.wav");
+		state.finish_dialog(action, None);
+		state.finish_dialog(action, Some(path.clone()));
+		assert_eq!(
+			state.notices.last().unwrap().level,
+			crate::state::notices::Level::Error
+		);
+		assert_eq!(state.document().history_labels().len(), before);
+
+		let mut wav = hound::WavWriter::create(
+			&path,
+			hound::WavSpec {
+				channels: 1,
+				sample_rate: 48_000,
+				bits_per_sample: 16,
+				sample_format: hound::SampleFormat::Int,
+			},
+		)
+		.unwrap();
+		for sign in [1.0, -1.0] {
+			for i in 0..CYCLE {
+				let phase = std::f32::consts::TAU * i as f32 / CYCLE as f32;
+				wav.write_sample((sign * phase.sin() * 20_000.0) as i16)
+					.unwrap();
+			}
+		}
+		wav.finalize().unwrap();
+		state.finish_dialog(action, Some(path));
+		assert_eq!(state.document().history_labels().len(), before + 1);
+		assert_eq!(
+			state.param_value(r.track, device, OSC2_WAVE),
+			Some(WAVETABLE as f32)
+		);
+		for id in TABLE_PARAMS {
+			assert_eq!(
+				state.param_value(r.track, device, id),
+				Some(CUSTOM_TABLE as f32)
+			);
+		}
+		let mut cache = CustomTableCache::default();
+		let mut render = |s: &AppState, pos| {
+			let encoded = s.device(r).unwrap().state.as_deref();
+			cache.preview(CUSTOM_TABLE, encoded).frame(pos, 4)
+		};
+		let loaded = render(&state, 1.0);
+		assert!(loaded[1] < -0.99);
+		assert!(render(&state, 0.0)[1] > 0.99);
+		assert!(render(&state, 0.5)[1].abs() < 1e-4);
+		state.undo();
+		assert!(state.device(r).unwrap().state.is_none());
+		assert_eq!(render(&state, 1.0), frame(0, 1.0, 4));
+		state.redo();
+		assert_eq!(render(&state, 1.0), loaded);
+	}
+
+	#[test]
+	fn voice_and_pitch_controls_use_the_registered_ranges() {
+		for (id, min, max, initial) in [
+			(UNISON, 1.0, 16.0, 1.0),
+			(UNISON_WIDTH, 0.0, 100.0, 100.0),
+			(PHASE_SPREAD, 0.0, 100.0, 0.0),
+			(DRIFT, 0.0, 100.0, 0.0),
+			(PITCH_ENV, -48.0, 48.0, 0.0),
+			(FILTER_MODE, 0.0, 4.0, 0.0),
+			(MONO, 0.0, 1.0, 0.0),
+			(LEGATO, 0.0, 1.0, 0.0),
+		] {
+			let p = param(id);
+			assert_eq!((p.min, p.max, p.default), (min, max, initial), "{id}");
+		}
+		let voices = KnobSpec::registered(param(UNISON));
+		assert!(voices.integer);
+		for count in 1..=16 {
+			let value = count as f32;
+			assert_eq!(voices.from_pos(voices.to_pos(value)), value);
+		}
+		let decay = KnobSpec::registered(param(PITCH_DECAY));
+		assert_eq!((decay.min, decay.max), (1.0, 5000.0));
+		assert!(decay.log);
 	}
 
 	#[test]

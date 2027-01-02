@@ -55,6 +55,11 @@ pub enum Command {
 		#[serde(default)]
 		device: Option<Device>,
 	},
+	/// Replace the track's arpeggiator, or clear it with null.
+	SetArpeggiator {
+		track: TrackId,
+		settings: Option<crate::Arpeggiator>,
+	},
 	/// Inserts an effect into a channel chain (`track: null` = master) at `index` (default: last).
 	InsertDevice {
 		#[serde(default)]
@@ -413,6 +418,7 @@ impl Command {
 			Self::UpdateTrack { .. } => "update_track",
 			Self::SetChannel { .. } => "set_channel",
 			Self::SetInstrument { .. } => "set_instrument",
+			Self::SetArpeggiator { .. } => "set_arpeggiator",
 			Self::InsertDevice { .. } => "insert_device",
 			Self::RemoveDevice { .. } => "remove_device",
 			Self::MoveDevice { .. } => "move_device",
@@ -491,6 +497,7 @@ impl Command {
 				device: Some(d), ..
 			} => format!("Set instrument '{}'", d.name),
 			Self::SetInstrument { device: None, .. } => "Remove instrument".into(),
+			Self::SetArpeggiator { .. } => "Edit arpeggiator".into(),
 			Self::InsertDevice { track, device, .. } => {
 				format!("Insert '{}' on {}", device.name, channel_name(*track))
 			}

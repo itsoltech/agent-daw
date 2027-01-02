@@ -170,9 +170,23 @@ on that bus can double the dry sound.
 | `low_cut` 20–600 Hz, `width` 0–150% | Clear space for the low line and compare the room in mono and stereo. |
 | `mix` 0–100% | On an insert, compare the blend with the dry input at 0%. Keep a shared return fully wet. |
 
+## Electronic production
+
+Open an [electronic example](../examples/electronic/README.md) and choose a passage to loop. Ask the producer to read the guide and suggest one change. Match levels before comparing it with the original.
+
+| Guide | Exercise | What to listen for |
+|---|---|---|
+| G061 | P130 | Detuning in mono and unison width in stereo |
+| G062 | P131 | Where a gliding lead lands after releasing the upper key |
+| G063 | P132 | Wavetable position compared with oscillator balance |
+| G064 | P133 | The timing of a peak in a drawn LFO |
+| G065 | P134 | A rest moving through successive notes of a held chord |
+| G066 | P135 | How quickly the pad returns after a beat |
+| G067 | P136 | Whether two close kicks each trigger the sidechain |
+
 ## Catalog
 
-The catalog contains 237 entries. Only historical technique entries carry a research round.
+The catalog contains 251 entries. Only historical technique entries carry a research round.
 
 | Kind | IDs | Contents |
 |---|---|---|
@@ -182,11 +196,13 @@ The catalog contains 237 entries. Only historical technique entries carry a rese
 | `guide` | G040–G045 | Verse pacing, vocal space, beat dropouts, replies, hook exits and reference comparison |
 | `guide` | G046–G052 | Native synthesis, drum dynamics, layered instruments and vintage processing |
 | `guide` | G053–G060 | Instrument touch, layered drums and keys, room sound and ensemble timing |
+| `guide` | G061–G067 | Synth voices, wavetable movement, arpeggios and rhythmic gain |
 | `prompt` | P001–P028 | Ten melody briefs, four full arrangements and fourteen individual parts |
 | `prompt` | P101–P108 | Eight producer chat exercises linked to techniques |
 | `prompt` | P109–P114 | Six arrangement exercises linked to G040–G045 |
 | `prompt` | P115–P121 | Seven sound design exercises linked to G046–G052 |
 | `prompt` | P122–P129 | Eight listening exercises linked to G053–G060 |
+| `prompt` | P130–P136 | Seven electronic production exercises linked to G061–G067 |
 | `plugin` | V001–V020 | Listening tests for instrument and effect categories |
 
 For example, P108 sketches a 16-bar song. P102 develops smooth R&B chord changes and P103 focuses on hi-hat dynamics. P104 and P106 request a diagnosis before an edit. Reading an example grants no permission to perform it. The catalog has no generator or plugin installer. Check model support, local devices, licenses and allowed operations before using a suggestion. The Codex editor session only exposes built-in devices.

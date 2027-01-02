@@ -92,6 +92,12 @@ impl LoudnessMeter {
 			self.step_energy += e;
 			self.total_energy += e;
 			self.total_samples += 1;
+			if self.total_samples.is_multiple_of(128) {
+				for section in self.filters.iter_mut().flatten() {
+					crate::clear_residue(&mut section.z1);
+					crate::clear_residue(&mut section.z2);
+				}
+			}
 			self.step_fill += 1;
 			if self.step_fill == self.step_len {
 				self.steps.push(self.step_energy);
@@ -243,6 +249,17 @@ mod tests {
 			m.integrated() > -24.0,
 			"gated: the quiet part is below -10 LU"
 		);
+	}
+
+	#[test]
+	fn weighting_memories_settle_to_zero_after_a_hit() {
+		let mut m = LoudnessMeter::new(48_000);
+		m.push(&[1.0], &[-1.0]);
+		let rest = vec![0.0; 96_000];
+		m.push(&rest, &rest);
+		for section in m.filters.iter().flatten() {
+			assert_eq!([section.z1, section.z2], [0.0; 2]);
+		}
 	}
 
 	#[test]

@@ -1,3 +1,7 @@
+# Electronic music
+
+Open [Skyline, Polar Lights or Afterglow](./electronic/README.md) in Agent DAW 0.8.0 to explore editable drums, bass, leads and automation built with native devices.
+
 # After Hours
 
 Open [After Hours](./after_hours.cdz) directly in the desktop app. The four MIDI tracks

@@ -185,6 +185,13 @@ fn sound_design_questions_pair_editable_controls_with_listening_tests() {
 			"humanize_notes",
 		),
 		("virtual instruments live band", "G060", "P129", "G059"),
+		("poly synth supersaw width", "G061", "P130", "poly_synth"),
+		("poly synth mono legato", "G062", "P131", "poly_synth"),
+		("wavetable morph", "G063", "P132", "osc1_position"),
+		("drawn LFO curve", "G064", "P133", "set_modulators"),
+		("arpeggiator pattern", "G065", "P134", "set_arpeggiator"),
+		("volume shaper beat", "G066", "P135", "volume_shaper"),
+		("volume shaper sidechain", "G067", "P136", "volume_shaper"),
 	] {
 		for (kind, expected) in [
 			(None, guide),
@@ -220,6 +227,14 @@ fn performance_queries_find_guides_by_symptom_or_control_name() {
 		("pocket_bass", "G059", "P128"),
 		("pocket_melody", "G059", "P128"),
 		("stiff mechanical ensemble", "G060", "P129"),
+		("unison_width", "G061", "P130"),
+		("phase_spread", "G061", "P130"),
+		("honey slide last key", "G062", "P131"),
+		("osc1_table", "G063", "P132"),
+		("triplet maw growl", "G064", "P133"),
+		("arpeggio gate rests", "G065", "P134"),
+		("four to the floor pump", "G066", "P135"),
+		("missed double kick triggers", "G067", "P136"),
 	] {
 		let hits = top_three(query, Some(Kind::Guide));
 		assert!(hits.iter().any(|id| id == guide), "{query:?}: {hits:?}");

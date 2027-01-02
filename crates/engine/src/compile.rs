@@ -227,6 +227,23 @@ impl<'a> Compiler<'a> {
 		// Retain the exact verified descriptor used to instantiate the host.
 		// DeviceInfo alone does not carry the plugin's automation capabilities.
 		let (mut processor, plugin) = match &device.kind {
+			DeviceKind::Builtin { id } if id == "poly_synth" => {
+				let mut synth = cadenza_dsp::instruments::poly_synth::PolySynth::new();
+				if let Some(state) = device.state.as_deref() {
+					match crate::wavetable::build(state) {
+						Ok(table) => synth.set_user_table(table),
+						Err(reason) => self.warnings.push(format!(
+							"{owner}: {reason}. Using Basic for the custom wavetable"
+						)),
+					}
+				} else if crate::wavetable::selects_custom(self.project, self.current_track, device)
+				{
+					self.warnings.push(format!(
+						"{owner}: no custom wavetable imported. Using Basic"
+					));
+				}
+				(Box::new(synth) as Box<dyn cadenza_dsp::Processor>, None)
+			}
 			DeviceKind::Builtin { id } => {
 				let Some(processor) = cadenza_dsp::create(id) else {
 					self.warnings.push(format!(
@@ -566,6 +583,9 @@ impl<'a> Compiler<'a> {
 				let events = Vec::with_capacity(event_capacity(&schedule));
 				(
 					Source::Instrument {
+						arpeggiator: track.arpeggiator.as_ref().filter(|a| a.enabled).map(|a| {
+							Box::new(crate::arpeggiator::Player::new(a, events.capacity()))
+						}),
 						device,
 						schedule,
 						events,
@@ -987,7 +1007,7 @@ impl<'a> Compiler<'a> {
 			monitor_release: None,
 			live: Vec::with_capacity(crate::LIVE_EVENT_CAPACITY),
 			preview_frames: 0,
-			held: [0; 2],
+			held: Vec::with_capacity(128),
 			previewed: false,
 			tail_frames: 0,
 			tail_quiet: 0,
@@ -1222,7 +1242,15 @@ fn resolver(nodes: &[Node], master: &Master, tempo: &TempoMap, sample_rate: f64)
 		.collect();
 	for (i, n) in nodes.iter().enumerate() {
 		r.nodes.insert(n.track_id, i);
-		if matches!(n.source, Source::Instrument { .. }) {
+		// Editing a held chord can change the whole sequence, including notes
+		// already sounding. Re-chase the chord on reload in that case.
+		if matches!(
+			n.source,
+			Source::Instrument {
+				arpeggiator: None,
+				..
+			}
+		) {
 			r.instruments.insert(i);
 		}
 		for (k, e) in n.edges.iter().enumerate() {

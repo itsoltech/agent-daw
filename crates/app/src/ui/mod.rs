@@ -5,6 +5,7 @@
 //! methods, so every edit becomes a `Command`.
 
 mod activity;
+mod arpeggiator;
 pub mod arrange;
 pub mod audio_editor;
 pub mod automation;
@@ -573,6 +574,7 @@ impl CadenzaApp {
 		}
 		let state = &mut self.state;
 		dnd::paint_hint(ui.ctx());
+		arpeggiator::show(ui.ctx(), state, locked || state.humanize_open());
 		self.humanize.show(ui.ctx(), state);
 		toasts(ui.ctx(), state);
 		unsaved_prompt(ui.ctx(), state);
@@ -1472,6 +1474,7 @@ fn menu_bar(ui: &mut Ui, state: &mut AppState) {
 			}
 			ui.separator();
 			let sel = state.selection.track;
+			arpeggiator::menu(ui, state, sel);
 			arrange::vocal_tune_button(ui, state, sel);
 			let clip = sel.and_then(|id| state.note_editor_target(id));
 			arrange::edit_notes_button(ui, state, clip);

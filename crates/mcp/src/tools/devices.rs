@@ -536,6 +536,17 @@ pub fn macro_target_code(param: &str) -> Option<usize> {
 /// Built-in modes, switches and selectors exposed by the sound design devices.
 pub fn stepped(device: &str, id: &str) -> bool {
 	match device {
+		"poly_synth" => {
+			matches!(
+				id,
+				"osc1_wave"
+					| "osc2_wave" | "osc1_table"
+					| "osc2_table" | "unison"
+					| "filter_mode" | "filter_slope"
+					| "mono" | "legato"
+			)
+		}
+		"volume_shaper" => matches!(id, "mode" | "sync"),
 		"instrument_rack" if id.starts_with("macro") => id.contains("_target"),
 		"instrument_rack" => id.split_once('_').is_some_and(|(layer, key)| {
 			matches!(key, "key_low" | "key_high" | "shift" | "solo" | "mute")
@@ -685,6 +696,24 @@ mod tests {
 	use super::*;
 
 	#[test]
+	fn electronic_selectors_are_discrete_and_curves_are_continuous() {
+		for p in [
+			"filter_mode",
+			"mono",
+			"legato",
+			"osc1_table",
+			"osc2_table",
+			"unison",
+		] {
+			assert!(stepped("poly_synth", p));
+		}
+		assert!(!stepped("poly_synth", "drift"));
+		assert!(stepped("volume_shaper", "mode"));
+		assert!(stepped("volume_shaper", "sync"));
+		assert!(!stepped("volume_shaper", "p16"));
+	}
+
+	#[test]
 	fn new_guitar_banks_preserve_ungrouped_effect_presets() {
 		for id in ["chorus", "delay", "reverb", "compressor", "saturator"] {
 			let lines = preset_lines(id);
@@ -786,7 +815,10 @@ mod tests {
 			},
 		)
 		.unwrap();
-		assert_eq!(info.wavetables.len(), 5);
+		assert_eq!(
+			info.wavetables.len(),
+			cadenza_dsp::response::WAVETABLE_COUNT
+		);
 		assert!(info.wavetables[2].starts_with("2 Formant"));
 		let ids: Vec<&str> = info.params.iter().map(|p| p.id.as_str()).collect();
 		assert_eq!(ids, ["osc1_position", "osc2_position"]);

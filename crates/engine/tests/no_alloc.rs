@@ -301,14 +301,19 @@ fn graph_process_does_not_allocate() {
 			.with_param("osc1_table", 2.0)
 			.with_param("osc1_position", 0.3)
 			.with_param("osc2_wave", 4.0)
-			.with_param("osc2_table", 4.0)
-			.with_param("unison", 3.0);
+			.with_param("osc2_table", 15.0)
+			.with_param("unison", 16.0);
 		wavetable.modulators = vec![morph];
 		let notes: Vec<(u8, f64, f64)> = (0..16)
 			.map(|i| (48 + (i * 5 % 40) as u8, i as f64 * 0.5, 1.0))
 			.collect();
-		p.tracks
-			.push(instrument_track("Wavetable", wavetable, &notes, 8.0));
+		let mut track = instrument_track("Wavetable", wavetable, &notes, 8.0);
+		track.arpeggiator = Some(Box::default());
+		track
+			.channel
+			.inserts
+			.push(cadenza_model::Device::builtin("volume_shaper", "Pump"));
+		p.tracks.push(track);
 	}
 	let mut graph = compile(&p, 48_000, 1024).unwrap();
 	assert!(graph.warnings().is_empty(), "{:?}", graph.warnings());

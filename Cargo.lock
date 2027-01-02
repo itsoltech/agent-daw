@@ -136,7 +136,7 @@ dependencies = [
 
 [[package]]
 name = "agent-daw"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "anyhow",
  "cadenza-analysis",
@@ -930,6 +930,7 @@ version = "0.3.3"
 name = "cadenza-engine"
 version = "0.3.3"
 dependencies = [
+ "base64 0.22.1",
  "cadenza-analysis",
  "cadenza-audio-io",
  "cadenza-core",

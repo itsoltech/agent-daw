@@ -33,13 +33,15 @@ exposes read tools. A confirmed preset write is a file operation outside Undo.
   `Document`, marks dirty and prunes the selection. All paths (and the agent's tool edits,
   picked up each frame by `sync_session(false)` with `try_lock`, so the UI never waits) end in
   `sync_session`, which refreshes the snapshot when the change key moved and runs that
-  bookkeeping; saves by any owner clear the dirty flag. `state::live::diff(before, after)` decides
-  how the player follows: volume/pan/send levels, device param values and automation lanes go
-  live (`set_live_*`, `set_automation`, MIDI clip/note edits on instrument tracks via
-  `set_track_clips`; sounding notes keep playing, also for undo/redo and shared MCP tools),
-  anything structural schedules a debounced (120 ms) reload. Gesture edits
-  (faders, knobs, send levels, clip moves, automation points) are previewed locally (and heard
-  live) and committed as ONE command on release; value widgets only commit real user edits.
+  bookkeeping. Saves by any owner clear the dirty flag. `state::live::diff` sends volume,
+  pan, send levels, device parameter values and automation lanes through `set_live_*`
+  and `set_automation`. MIDI clip and note edits can use `set_track_clips` while
+  sounding notes continue. Those edits require a graph reload if the instrument
+  track has an enabled arpeggiator or feeds another device's MIDI input.
+  Structural changes, including arpeggiator edits, modulator edits and wavetable
+  imports, schedule a debounced (120 ms) reload. Gestures on faders, knobs, send
+  levels, clips and automation points preview locally and commit one command on
+  release. Value widgets only commit real user edits.
   Mixer/inspector controls show the automated value at the playhead. `state::edits` holds the
   pure gesture -> Command builders (move/resize/duplicate/split clips, left trim
   `trim_start` keeping content in place, rubber band `clips_in`, new tracks/clips, reorder).
@@ -117,6 +119,19 @@ exposes read tools. A confirmed preset write is a file operation outside Undo.
   step) moves a folder with its contents and files the track: right under an open folder =
   into it, else into the folder of the row above. MCP: `set_track_folder`, create_track kind
   folder.
+- **Arpeggiator** (`ui::arpeggiator`). Open `Arpeggiator…` from the instrument track
+  menu or `Arp` from the piano roll. The window follows the chosen track ID.
+  Freezing the track closes the window. A track with no settings opens with a
+  disabled draft. Enable toggles bypass while keeping the pattern. Straight,
+  Offbeat, Cascade and Pulse replace the draft with enabled patterns. Direction,
+  Rate, Octaves, Steps and Swing use the [model settings](cadenza-model.md#track-arpeggiator).
+  Draw Velocity, Gate or Transpose across 1–16 columns. A stroke interpolates skipped
+  columns in either direction. Reset affects only the selected lane. Zero velocity
+  marks a rest. During playback the enabled pattern highlights the current step
+  using `Arpeggiator::position`. A changed gesture commits one `SetArpeggiator`
+  on release. Undo, redo and shared session edits refresh the draft. The
+  `set_arpeggiator` chat card shows the supplied enable switch, rate, octave
+  count and number of steps.
 - Duplicate track (`state::duplicate` pure builder): track menu and mixer strip menu
   "Duplicate track" (Ctrl+Shift+T on the current track), one undo step
   "Duplicate track '<name>'". The copy lands right below the source, in the same folder,
@@ -127,7 +142,7 @@ exposes read tools. A confirmed preset write is a file operation outside Undo.
   copies*, independent of the source's groups (dropping them would make every inactive
   take lane audible, and fail a trimmed linked clip's note-span check). Automation lanes
   addressing the track, its devices or its sends are copied and re-addressed to the matching
-  new ids.
+  new ids. The copy keeps the track's arpeggiator settings, including bypassed patterns.
   Sidechain and MIDI-input sources on copied devices keep pointing at their original tracks
   (unchanged); solo is turned off on the copy; freeze is dropped. Folders are not duplicated
   yet (nested tracks would also need cloning and re-parenting) — the menu item disables
@@ -634,6 +649,17 @@ exposes read tools. A confirmed preset write is a file operation outside Undo.
   the ring sets the selected modulator's depth (200 px = 1), Alt+click on the ring removes it;
   control menu "Modulate with ▸" (toggle per modulator, New LFO / New envelope). One
   `SetModulators` per gesture; depth drags preview only the ring (heard after release).
+  Draw opens a copy of the current waveform. Opening or dismissing the popup leaves
+  the document unchanged. Reset writes a flat zero curve. The MOD card shows a
+  thumbnail for a custom cycle. `state::modulation::curve_points` samples the
+  selected LFO shape at 17 positions to seed a [custom cycle](cadenza-model.md#drawn-lfo).
+  The final point samples immediately before the wrap. An existing drawing keeps
+  its exact integer levels.
+  `CurveStroke` interpolates skipped columns in both directions. The editor keeps
+  the preview local and commits the changed shape with its existing targets on
+  release. Escape or focus loss discards a stroke in progress. `Ring::new`
+  uses the drawn minimum and maximum. `extent` accounts for signed depth,
+  including curves entirely above or below zero.
   The plugin inspector also exposes modulation for continuous, writable, automatable
   parameters. Assignments use the scanned descriptor and preserve an explicit base value.
 - Device kit (redesign D0, `ui::device_kit` + pure `state::device`: `parse_value` with units/
@@ -742,7 +768,48 @@ exposes read tools. A confirmed preset write is a file operation outside Undo.
   Reverb (`ui::devices::reverb` + pure `state::reverb_editor`): a custom time/dB tail picture (early reflections, lows/highs decay curves, highs fall faster with damping) with 3 hand-drawn draggable nodes (pre-delay/decay ⇔, damping ⇕; wheel over the tail = decay, double-click resets), a Space box (corner drag = size, right edge = width, wheel = size), a `FreqDisplay` low-cut strip and a wet-output `level_meter`; compact in the inspector. "❄ Freeze" (`param_glyph_toggle`, the stored `freeze` param) in the footer / compact row; frozen = tinted tail + "Frozen · tail held" badge. Duck / Duck rel. knobs (coral), a duck GR bar beside the wet meter (probe reading) + the shared key picker (`compressor::key_picker_with`) in the footer.
   Delay (`ui::devices::delay` + pure `state::delay_editor`): echo taps on a real time axis (`n * echo_ms`, `response::delay_time_seconds` shared with the processor) with a true beat/ms grid, alternating L/R when ping-pong is on, darker per repeat from the feedback filter; the first echo's drag snaps to `Sync` (`TimeChange::Sync`/`Free`), `Sync | Free` + the 12-step note `grid_selector`, `⇄ Ping-pong`, a `FreqDisplay` feedback-filter strip (two x-only nodes); S/P keys toggle sync/ping-pong while focused; compact in the inspector. Taps 2-4 (`DelValues::extra_taps`): bars at their times with faint feedback repeats and a handle (drag ⇔ = shared spread, ⇕ = level, wheel = pan, double-click resets; one step "Delay tap"), `Taps 1|2|3|4` row. A column of S knobs (`delay_editor::knobs`: time or sync, feedback = how long the echoes decay, low / high cut, taps, spread, then each extra tap's level and pan; + Mix in the compact form, the dock has it in the header) gives every param the control menu (automate, MIDI learn, Ask AI, reset) at every dock width (scrolls when tall); the compact height follows the knob count (`compact_knob_count`).
   Chorus / Saturator / Gain (`ui::devices::{chorus,saturator,gain}` + pure `state::{chorus,saturator,gain}_editor`; shared `ui::devices::{commit_changes, KnobDef, knob_grid, compact_scroll, footer}`, kit `Knob::wheel_step` for 0.5 dB wheels): chorus = both voices' LFO delay scrolling at the real rate (UI phase, repaints only while visible and playing/audio passes, else frozen + 50 % dim; drag ⇕ depth ⇔ rate = one step) + width fan; saturator = mode cards (keys 1/2/3), `saturator_shape` curve scaled to fit (drag ⇕ drive in 0.5 dB, double-click 0, 150 ms morph), test-sine or probe before/after scope, harmonics by DFT of the curve; gain = goniometer of the probe output (⇔ pan ⇕ width, M mono), correlation meter, XL gain, Ø toggles, 900 px centred; compact forms in the inspector.
-  Poly Synth (`ui::devices::poly_synth` + pure `state::poly_synth_editor`): OSC (5 wave cards incl. Wavetable: per wavetable osc a panel with table picker, waterfall of frames (current violet, modulation extent/live frame teal; drag ⇕ / wheel = position, Shift fine, double-click resets, a MOD handle dropped on it targets position) + Position knob; one-row docks put the panels in a column right of the cards, wrapped/stacked/compact under them; right-click copy to the other osc; semi/cents readouts dragged ⇕; unison 1-4) → FILTER (`FreqDisplay` with `poly_synth_filter_response_db`, node ⇔ cutoff ⇕ resonance = one Batch, wheel env amount, dashed env peak) → AMP/FILTER ENVELOPE (kit `adsr`, D = one Batch; A / D / S / R `ParamKnob`s under each picture (`stage_knobs`, one row or 2 × 2) for the control menu, the value at the playhead and the modulation ring, also in the compact form) → OUTPUT (300-point `scope_window` of the probe, flat when idle, held notes); on-screen keyboard via `preview_note_on/off`, A-K/Z-X only while the editor has focus (`SynthKeys`, released on key up/focus loss/close); wraps into two rows below 1000 px, stacks below 560; compact in the inspector.
+
+  [Volume Shaper](cadenza-dsp.md#volume-shaper) (`ui::devices::volume_shaper`)
+  shares one editor between the dock, floating window and compact inspector.
+  Dragging previews the gain points live, fills skipped columns and commits only
+  touched points in one undo step. Each point has its own right-click control
+  menu for automation, MIDI learn, reset and paste. Reset curve restores the 17
+  point defaults and leaves timing, shape, depth and routing alone. Both traces
+  use `curve_gain`. The editable trace uses full depth. Below full depth a
+  second trace shows the resulting gain before smoothing. The device probe
+  supplies playhead phase and measured gain reduction. Beat offers the 12
+  musical divisions of the delay grid, with Free omitted.
+  Sidechain shows Time, Threshold, Hold, key level, trigger count and a cycle-safe
+  pre/post-fader key picker. Switching to Beat or disconnecting the key clears
+  Listen. Shape, Depth and Smooth remain available in both modes.
+
+  [Poly Synth](cadenza-dsp.md#poly-synth) (`ui::devices::poly_synth` and
+  `state::poly_synth_editor`) offers five wave cards per oscillator. Wavetable
+  opens the table picker, a waterfall with the current frame and modulation
+  extent, and a Position knob. Drag vertically or scroll to morph, hold Shift for
+  fine control, double-click to reset or drop a MOD handle to target Position.
+  The wave card menu copies the selected wave to the other oscillator. The
+  picker offers 16 built-in tables, the shared Custom slot and `Import WAV…`.
+  On file selection `import_wavetable` resolves the original device and
+  oscillator again. A successful [import](cadenza-engine.md#electronic-production-tools)
+  takes one undo step. `SynthView` caches decoded cycles by the embedded state,
+  so undo refreshes both oscillators. `TablePreview` draws the imported cycles
+  and falls back to Basic when Custom is empty.
+
+  Drag the semitone and cents readouts vertically to tune oscillator 2. Voice
+  controls include 1–16 unison copies, detune, width, phase spread, Drift, pitch
+  envelope and decay, Mono and Legato. The Filter Mode menu offers LP, HP, BP,
+  Formant and Comb. The graph uses `poly_synth_filter_mode_response_db` for the
+  selected mode and slope. Dragging the filter node commits cutoff and resonance
+  together. The wheel sets envelope amount and a dashed trace marks the envelope
+  peak. Amp and filter envelopes have editable ADSR pictures and separate stage
+  knobs (`stage_knobs`) with control menus, modulation rings and playhead values.
+  Output shows a 300-point probe scope and held notes. The dock keyboard uses
+  `preview_note_on/off`. A–K and Z/X work only with editor focus and held notes
+  release on focus loss or close. A single row needs 1000 px plus the optional
+  wavetable column. Narrower docks wrap and those under 560 px stack vertically.
+  The inspector has a compact layout.
+
   Electric Piano (`ui::devices::electric_piano` + pure `state::electric_piano_editor`): tone bars of a held C4 (`partials`: brightness tilts, bell lifts 7-9 pale) over a Mellow ↔ Bright slider bound to brightness, face card (L/XL Brightness/Bell/Decay, S Velocity/Release/Gain), tremolo picture (one note over 3 s from the DSP's envelope, L up / R down × the auto-pan, LFO lines); the keyboard (`ui::devices::keyboard`: `SynthKeys`, `keyboard_row`) is shared with the Poly Synth; compact in the inspector.
   Drum Machine (`ui::devices::drum_machine` + pure `state::drum_machine_editor`): 7 voice strips in `BAND_COLORS` (pad click = audition via `preview_note_on/off` + select, Ctrl/Cmd-click selects only, double-click resets the voice; envelope from the voice's params, 2 summaries, level bar drag ⇔ / wheel = one step), selected voice (kick waveform with its real pitch sweep, dashed amp envelope, L knobs), KIT tone/gain, ← → voices; strips flash 150 ms on the DSP trigger counters (`Flashes` over `probe_for(device).readings()`); <1100 px two rows, <700 px compact; compact in the inspector.
 - Tests: state unit tests, `tests/ui.rs` drives the whole window headless with `egui_kittest`;

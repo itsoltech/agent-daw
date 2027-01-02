@@ -110,6 +110,12 @@ Poniższy przykład tworzy nowy projekt bez dodatkowych wtyczek. Nuty zapisano j
 
 `master --dry-run` mierzy proponowane ustawienia na kopii. Pomiń `--dry-run`, żeby zastosować wynik spełniający zadany poziom głośności i pułap true peak. W przykładzie eksport zachowuje oryginalny miks. Przy eksporcie końcowym korzystaj z `render` i `export stems` w CLI lub MCP. Natywne okno ma własny mechanizm eksportu Cadenzy, który może pominąć niedostępną wtyczkę.
 
+## Produkcja elektroniczna
+
+Wybierz [Skyline](examples/electronic/skyline.cdz) (128 BPM), [Polar Lights](examples/electronic/polar_lights.cdz) (90 BPM) lub [Afterglow](examples/electronic/afterglow.cdz) (126 BPM). Otwórz projekt w edytorze 0.8.0. Wszystkie partie, efekty i automatyka są edytowalne. Utwory korzystają wyłącznie z wbudowanych urządzeń.
+
+W **F6 → Devices** wybierz **Poly Synth**. Zacznij od jednego z 250 presetów, ustaw szerokość unison i narysuj przebieg LFO. Na ścieżce z akordami wybierz **F7 → Arp → Cascade**. Dodaj **Volume Shaper**, żeby obniżyć głośność na początku każdego uderzenia albo sterować nią ze ścieżki stopy. [Przewodnik po produkcji elektronicznej](docs/electronic.md) opisuje też import własnych tablic fal WAV i pracę z agentem w F10.
+
 ## Instrumenty akustyczne i gitary
 
 Wbudowany sampler oferuje [34 brzmienia akustyczne i sześć gitarowych](docs/mixer.md#instrumenty-akustyczne). W `assets/samples` znajdziesz 838 nagrań instrumentów w formacie FLAC (około 75 MB) oraz 256 próbek zestawów perkusyjnych. Brzmienia i efekty działają offline.

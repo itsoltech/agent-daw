@@ -270,8 +270,8 @@ mod tests {
 		}
 		for (kind, total) in [
 			(Kind::Technique, 100),
-			(Kind::Prompt, 57),
-			(Kind::Guide, 60),
+			(Kind::Prompt, 64),
+			(Kind::Guide, 67),
 			(Kind::Plugin, 20),
 		] {
 			let page = search(SearchArgs {

@@ -73,6 +73,7 @@ pub(super) fn action(name: &str) -> &'static str {
 		"capture_plugin_state" => tr("Capture plugin settings"),
 		"set_sidechain" => tr("Set sidechain input"),
 		"set_midi_input" => tr("Set MIDI input"),
+		"set_arpeggiator" => tr("Arpeggiator"),
 		"set_modulators" => tr("Set modulation"),
 		"set_output_routes" => tr("Route instrument outputs"),
 		"insert_device" => tr("Add effect"),

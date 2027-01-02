@@ -37,6 +37,8 @@ pub async fn run(ctx: &mut Context, args: &[String]) -> Result<Value> {
             notes(ctx, action, &Args::parse(rest, &["--all"])?)
         }
         ("midi", "cc") => controller(ctx, &Args::parse(tail, &["--merge"])?),
+        ("midi", "arp") => arpeggiator(ctx, &Args::parse(tail, &["--off", "--on", "--clear"])?),
+        ("midi", "wavetable") => wavetable(ctx, &Args::parse(tail, &[])?),
         ("midi", "import") => import_midi(
             ctx,
             &Args::parse(tail, &["--split-by-channel", "--notes-only"])?,
@@ -49,6 +51,117 @@ pub async fn run(ctx: &mut Context, args: &[String]) -> Result<Value> {
         }
         _ => bail!("unknown command {group} {op}"),
     }
+}
+
+fn wavetable(ctx: &mut Context, a: &Args) -> Result<Value> {
+    a.check(2, &["--osc"])?;
+    let track = ctx.refs.track(a.pos(0)?)?;
+    let path = Path::new(a.pos(1)?);
+    require_file(path)?;
+    let osc: usize = number(a.get("--osc").unwrap_or("1"), "--osc")?;
+    ensure!((1..=2).contains(&osc), "--osc must be 1 or 2");
+    let device = ctx
+        .project()
+        .track(track)
+        .and_then(|t| t.instrument.as_ref())
+        .context("select a track with Poly Synth")?;
+    let cmd = cadenza_engine::wavetable::import(device, Some(track), osc - 1, path)
+        .map_err(anyhow::Error::msg)?;
+    execute(ctx, cmd)?;
+    Ok(json!({"track":a.pos(0)?, "osc":osc, "table":"Custom", "embedded":true}))
+}
+
+fn arpeggiator(ctx: &mut Context, a: &Args) -> Result<Value> {
+    const EDIT: [&str; 5] = ["--mode", "--rate", "--octaves", "--swing", "--steps"];
+    a.check(
+        1,
+        &[
+            "--off",
+            "--on",
+            "--clear",
+            "--mode",
+            "--rate",
+            "--octaves",
+            "--swing",
+            "--steps",
+        ],
+    )?;
+    let name = a.pos(0)?;
+    let track = ctx.refs.track(name)?;
+    let t = ctx.project().track(track).context("track not found")?;
+    ensure!(
+        t.kind == cadenza_model::TrackKind::Instrument,
+        "arpeggiator needs an instrument track"
+    );
+    let mut settings = t.arpeggiator.as_deref().cloned();
+    let editing = EDIT.iter().any(|k| a.has(k));
+    let switches = ["--off", "--on", "--clear"]
+        .iter()
+        .filter(|k| a.has(k))
+        .count();
+    ensure!(
+        switches <= 1 && !(a.has("--clear") && editing),
+        "use --clear alone, or select either --on or --off"
+    );
+    if switches > 0 || editing {
+        if a.has("--clear") {
+            settings = None;
+        } else {
+            let arp = settings.get_or_insert_default();
+            if switches > 0 {
+                arp.enabled = a.has("--on");
+            }
+            if let Some(mode) = a.get("--mode") {
+                arp.mode = serde_json::from_value(json!(mode))?;
+            }
+            for (key, field) in [
+                ("--rate", &mut arp.rate),
+                ("--octaves", &mut arp.octaves),
+                ("--swing", &mut arp.swing),
+            ] {
+                if let Some(v) = a.get(key) {
+                    *field = number(v, key)?;
+                }
+            }
+            if let Some(pattern) = a.get("--steps") {
+                arp.steps = pattern
+                    .split(',')
+                    .map(|s| {
+                        let mut fields = s.split(':');
+                        let mut step = cadenza_model::ArpStep {
+                            velocity: number(fields.next().unwrap_or_default(), "velocity")?,
+                            ..Default::default()
+                        };
+                        if let Some(gate) = fields.next() {
+                            step.gate = number(gate, "gate")?;
+                        }
+                        if let Some(pitch) = fields.next() {
+                            step.transpose = number(pitch, "transpose")?;
+                        }
+                        ensure!(
+                            fields.next().is_none(),
+                            "expected velocity[:gate[:transpose]]"
+                        );
+                        Ok(step)
+                    })
+                    .collect::<Result<_>>()?;
+            }
+        }
+        if settings.as_ref() != t.arpeggiator.as_deref() {
+            execute(
+                ctx,
+                Command::SetArpeggiator {
+                    track,
+                    settings: settings.clone(),
+                },
+            )?;
+        }
+    }
+    let text = settings.as_ref().map_or_else(
+        || format!("{name} arp off"),
+        |s| format!("{name} arp {}", json!(s)),
+    );
+    Ok(json!({"text": text,"track":name,"arpeggiator": settings}))
 }
 
 fn required<'a>(args: &'a Args, flag: &str) -> Result<&'a str> {
@@ -1516,6 +1629,25 @@ mod tests {
         ctx.project().validate()?;
         ctx.refresh();
         Ok(result)
+    }
+
+    #[tokio::test]
+    async fn arp_keeps_pattern_when_bypassed_and_validates_edits() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut ctx = session(dir.path());
+        let a = cmd(
+            &mut ctx,
+            "midi arp @t1 --mode up_down --rate 6 --steps 120:60:12,0,85",
+        )
+        .await?;
+        assert_eq!(a["arpeggiator"]["steps"][0]["transpose"], 12);
+        assert_eq!(a["arpeggiator"]["steps"][1]["velocity"], 0);
+        assert!(cmd(&mut ctx, "midi arp @t1 --rate 7").await.is_err());
+        let b = cmd(&mut ctx, "midi arp @t1 --off").await?;
+        assert_eq!(b["arpeggiator"]["enabled"], false);
+        assert_eq!(cmd(&mut ctx, "midi arp @t1 --on").await?, a);
+        assert!(cmd(&mut ctx, "midi arp @t1 --clear").await?["arpeggiator"].is_null());
+        Ok(())
     }
 
     #[tokio::test]

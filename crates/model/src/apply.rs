@@ -246,6 +246,20 @@ fn apply_one(
 			}])
 		}
 
+		Command::SetArpeggiator { track, settings } => {
+			let t = project
+				.track_mut(*track)
+				.ok_or(ModelError::TrackNotFound(*track))?;
+			if let Some(arp) = settings {
+				arp.validate(t)?;
+			}
+			let old = std::mem::replace(&mut t.arpeggiator, settings.clone().map(Box::new));
+			Ok(vec![Command::SetArpeggiator {
+				track: *track,
+				settings: old.map(|a| *a),
+			}])
+		}
+
 		Command::SetInstrument { track, device } => {
 			let t = project
 				.track(*track)

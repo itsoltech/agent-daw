@@ -911,6 +911,9 @@ pub(crate) fn track(project: &Project, track: &Track) -> Result<(), ModelError> 
 		));
 	}
 	track_input(track.id, track.kind, track.input.as_ref())?;
+	if let Some(arp) = &track.arpeggiator {
+		arp.validate(track)?;
+	}
 	if let Some(c) = &track.color {
 		color(c)?;
 	}

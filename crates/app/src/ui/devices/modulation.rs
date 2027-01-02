@@ -7,12 +7,13 @@
 use cadenza_core::{DeviceId, ModulatorId};
 use cadenza_dsp::{DeviceInfo, ParamInfo};
 use cadenza_model::modulation::{
-	ATTACK_MS_RANGE, GAIN_DB_RANGE, MAX_MODULATORS, RATE_HZ_RANGE, RELEASE_MS_RANGE, SYNC_STEPS,
+	ATTACK_MS_RANGE, GAIN_DB_RANGE, LFO_POINTS, MAX_MODULATORS, RATE_HZ_RANGE, RELEASE_MS_RANGE,
+	SYNC_STEPS,
 };
 use cadenza_model::{Command, Device, EnvelopeSource, LfoShape, ModulatorKind, Retrigger};
 use egui::{
-	Align2, CornerRadius, Id, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui,
-	UiBuilder, pos2, vec2,
+	Align2, CornerRadius, Id, PointerButton, Pos2, Rect, Response, Sense, Shape, Stroke,
+	StrokeKind, Ui, UiBuilder, pos2, vec2,
 };
 
 use crate::i18n::{mark, tr, tr_str, trf};
@@ -106,11 +107,11 @@ pub fn knob_ring(
 	if let Some((index, _, depth)) = drag {
 		match rings.iter_mut().find(|x| x.modulator == index) {
 			Some(x) => x.depth = depth,
-			None => rings.push(m::Ring {
-				modulator: index,
-				depth,
-				bipolar: device.modulators.get(index).is_some_and(|x| x.is_lfo()),
-			}),
+			None => {
+				if let Some(source) = device.modulators.get(index) {
+					rings.push(m::Ring::new(index, source, depth));
+				}
+			}
 		}
 	}
 	let hot = egui::DragAndDrop::payload::<ModDrag>(ctx).is_some_and(|p| p.device == r.device)
@@ -403,7 +404,8 @@ fn card(
 	);
 	cui.set_clip_rect(rect.intersect(ui.clip_rect()));
 	cui.spacing_mut().item_spacing = vec2(6.0, 3.0);
-	// Top line: handle, live value, targets, remove.
+	// Top line: handle, live value, curve editor, remove.
+	let mut drawn = None;
 	cui.horizontal(|ui| {
 		let handle = ui
 			.dnd_drag_source(
@@ -432,6 +434,9 @@ fn card(
 			{
 				state.apply(cmd);
 			}
+			if let ModulatorKind::Lfo { shape, .. } = modulator.kind {
+				drawn = draw_button(ui, modulator.id, shape, &label(device, index));
+			}
 		});
 	});
 	let set_kind = |state: &mut AppState, kind: ModulatorKind| {
@@ -448,6 +453,13 @@ fn card(
 			phase,
 			retrigger,
 		} => {
+			if let Some(curve) = drawn {
+				let mut k = modulator.kind.clone();
+				if let ModulatorKind::Lfo { shape, .. } = &mut k {
+					*shape = curve;
+				}
+				set_kind(state, k);
+			}
 			cui.horizontal(|ui| {
 				ui.vertical(|ui| {
 					ui.horizontal(|ui| {
@@ -738,7 +750,178 @@ fn shape_button(ui: &mut Ui, shape: LfoShape, on: bool) -> Response {
 		LfoShape::Saw => mark("Saw"),
 		LfoShape::Square => mark("Square"),
 		LfoShape::Random => mark("Random"),
+		LfoShape::Drawn(_) => mark("Custom"),
 	}))
+}
+
+/// Open the pencil on a copy of the current waveform. Opening or dismissing
+/// the popup alone leaves the original named shape and the undo stack intact.
+fn draw_button(ui: &mut Ui, id: ModulatorId, shape: LfoShape, name: &str) -> Option<LfoShape> {
+	let drawn = matches!(shape, LfoShape::Drawn(_));
+	let button = ui.add(egui::Button::new(tr("Draw")).small().selected(drawn));
+	if let LfoShape::Drawn(points) = shape {
+		let (rect, _) = ui.allocate_exact_size(vec2(38.0, 14.0), Sense::hover());
+		ui.painter().add(Shape::line(
+			curve_path(rect, &points),
+			Stroke::new(1.3, theme::MOD),
+		));
+	}
+	// The small button grows on hover. Anchor on its center at a fixed
+	// height so the plot does not move when the pointer leaves the button.
+	let anchor = Rect::from_center_size(button.rect.center(), vec2(button.rect.width(), 20.0));
+	egui::Popup::from_toggle_button_response(&button)
+		.anchor(anchor)
+		.id(button.id.with(id))
+		.width(340.0)
+		.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+		.show(|ui| curve_editor(ui, shape, name))
+		.and_then(|out| out.inner)
+}
+
+fn curve_path(plot: Rect, points: &[i8; LFO_POINTS]) -> Vec<Pos2> {
+	points
+		.iter()
+		.enumerate()
+		.map(|(i, &v)| {
+			pos2(
+				plot.left() + i as f32 * plot.width() / (LFO_POINTS - 1) as f32,
+				plot.center().y - f32::from(v) * 0.005 * plot.height(),
+			)
+		})
+		.collect()
+}
+
+fn curve_editor(ui: &mut Ui, shape: LfoShape, name: &str) -> Option<LfoShape> {
+	ui.set_width(324.0);
+	let mut result = None;
+	ui.horizontal(|ui| {
+		ui.label(
+			egui::RichText::new(format!("{name} · {}", tr("Draw")))
+				.font(theme::semibold(12.0))
+				.color(theme::MOD_TEXT),
+		);
+		ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+			if ui.small_button(tr("Reset")).clicked() {
+				result = Some(LfoShape::Drawn([0; LFO_POINTS]));
+			}
+		});
+	});
+
+	let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), 154.0), Sense::hover());
+	let plot = Rect::from_min_max(area.min + vec2(41.0, 10.0), area.max - vec2(10.0, 21.0));
+	let id = ui.make_persistent_id("lfo-curve");
+	let response = ui
+		.interact(plot.expand(6.0), id, Sense::click_and_drag())
+		.on_hover_cursor(egui::CursorIcon::Crosshair);
+	response
+		.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, tr("Waveform")));
+	let mut stroke = ui.data_mut(|d| d.remove_temp::<m::CurveStroke>(id));
+	let (down, pos, origin, cancel) = ui.input(|i| {
+		(
+			i.pointer.primary_down(),
+			i.pointer.interact_pos(),
+			i.pointer.press_origin(),
+			!i.focused || i.key_pressed(egui::Key::Escape),
+		)
+	});
+	let edit = response.clicked()
+		|| response.dragged_by(PointerButton::Primary)
+		|| response.drag_stopped_by(PointerButton::Primary)
+		|| (response.is_pointer_button_down_on() && down);
+	if cancel || !edit {
+		stroke = None;
+	} else if let Some(pos) = pos {
+		let put = |draft: &mut m::CurveStroke, p: Pos2| {
+			draft.paint(
+				(p.x - plot.left()) / plot.width(),
+				(plot.center().y - p.y) * 2.0 / plot.height(),
+			);
+		};
+		let draft = stroke.get_or_insert_with(|| {
+			let mut initial = m::CurveStroke::new(shape);
+			if let Some(origin) = origin {
+				put(&mut initial, origin);
+			}
+			initial
+		});
+		put(draft, pos);
+	}
+	if let Some(draft) = stroke {
+		if down {
+			ui.data_mut(|d| d.insert_temp(id, draft));
+		} else {
+			result = Some(LfoShape::Drawn(draft.points));
+		}
+	}
+
+	let points = stroke.map_or_else(|| m::curve_points(result.unwrap_or(shape)), |s| s.points);
+	let path = curve_path(plot, &points);
+	let p = ui.painter_at(area);
+	crate::ui::device_kit::paint_display(&p, area);
+	let hot = pos.filter(|_| response.hovered() || edit).map(|p| {
+		(((p.x - plot.left()) / plot.width()).clamp(0.0, 1.0) * (LFO_POINTS - 1) as f32).round()
+			as usize
+	});
+	for (i, point) in path.iter().enumerate() {
+		let major = i % 4 == 0;
+		let color = if hot == Some(i) {
+			theme::MOD_SOFT
+		} else if major {
+			theme::BORDER
+		} else {
+			crate::ui::device_kit::GRID_MAJOR
+		};
+		p.vline(point.x, plot.y_range(), Stroke::new(1.0, color));
+		if major {
+			p.text(
+				pos2(point.x, plot.bottom() + 11.0),
+				Align2::CENTER_CENTER,
+				["0", "1/4", "1/2", "3/4", "1"][i / 4],
+				theme::mono(10.0),
+				theme::TEXT_DIM,
+			);
+		}
+	}
+	for (y, label) in [
+		(plot.top(), "+100%"),
+		(plot.center().y, "0"),
+		(plot.bottom(), "-100%"),
+	] {
+		p.hline(
+			plot.x_range(),
+			y,
+			Stroke::new(
+				1.0,
+				if label == "0" {
+					theme::TEXT_FAINT
+				} else {
+					theme::BORDER
+				},
+			),
+		);
+		p.text(
+			pos2(plot.left() - 6.0, y),
+			Align2::RIGHT_CENTER,
+			label,
+			theme::mono(10.0),
+			theme::TEXT_DIM,
+		);
+	}
+	p.add(Shape::line(path.clone(), Stroke::new(1.8, theme::MOD)));
+	for (i, &point) in path.iter().enumerate() {
+		if hot == Some(i) {
+			p.circle_filled(point, 4.0, theme::MOD_TEXT);
+			crate::ui::device_kit::floating_value(
+				ui.ctx(),
+				id,
+				Rect::from_center_size(point, vec2(8.0, 8.0)),
+				&format!("{:+}%", points[i]),
+			);
+		} else {
+			p.circle(point, 2.3, theme::DISPLAY_BG, Stroke::new(1.3, theme::MOD));
+		}
+	}
+	result
 }
 
 /// A small knob for a modulator setting; returns the committed value.
@@ -833,5 +1016,60 @@ pub fn eq_overlay(
 	}
 	if values.is_some() {
 		ui.ctx().request_repaint();
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use egui::{Context, Event, Modifiers, RawInput};
+
+	fn button(pos: Pos2, pressed: bool) -> Event {
+		Event::PointerButton {
+			pos,
+			button: PointerButton::Primary,
+			pressed,
+			modifiers: Modifiers::NONE,
+		}
+	}
+
+	#[test]
+	fn drawn_lfo_returns_one_edit_only_on_release() {
+		let ctx = Context::default();
+		theme::apply(&ctx);
+		let frame = |events| {
+			let mut plot = Rect::NOTHING;
+			let mut edits = Vec::new();
+			let _ = ctx.run_ui(
+				RawInput {
+					events,
+					..RawInput::default()
+				},
+				|ui| {
+					let id = ui.make_persistent_id("lfo-curve");
+					if let Some(edit) = curve_editor(ui, LfoShape::Sine, "LFO 1") {
+						edits.push(edit);
+					}
+					plot = ui.ctx().read_response(id).unwrap().rect;
+				},
+			);
+			(plot, edits)
+		};
+		let (plot, edits) = frame(vec![]);
+		assert!(edits.is_empty());
+		let from = plot.left_top() + vec2(2.0, 2.0);
+		let to = plot.right_bottom() - vec2(2.0, 2.0);
+		assert!(
+			frame(vec![Event::PointerMoved(from), button(from, true)])
+				.1
+				.is_empty()
+		);
+		assert!(frame(vec![Event::PointerMoved(to)]).1.is_empty());
+		let (_, edits) = frame(vec![button(to, false)]);
+		let [LfoShape::Drawn(points)] = edits.as_slice() else {
+			panic!("expected one curve, got {edits:?}");
+		};
+		assert_eq!((points[0], points[8], points[16]), (100, 0, -100));
+		assert!(frame(vec![]).1.is_empty());
 	}
 }

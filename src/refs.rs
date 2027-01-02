@@ -367,6 +367,11 @@ impl View<'_> {
             )
             .unwrap();
             compact_channel(&mut text, refs, &t.channel, t.instrument.as_ref());
+            if let Some(arp) = &t.arpeggiator
+                && arp.enabled
+            {
+                write!(text, " arp={}/beat", arp.rate).unwrap();
+            }
             if !t.clips.is_empty() {
                 write!(text, " clips={}", t.clips.len()).unwrap();
             }
@@ -511,6 +516,9 @@ impl View<'_> {
         self.refs.add_track_fields(&mut out, track);
         out["armed"] = json!(self.project.armed.contains(&track.id));
         out["clip_count"] = json!(track.clips.len());
+        if let Some(arp) = &track.arpeggiator {
+            out["arpeggiator"] = json!(arp);
+        }
         if let Some(page) = clips {
             out["clips"] = Value::Array(
                 page.slice(&track.clips)

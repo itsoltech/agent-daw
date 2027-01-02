@@ -60,10 +60,28 @@ Krótkie identyfikatory katalogowe pobieraj w aktywnej sesji.
 
 Wbudowane instrumenty to `poly_synth`, `hybrid_synth`, `instrument_rack`,
 `drum_designer`, `drum_machine`, `electric_piano`, `sampler` i `drum_sampler`.
-Efekty to `gain`, `eq`, `compressor`, `limiter`, `vintage`,
+Efekty to `gain`, `eq`, `compressor`, `volume_shaper`, `limiter`, `vintage`,
 `reverb`, `studio_room`, `delay`, `chorus`, `saturator`, `pitch_correct`, `transient_shaper`,
 `rate_reducer`, `amp_cab`, `multiband_saturator`, `resonant_saturator`, `guitar_amp` i `wah`. Dodaj przed nazwą
 `builtin:`. Lista fabrycznych ustawień jest dostępna przez `inspect --presets`.
+
+## Poly Synth i arpeggiator
+
+W **F6 → Devices → Instruments** wybierz **Poly Synth**. Menu **Preset**
+zawiera 250 brzmień w 12 kategoriach. W **Bass** spróbuj **Anchor Sub**,
+w **Lead** wybierz **Skyline Supersaw**, a w **Pad** posłuchaj **Horizon Pad**.
+Wczytanie brzmienia przywraca również jego modulatory.
+
+W edytorze MIDI (**F7**) przycisk **Arp** otwiera arpeggiator całej ścieżki.
+Zaznacz **Enable** albo wybierz gotowy wzór, np. **Cascade**. W klipie
+pozostaje akord. Do instrumentu trafiają kolejne dźwięki z tego akordu.
+Kategoria brzmień **Arp** pozwala dobrać barwę do takiej partii.
+
+W [ćwiczeniu z muzyki elektronicznej](electronic.md) znajdziesz ustawienia
+oscylatorów, pięciu trybów filtra i obwiedni. Dowiesz się też, jak
+[wczytać własną tablicę z WAV](electronic.md#własna-tablica-z-wav),
+[narysować LFO](electronic.md#rysowane-lfo)
+i [zapisać arpeggio do WAV](electronic.md#resampling-i-eksport).
 
 ## Instrumenty akustyczne
 
@@ -384,6 +402,41 @@ binarnym wtyczki, pole ma wartość `null`. `fx reset` usuwa jawne ustawienie.
   `10^(dB/20)`. Dla `Output gain` w LSP Delay Compensator Stereo ustawienie
   `-6.0206dB` daje około `0.5`. Odczyt JSON zawiera również `value_db`.
   Przy nieznanej jednostce interfejs pokazuje `plain` i odrzuca przeliczenie z dB.
+
+## Stopa na wejściu sterującym
+
+Umieść efekt na ścieżce basu. Jako źródło sterujące wskaż osobną ścieżkę
+stopy. W przykładzie `@t1` to stopa, `@t2` to bas, a `@f1` to nowy kompresor.
+Podstaw identyfikatory ze swojego projektu.
+
+```sh
+agent-daw fx add @t2 builtin:compressor
+agent-daw fx sidechain @f1 @t1 --pre
+agent-daw fx set @f1 threshold -22dB
+agent-daw fx set @f1 ratio 4
+agent-daw fx set @f1 attack 2ms
+agent-daw fx set @f1 release 120ms
+```
+
+W edytorze kompresora kliknij pole **Key · Own input** i wybierz ścieżkę stopy.
+Po podłączeniu jej nazwa pojawi się obok **Key from**. **Listen to key**
+pozwala sprawdzić, co dociera do detektora. Jeśli na tej samej ścieżce
+grają też talerze, spróbuj `agent-daw fx set @f1 key_lp 160Hz`.
+Filtr działa tylko na sygnał sterujący. Wyłącz odsłuch wejścia, dostrój
+**Threshold** do 3–6 dB redukcji na uderzeniu, a potem ustaw **Release**
+tak, żeby bas wracał przed kolejną nutą.
+
+| Cel | Efekt |
+|---|---|
+| Mocniejsze uderzenia mają głębiej ściszać bas | **Compressor** z wejściem sterującym |
+| Każde wykryte uderzenie ma wyzwalać tę samą krzywą | **Volume Shaper → Sidechain**, np. **Kick Lock** |
+| Głośność ma pulsować także w przerwie perkusji | **Volume Shaper → Beat**, np. **Sub Pocket** albo **Offbeat Bloom** |
+
+W **Volume Shaper** krzywą narysujesz na wykresie **Volume curve**.
+W trybie **Sidechain** wybierz **Key source**. Bez źródła efekt przepuszcza
+dźwięk bez zmian. W trybie **Beat** wybierz odstęp w **Sync**.
+[Przykład z przesuniętą stopą](electronic.md#volume-shaper-i-stopa)
+pokazuje różnicę między tymi trybami.
 
 ## Poziomy, panorama i wysyłki
 

@@ -73,6 +73,8 @@ pub struct TrackSummary {
 	pub color: Option<String>,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub instrument: Option<DeviceSummary>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub arpeggiator: Option<crate::Arpeggiator>,
 	pub inserts: Vec<DeviceSummary>,
 	pub volume_db: f32,
 	pub pan: f32,
@@ -257,6 +259,7 @@ impl Project {
 			kind: track.kind,
 			color: track.color.clone(),
 			instrument: track.instrument.as_ref().map(device_summary),
+			arpeggiator: track.arpeggiator.as_deref().cloned(),
 			inserts: inserts.iter().map(device_summary).collect(),
 			volume_db: *volume_db,
 			pan: *pan,

@@ -598,6 +598,7 @@ impl Device {
 
 pub(crate) enum Source {
 	Instrument {
+		arpeggiator: Option<Box<crate::arpeggiator::Player>>,
 		device: Option<Device>,
 		schedule: MidiSchedule,
 		events: Vec<MidiEvent>,
@@ -626,6 +627,41 @@ pub(crate) enum Source {
 /// `event` moved to the start of a quantum.
 fn at_offset_zero(event: MidiEvent) -> MidiEvent {
 	event.with_offset(0)
+}
+
+/// One physical key per pitch. Returns false for a redundant press or release.
+/// The vector has space for all 128 keys before playback begins.
+fn track_live_key(held: &mut Vec<(u8, f32)>, event: MidiEvent) -> bool {
+	match event {
+		MidiEvent::NoteOn {
+			pitch, velocity, ..
+		} if pitch < 128 && velocity > 0. => {
+			if let Some(key) = held.iter_mut().find(|k| k.0 == pitch) {
+				key.1 = velocity;
+				return false;
+			}
+			held.push((pitch, velocity));
+		}
+		MidiEvent::NoteOff { pitch, .. } | MidiEvent::NoteOn { pitch, .. } => {
+			let Some(i) = held.iter().position(|k| k.0 == pitch) else {
+				return false;
+			};
+			held.remove(i);
+		}
+		MidiEvent::AllNotesOff { .. }
+		| MidiEvent::ControlChange {
+			controller: cadenza_dsp::cc::ALL_NOTES_OFF | cadenza_dsp::cc::ALL_SOUND_OFF,
+			..
+		} => held.clear(),
+		_ => {}
+	}
+	true
+}
+
+fn release_keys(release: &mut [u64; 2], held: &[(u8, f32)]) {
+	for &(pitch, _) in held {
+		release[usize::from(pitch >> 6)] |= 1 << (pitch & 63);
+	}
 }
 
 /// A folder's volume: every track inside moves by the difference. Realtime safe.
@@ -696,6 +732,7 @@ pub(crate) struct Master {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct TempoSegment {
 	pub start_sample: f64,
+	pub start_seconds: f64,
 	pub start_beat: f64,
 	pub bpm: f64,
 }
@@ -704,12 +741,27 @@ pub(crate) fn tempo_segments(tempo: &TempoMap, sample_rate: f64) -> Vec<TempoSeg
 	tempo
 		.points()
 		.iter()
-		.map(|p| TempoSegment {
-			start_sample: tempo.tick_to_seconds(p.tick) * sample_rate,
-			start_beat: p.tick.beats(),
-			bpm: p.bpm,
+		.map(|p| {
+			let start_seconds = tempo.tick_to_seconds(p.tick);
+			TempoSegment {
+				start_sample: start_seconds * sample_rate,
+				start_seconds,
+				start_beat: p.tick.beats(),
+				bpm: p.bpm,
+			}
 		})
 		.collect()
+}
+
+/// Keep the same operation order as TempoMap::tick_to_sample, even at a
+/// half-sample boundary. Arpeggiator swing and gates also use fractional ticks.
+pub(crate) fn sample_at_tick(tempo: &[TempoSegment], tick: f64, sample_rate: f64) -> i64 {
+	let ppq = PPQ as f64;
+	let i = tempo.partition_point(|s| s.start_beat <= tick / ppq);
+	let seg = tempo[i.saturating_sub(1)];
+	let delta = tick - (seg.start_beat * ppq).round();
+	let seconds = seg.start_seconds + delta / ppq * 60.0 / seg.bpm;
+	(seconds * sample_rate).round() as i64
 }
 
 /// A project compiled for one sample rate. Create with [`crate::compile`].
@@ -756,8 +808,9 @@ pub struct Graph {
 	pub(crate) live: Vec<MidiEvent>,
 	/// Frames the stopped graph still renders for live notes (note preview).
 	pub(crate) preview_frames: u32,
-	/// Live pitches held down (bit per MIDI pitch): the preview runs while any is held.
-	pub(crate) held: [u64; 2],
+	/// Live keys delivered to the monitored instrument, in playing order. Keep the
+	/// original velocity so an arpeggiator edit can re-create the chord on reload.
+	pub(crate) held: Vec<(u8, f32)>,
 	/// The devices ran outside the song since the last reset (a preview, a ringing tail,
 	/// a stop or a seek while stopped): the next `play` must reset first.
 	pub(crate) previewed: bool,
@@ -943,9 +996,20 @@ impl Graph {
 				.position(|n| n.track_id == id && matches!(n.source, Source::Instrument { .. }))
 		});
 		if self.monitor != next {
-			if self.monitor.is_some() {
-				self.monitor_release = self.monitor;
+			if let Some(i) = self.monitor {
+				if let Source::Instrument {
+					arpeggiator: Some(_),
+					release,
+					..
+				} = &mut self.nodes[i].source
+				{
+					// AllNotesOff would also erase the chord playing from clips.
+					release_keys(release, &self.held);
+				} else {
+					self.monitor_release = Some(i);
+				}
 			}
+			self.held.clear();
 			self.monitor = next;
 			self.live.clear();
 		}
@@ -1092,6 +1156,43 @@ impl Graph {
 	/// The monitored track, if any.
 	pub fn monitor_track(&self) -> Option<TrackId> {
 		self.monitor.map(|i| self.nodes[i].track_id)
+	}
+
+	/// Editing or bypassing the pattern swaps in a freshly compiled instrument.
+	/// Re-queue only live input on the same track. The schedule chases clip notes.
+	pub(crate) fn continue_arpeggio(&mut self, old: &Graph) {
+		let (Some(i), Some(j)) = (self.monitor, old.monitor) else {
+			return;
+		};
+		let has_arp = |node: &Node| {
+			matches!(
+				node.source,
+				Source::Instrument {
+					arpeggiator: Some(_),
+					..
+				}
+			)
+		};
+		if self.nodes[i].track_id != old.nodes[j].track_id
+			|| !(has_arp(&self.nodes[i]) || has_arp(&old.nodes[j]))
+		{
+			return;
+		}
+		// Reserve room for pending releases, including ones from a short callback
+		// that only consumed the previous quantum's buffered samples.
+		if !old.needs_reset {
+			let remaining = self.live.capacity().saturating_sub(old.live.len());
+			for &(pitch, velocity) in old.held.iter().take(remaining) {
+				self.push_live_event(MidiEvent::NoteOn {
+					offset: 0,
+					pitch,
+					velocity,
+				});
+			}
+		}
+		for &event in &old.live {
+			self.push_live_event(event);
+		}
 	}
 
 	/// Arms or disarms `track` for recording (auto input monitoring follows). Realtime
@@ -1244,16 +1345,6 @@ impl Graph {
 		if self.monitor.is_none() || self.live.len() == self.live.capacity() {
 			return false;
 		}
-		match event {
-			MidiEvent::NoteOn { pitch, .. } => {
-				self.held[usize::from(pitch >> 6) & 1] |= 1 << (pitch & 63);
-			}
-			MidiEvent::NoteOff { pitch, .. } => {
-				self.held[usize::from(pitch >> 6) & 1] &= !(1 << (pitch & 63));
-			}
-			MidiEvent::AllNotesOff { .. } => self.held = [0; 2],
-			_ => {}
-		}
 		self.live.push(event);
 		if !self.playing {
 			self.preview_frames = self.preview_tail_frames();
@@ -1323,8 +1414,7 @@ impl Graph {
 		if let Some(i) = self.monitor
 			&& let Source::Instrument { release, .. } = &mut self.nodes[i].source
 		{
-			release[0] |= self.held[0];
-			release[1] |= self.held[1];
+			release_keys(release, &self.held);
 		}
 		if ring {
 			self.release_notes = true;
@@ -1336,7 +1426,7 @@ impl Graph {
 		self.count_in = CountIn::default();
 		self.metronome.reset();
 		self.live.clear();
-		self.held = [0; 2];
+		self.held.clear();
 		self.preview_frames = 0;
 		self.engine_pos = self.out_pos;
 		self.discard = self.latency;
@@ -1356,7 +1446,7 @@ impl Graph {
 		self.preview_frames = 0;
 		self.release_notes = false;
 		self.live.clear();
-		self.held = [0; 2];
+		self.held.clear();
 		self.previewed = true;
 		self.needs_reset = true;
 		self.fifo_pos = QUANTUM;
@@ -1406,11 +1496,7 @@ impl Graph {
 	}
 
 	pub(crate) fn tick_to_sample(&self, tick: Tick) -> i64 {
-		let beat = tick.beats();
-		let i = self.tempo.partition_point(|s| s.start_beat <= beat);
-		let seg = self.tempo[i.saturating_sub(1)];
-		(seg.start_sample + (beat - seg.start_beat) * 60.0 / seg.bpm * self.sample_rate as f64)
-			.round() as i64
+		sample_at_tick(&self.tempo, tick.0 as f64, self.sample_rate as f64)
 	}
 
 	/// Fills `left`/`right` (equal length, any size) with the next output samples. When
@@ -1635,7 +1721,7 @@ impl Graph {
 			self.fifo_pos += take;
 			done += take;
 		}
-		if self.held == [0; 2] {
+		if self.held.is_empty() {
 			self.preview_frames = self.preview_frames.saturating_sub(n as u32);
 		} else {
 			self.preview_frames = self.preview_tail_frames();
@@ -1670,6 +1756,7 @@ impl Graph {
 	/// Clears all device and delay state at `engine_pos`, with automation applied first so
 	/// that smoothed parameters start at their automated value instead of ramping to it.
 	fn reset_state(&mut self) {
+		self.held.clear();
 		let pos = self.engine_pos;
 		let micro = audio_clip::micro_frames(self.sample_rate);
 		for b in &mut self.automation {
@@ -1678,12 +1765,16 @@ impl Graph {
 		self.apply_automation();
 		for node in &mut self.nodes {
 			if let Source::Instrument {
+				arpeggiator,
 				device,
 				schedule,
 				midi_delay,
 				..
 			} = &mut node.source
 			{
+				if let Some(a) = arpeggiator {
+					a.reset();
+				}
 				if let Some(d) = device {
 					d.reset();
 				}
@@ -1845,6 +1936,7 @@ impl Graph {
 			monitor,
 			monitor_release,
 			live,
+			held,
 			meters,
 			audition,
 			input_block,
@@ -1864,6 +1956,7 @@ impl Graph {
 			buf.clear();
 			match &mut node.source {
 				Source::Instrument {
+					arpeggiator,
 					device,
 					schedule,
 					events,
@@ -1916,6 +2009,24 @@ impl Graph {
 							if events.len() == events.capacity() {
 								break;
 							}
+							if arpeggiator.is_some()
+								&& !preview && matches!(e, MidiEvent::AllNotesOff { .. })
+							{
+								// The editor is ending its preview while the song keeps
+								// playing. Only release the live part of the chord.
+								for (pitch, _) in held.drain(..) {
+									if events.len() == events.capacity() {
+										break;
+									}
+									events.push(MidiEvent::NoteOff { offset: 0, pitch });
+								}
+								continue;
+							}
+							// Ignore an unmatched live release on an arp. The same
+							// pitch can still be held independently by the schedule.
+							if !track_live_key(held, e) && arpeggiator.is_some() {
+								continue;
+							}
 							events.push(at_offset_zero(e));
 						}
 					}
@@ -1935,6 +2046,22 @@ impl Graph {
 						}
 					}
 					if let Some(d) = device {
+						let events = if let Some(arp) = arpeggiator {
+							arp.process(
+								events,
+								crate::arpeggiator::Clock {
+									start: pos,
+									sample_rate: f64::from(self.sample_rate),
+									tempo: &self.tempo,
+									preview,
+									bpm: transport.bpm,
+									wrap: wrap.map(|w| (w.at, w.to - delay)),
+								},
+								release_notes,
+							)
+						} else {
+							events.as_slice()
+						};
 						d.run(buf, events, &transport, done, probe);
 						for e in &mut node.aux_edges {
 							let Some((l, r)) = d.processor.aux_output(e.port) else {
@@ -2099,7 +2226,8 @@ impl Graph {
 
 	/// Reschedules `clips` (the track's clips after an edit that only changed MIDI
 	/// clips/notes) for [`Graph::swap_schedule`]. `None` when `track` is not an instrument
-	/// track of this graph or the tempo map differs: recompile instead. Not realtime.
+	/// track of this graph, it has a running arpeggiator or the tempo map differs:
+	/// recompile instead. Not realtime.
 	pub fn prepare_schedule(
 		&self,
 		track: TrackId,

@@ -18,7 +18,13 @@ pub const CATEGORIES: &[(&str, &[&str])] = &[
 	(mark("Racks & samplers"), &["instrument_rack", "sampler"]),
 	(
 		mark("Dynamics & gain"),
-		&["compressor", "limiter", "transient_shaper", "gain"],
+		&[
+			"compressor",
+			"limiter",
+			"transient_shaper",
+			"volume_shaper",
+			"gain",
+		],
 	),
 	(mark("EQ & pitch"), &["eq", "pitch_correct"]),
 	(
@@ -93,6 +99,8 @@ impl BrowserItem {
 			return false;
 		}
 		let aliases = match self.id.as_str() {
+			"poly_synth" => "synthesizer supersaw wavetable unison edm trance pluck bass lead",
+			"volume_shaper" => "sidechain pump ducking rhythm gate edm",
 			"drum_designer" => "snare kick ghost kit cymbal percussion hands position rebound",
 			"hybrid_synth" => {
 				"synthesizer fm additive physical string resonator mono sub piano sympathy action key off palm mute pluck slide"
@@ -407,6 +415,8 @@ mod tests {
 		}
 		for (id, name) in [
 			("hybrid_synth", "Felt Upright"),
+			("volume_shaper", "Kick Lock"),
+			("poly_synth", "Skyline Supersaw"),
 			("hybrid_synth", "Finger Bass"),
 			("drum_designer", "Live Pocket"),
 			("instrument_rack", "Room Keys"),
