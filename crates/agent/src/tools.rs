@@ -457,7 +457,7 @@ impl ToolBridge {
 		};
 		let path_arg = args.get("path").and_then(Value::as_str).map(PathBuf::from);
 		match self.server.call_tool_json(name, args).await {
-			Ok(value) => {
+			Ok(mut value) => {
 				let effect = match (name, path_arg) {
 					("save_project", Some(path)) => Effect::Saved(path),
 					("render", Some(path)) => Effect::Rendered {
@@ -468,7 +468,16 @@ impl ToolBridge {
 					("map_stress" | "edit_breaths", _) if value["applied"] == false => Effect::None,
 					_ => Effect::Mutated,
 				};
-				let content = compact(&value);
+				let content = if name == "list_devices" {
+					let Some(page) = device_page(&mut value, self.max_result_chars) else {
+						let message = "Device details exceed the result limit. Use compact=true \
+						               or get_device_info with a narrower param_query.";
+						return (self.error(message.into()), None);
+					};
+					page
+				} else {
+					compact(&value)
+				};
 				let summary = match &effect {
 					Effect::Rendered { summary, .. } => summary.clone(),
 					_ if name == "analyze_mix" => loudness_summary(&value),
@@ -808,7 +817,9 @@ fn offered(name: &str, allow_plugins: bool) -> bool {
 fn describe(name: &str, description: String) -> String {
 	match name {
 		"list_devices" => {
-			format!("{description} Compact by default. Inspect controls with get_device_info.")
+			format!(
+				"{description} Compact by default. Follow next_offset for more devices. Inspect descriptions and controls with get_device_info."
+			)
 		}
 		"get_device_info" => {
 			format!("{description} Default page size 32. Follow next_offset or narrow param_query.")
@@ -869,6 +880,33 @@ pub fn compact(value: &Value) -> String {
 	match value {
 		Value::String(s) => s.clone(),
 		other => other.to_string(),
+	}
+}
+
+/// Keep the producer's discovery response valid JSON as the catalog grows.
+/// Prefer all names and IDs to long descriptions. If necessary, shorten the
+/// page at an entry boundary and resume at the first device left out.
+fn device_page(value: &mut Value, budget: usize) -> Option<String> {
+	let mut text = compact(value);
+	if text.chars().count() <= budget {
+		return Some(text);
+	}
+	let offset = value["offset"].as_u64()?;
+	for device in value["devices"].as_array_mut()? {
+		device.as_object_mut()?.remove("description");
+	}
+	loop {
+		text = compact(value);
+		if text.chars().count() <= budget {
+			return Some(text);
+		}
+		let devices = value["devices"].as_array_mut()?;
+		if devices.len() <= 1 {
+			return None;
+		}
+		let keep = devices.len() / 2;
+		devices.truncate(keep);
+		value["next_offset"] = Value::from(offset + keep as u64);
 	}
 }
 
@@ -1222,6 +1260,47 @@ mod tests {
 				.iter()
 				.any(|s| s.name == "import_audio" && s.description.contains("session folder"))
 		);
+	}
+
+	#[tokio::test]
+	async fn device_discovery_keeps_complete_entries_and_resumes_without_gaps() {
+		let (policy, _dir) = policy();
+		let mut bridge = ToolBridge::new(CadenzaServer::new(), policy, false, 16_000);
+		let result = bridge.dispatch("list_devices", json!({})).await;
+		assert!(!result.is_error && result.content.chars().count() <= 16_000);
+		let full: Value = serde_json::from_str(&result.content).unwrap();
+		let ids = |page: &Value| {
+			page["devices"]
+				.as_array()
+				.unwrap()
+				.iter()
+				.map(|d| d["id"].as_str().unwrap().to_owned())
+				.collect::<Vec<_>>()
+		};
+		let expected = ids(&full);
+		assert_eq!(expected.len(), full["total"].as_u64().unwrap() as usize);
+		for name in ["instrument_rack", "studio_room", "guitar_amp", "wah"] {
+			assert!(expected.iter().any(|d| d == name), "{name}");
+		}
+		bridge.max_result_chars = 900;
+		let mut seen = Vec::new();
+		loop {
+			let args = json!({"offset":seen.len(), "limit":12});
+			let result = bridge.dispatch("list_devices", args).await;
+			assert!(!result.is_error && result.content.chars().count() <= 900);
+			let page: Value = serde_json::from_str(&result.content).unwrap();
+			assert_eq!(page["offset"], seen.len());
+			assert_eq!(page["total"], expected.len());
+			let entries = ids(&page);
+			assert!(!entries.is_empty());
+			seen.extend(entries);
+			assert!(seen.len() <= expected.len());
+			if page.get("next_offset").is_none() {
+				break;
+			}
+			assert_eq!(page["next_offset"], seen.len());
+		}
+		assert_eq!(seen, expected);
 	}
 
 	#[tokio::test]
