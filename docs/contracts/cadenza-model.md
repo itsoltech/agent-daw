@@ -35,13 +35,18 @@ separately. Amount zero gives an empty plan. `Plan::command` returns a single
 `UpdateNotes` for actual changes to start, velocity or length, or `None`.
 
 `Profile::ALL` exposes `natural`, `boom_bap`, `tight`, `bass`, `keys`, `guitar`,
-`strings`, `melody`, `strumming`, `winds` and `bowing`. Phrase context includes
+`strings`, `melody`, `strumming`, `winds`, `bowing`, `pocket_drums`, `pocket_keys`,
+`pocket_bass` and `pocket_melody`. Phrase context includes
 unselected notes. Strumming alternates direction and accents the leading string.
 Negative `strum_ms` reverses the first stroke. Bowing distinguishes slurs between
 different pitches from repeated strokes, even within a chord. Both restart after
 a beat of silence. The Winds profile shapes a swell and shortens the final note
 for breath, accounting for existing rests. Phrases end at a half-beat rest,
 a meter change or the end of the second bar, whichever comes first.
+
+The four Pocket profiles share a four-bar pulse based on song position, meter
+and seed. Their variation is independent of note IDs. Pocket Bass also considers
+nearby kick hits on eligible drum tracks. See [ensemble performance](../design/ensemble-performance.md).
 
 Timing uses the song tempo and meter at the chosen clip instance. Swing delays
 only straight odd sixteenths. Edits preserve onset order, visibility in linked

@@ -61,7 +61,7 @@ Krótkie identyfikatory katalogowe pobieraj w aktywnej sesji.
 Wbudowane instrumenty to `poly_synth`, `hybrid_synth`, `instrument_rack`,
 `drum_designer`, `drum_machine`, `electric_piano`, `sampler` i `drum_sampler`.
 Efekty to `gain`, `eq`, `compressor`, `limiter`, `vintage`,
-`reverb`, `delay`, `chorus`, `saturator`, `pitch_correct`, `transient_shaper`,
+`reverb`, `studio_room`, `delay`, `chorus`, `saturator`, `pitch_correct`, `transient_shaper`,
 `rate_reducer`, `amp_cab`, `multiband_saturator`, `resonant_saturator`, `guitar_amp` i `wah`. Dodaj przed nazwą
 `builtin:`. Lista fabrycznych ustawień jest dostępna przez `inspect --presets`.
 

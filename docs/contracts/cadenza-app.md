@@ -341,6 +341,10 @@ exposes read tools. A confirmed preset write is a file operation outside Undo.
   Bowing. Electric, Picked and Pizzicato Bass use Bass. Pizzicato Violins and
   Cellos use Strings, other plucked instruments use Guitar, and keyboards and
   mallet percussion use Keys. Timpani, mixed maps and unknown instruments use Natural.
+  Pocket profiles expose **Play together** for eligible overlapping MIDI clips.
+  Each variant stores its own role assignments. Additional parts share Amount
+  and Seed and use the main clip's time range. Their edits join the same undo
+  step. Use Song mode to audition all parts.
 - Transport modes (`state::transport`, view state, not in the project): FL-like PAT | SONG
   switch (L). Song mode plays the arrangement, looping the arrange loop region when on
   (Ctrl+L or the ⟲ button; drag the ruler's upper half or Ctrl+drag the ruler to set it, click

@@ -122,6 +122,8 @@ W 13 brzmieniach powtórzenia tej samej nuty uruchamiają na zmianę różne nag
 
 Na początek wybierz **Electric Guitar** i dodaj na tej samej ścieżce **Effects → Guitar Amp**. Porównaj **Clean Combo** z **British Crunch**. Do rytmicznego grania wstaw **Wah** przed wzmacniaczem. [Gitary i przykładowe ustawienia efektów](docs/mixer.md#gitary-i-efekty-gitarowe).
 
+W [projekcie After Hours](examples/after_hours.cdz) wypróbujesz **Drum Designer**, **Hybrid Synth**, cztery warstwy **Instrument Rack** i efekt **Vintage**. Żeby kilka instrumentów zabrzmiało w tej samej przestrzeni, w mikserze wybierz **+ Send → New · Studio Room**, a na pozostałych ścieżkach wyślij sygnał do utworzonej szyny.
+
 ## Strojenie wokalu
 
 Zaznacz ścieżkę audio z jednym głosem i wybierz **Track → Vocal Tune…**. To samo polecenie znajdziesz pod prawym przyciskiem myszy na klipie. Otwiera wbudowany efekt **Pitch Correct** dla całej ścieżki. Przy pierwszym użyciu dodaje go na początku łańcucha. Jeśli efekt już istnieje, zachowuje jego ustawienia i stan włączenia.
@@ -142,6 +144,8 @@ W otwartym edytorze **Notes** zaznacz nutę i napisz w czacie „Przenieś drug�
 Zaznacz klip MIDI, otwórz piano roll (**F7**) i kliknij **Humanize** obok **Quantize**. Program dobiera [profil wariantu A](docs/humanize.md#profile) do każdego z 40 brzmień. **Strumming** zmienia kierunek uderzeń kostki, **Winds** zostawia czas na oddech, a **Bowing** rozróżnia legato i oddzielne pociągnięcia smyczka. Wariant **B** zaczyna od **Tight**.
 
 Naciśnij spację i przełączaj **Original**, **A** i **B**. Dobierz siłę zmian suwakiem **Amount** i zatwierdź wybrane wykonanie przez **Apply A** lub **Apply B**. W [przykładzie „Kalka”](docs/humanize.md) usłyszysz wpływ swingu, opóźnienia werbla i zmiennych akcentów na tle tej samej partii basu.
+
+W trybie **Song** wybierz **Pocket Drums** na klipie perkusji. Pod **Play together** przypisz pozostałym klipom role **Pocket Bass**, **Pocket Keys** i **Pocket Melody**. Partie [dzielą wspólny puls](docs/humanize.md#wspólna-fraza-pocket). Po zatwierdzeniu jedno cofnięcie przywraca wszystkie partie.
 
 ```sh
 python3 examples/humanize.py --out .local/kalka
