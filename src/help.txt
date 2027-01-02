@@ -69,7 +69,8 @@ Humanize MIDI
   humanize compare @c1 --profile boom_bap --b-profile tight --out Takes
   humanize apply @c1 --profile boom_bap --seed 7 --epoch E --rev R
   Profiles: natural, boom_bap, tight, bass, keys, guitar, strings, melody,
-            strumming, winds, bowing
+            strumming, winds, bowing,
+            pocket_drums, pocket_keys, pocket_bass, pocket_melody
   Scope: --id @n1 (repeatable), --pitch 42, --from 0 --to 4 (local beats)
   Controls: --amount 0..1 --timing-ms 0..60 --velocity 0..40 --bias-ms -80..80
   --swing 0..0.75 --accents 0..1 --length-pct 0..40 --strum-ms -100..100
@@ -78,6 +79,7 @@ Humanize MIDI
   Override any control for B with --b-*, e.g. --amount 1 --b-amount 0.4 --b-seed 7.
   Compare renders original.wav, a.wav and b.wav when --out is set. Use --json for
   per-note changes (--offset N --limit N) and revision-guarded apply requests.
+  Use the same --seed across Pocket parts to share a four-bar phrase.
 
 Vocal tuning
   vocal tune @t1 --style "Modern Pop" --key A --scale minor --live on

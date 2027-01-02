@@ -10,6 +10,82 @@ async fn call(server: &CadenzaServer, tool: &str, args: Value) -> Value {
 }
 
 #[tokio::test]
+async fn playing_controls_are_editable_on_instruments_and_rack_layers() {
+	let server = CadenzaServer::with_session(Session::new());
+	for (device, layer, controls) in [
+		(
+			"drum_designer",
+			"drum",
+			&["hands", "position", "rebound"][..],
+		),
+		(
+			"hybrid_synth",
+			"synth",
+			&[
+				"sympathy",
+				"action",
+				"key_off",
+				"pluck",
+				"palm_mute",
+				"slide",
+			][..],
+		),
+	] {
+		for (instrument, prefix) in [
+			(device, String::new()),
+			("instrument_rack", format!("{layer}_")),
+		] {
+			let mut params = json!({});
+			for key in controls {
+				let id = format!("{prefix}{key}");
+				let page = call(
+					&server,
+					"get_device_info",
+					json!({"device":instrument, "param_query":id}),
+				)
+				.await;
+				let param = page["params"]
+					.as_array()
+					.unwrap()
+					.iter()
+					.find(|p| p["id"] == id)
+					.unwrap();
+				assert_eq!(param["default"], 0.);
+				assert_eq!(param["min"], 0.);
+				assert_eq!(param["max"], 100.);
+				assert_eq!(param["stepped"], false);
+				assert_eq!(param["automatable"], true);
+				if !prefix.is_empty() {
+					assert!(param["macro_target_code"].is_u64());
+				}
+				params[id] = json!(32.5);
+			}
+			let track = call(
+				&server,
+				"create_track",
+				json!({
+					"name":instrument,"kind":"instrument","instrument":{"device":instrument}
+				}),
+			)
+			.await;
+			call(
+				&server,
+				"set_device_params",
+				json!({
+					"track_id":track["track_id"],"device_id":track["instrument_device_id"],"params":params
+				}),
+			)
+			.await;
+			let project = call(&server, "get_project", json!({})).await;
+			let last = project["tracks"].as_array().unwrap().last().unwrap();
+			for (key, value) in params.as_object().unwrap() {
+				assert_eq!(last["instrument"]["params"][key], *value);
+			}
+		}
+	}
+}
+
+#[tokio::test]
 async fn discover_map_and_edit_a_layer() {
 	let dir = tempfile::tempdir().unwrap();
 	let mut session = Session::new();

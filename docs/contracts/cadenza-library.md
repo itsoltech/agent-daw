@@ -1,8 +1,10 @@
 # cadenza-library — contract
 
-The embedded [Knowledge catalog](../knowledge.md) has 221 English entries.
-G046–G052 and P115–P121 cover native sound design. Preserve older IDs and historical
-technique rounds when extending the snapshot. Run `python3 tools/music_knowledge/verify.py`
+The embedded [Knowledge catalog](../knowledge.md) has 237 English entries.
+G046–G052 and P115–P121 cover native sound design. G053–G060 and P122–P129
+cover instrument articulation, layered drums and keys, shared room acoustics
+and ensemble phrasing. Preserve older IDs and historical technique rounds
+when extending the snapshot. Run `python3 tools/music_knowledge/verify.py`
 and the library search tests after manual editorial review. The runtime index and lookup
 are native Rust and do not invoke the maintenance tool.
 

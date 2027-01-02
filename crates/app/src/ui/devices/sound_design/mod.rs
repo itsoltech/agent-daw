@@ -3,7 +3,10 @@
 mod drums;
 mod hybrid;
 mod rack;
+mod studio_room;
 mod vintage;
+
+use std::sync::{Arc, Mutex};
 
 use cadenza_core::ParamAddress;
 use cadenza_dsp::ParamInfo;
@@ -14,6 +17,7 @@ use egui::{
 
 use super::{self as devices, keyboard};
 use crate::i18n::{mark, tr, tr_str};
+use crate::jobs::Job;
 use crate::state::{
 	AppState,
 	device::{self, KnobSpec},
@@ -384,6 +388,61 @@ fn plot(ui: &Ui, rect: Rect) -> egui::Painter {
 	p
 }
 
+type Peaks = Arc<[(f32, f32)]>;
+
+#[derive(Default)]
+struct Wave<K> {
+	key: Option<K>,
+	job: Option<Job<Peaks>>,
+	peaks: Peaks,
+}
+
+/// Render an isolated processor away from both the UI and the live audio graph.
+/// Key by committed settings. Coalesce edits while one job per view is in flight.
+fn waveform<K>(
+	ui: &mut Ui,
+	id: Id,
+	area: Rect,
+	key: K,
+	render: impl FnOnce(K) -> Peaks + Send + 'static,
+) -> Peaks
+where
+	K: PartialEq + Clone + Default + Send + 'static,
+{
+	let shared = ui.data_mut(|d| d.get_temp_mut_or_default::<Arc<Mutex<Wave<K>>>>(id).clone());
+	let mut wave = shared.lock().unwrap_or_else(|e| e.into_inner());
+	if let Some(peaks) = wave.job.as_ref().and_then(Job::poll) {
+		wave.job = None;
+		if wave.key.as_ref() == Some(&key) {
+			wave.peaks = peaks.unwrap_or_default();
+		}
+	}
+	if wave.job.is_none() && wave.key.as_ref() != Some(&key) {
+		wave.key = Some(key.clone());
+		let ctx = ui.ctx().clone();
+		wave.job = Some(Job::spawn(
+			"device-wave",
+			Some(Arc::new(move || ctx.request_repaint())),
+			move || render(key),
+		));
+	}
+	let pending = wave.job.is_some();
+	let peaks = wave.peaks.clone();
+	drop(wave);
+	if pending {
+		let mut status = child(ui, area.shrink(5.));
+		status.add(
+			egui::Label::new(
+				egui::RichText::new(tr("rendering…"))
+					.small()
+					.color(theme::TEXT_DIM),
+			)
+			.selectable(false),
+		);
+	}
+	peaks
+}
+
 fn curve(p: &egui::Painter, rect: Rect, color: Color32, f: impl Fn(f32) -> f32) {
 	let points = (0..=256)
 		.map(|i| {
@@ -444,6 +503,7 @@ pub(in crate::ui) fn body(
 				"drum_designer" => drums::kit(ui, state, patch, instrument),
 				"instrument_rack" => rack::rack(ui, state, patch, instrument),
 				"vintage" => vintage::effect(ui, state, patch),
+				"studio_room" => studio_room::effect(ui, state, patch),
 				_ => (),
 			}
 		});

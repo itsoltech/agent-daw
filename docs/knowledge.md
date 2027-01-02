@@ -98,9 +98,81 @@ the session read-only. Save the selected instrument and any track insert separat
 Open [the editable example](../examples/after_hours.cdz) for a four-bar test.
 The [implementation notes](design/native-sound-design.md) cover controls and preset exchange.
 
+## Play a rhythm section together
+
+Start with G060 if the parts feel stiff and you are unsure why. Listen to the kick and bass first.
+Add the chords and melody. Decide whether to test the playing, the sound of one instrument or
+the space around the group. Keep the other two fixed for that comparison.
+
+| Search terms | Guide | Exercise | What to compare |
+|---|---|---|---|
+| `live pocket snare rebound` | G053 | P122 | An isolated snare hit and the second stroke of a roll |
+| `felt upright sympathetic resonance` | G054 | P123 | The sound of lifting a key and the sound of lifting the pedal |
+| `finger bass palm mute slide` | G055 | P124 | A connected move and a fresh note after a short gap |
+| `organic drums velocity layers` | G056 | P125 | Soft and firm hits on either side of a sample change |
+| `room keys electric piano` | G057 | P126 | The highest chord tone with the electric layer muted and playing |
+| `studio room shared return` | G058 | P127 | Early reflections and the tail under the next bass note |
+| `humanize pocket shared seed` | G059 | P128 | Two strengths of the same phrase across four MIDI parts |
+| `virtual instruments live band` | G060 | P129 | A change of stroke on a steady beat before adding ambience |
+
+> The bass and kick already land together. The snare roll sounds mechanical. Suggest one way
+> to vary the strokes while keeping every note start and velocity intact. Tell me how to check
+> whether the last accent still stands out. Advice only.
+
+### Compare the playing
+
+Try P128 on two bars of 4/4. Let the kick and bass meet on beat 1. Put a short chord on beat 3
+and leave the last eighth for a melody pickup. In [Humanize](humanize.md), choose `pocket_drums`
+for the kit, `pocket_keys` for chords, `pocket_bass` for the low line and `pocket_melody` for
+the pickup. The seed and song position give the parts a shared pulse. Each role keeps its own
+phrasing.
+
+Compare amounts `0.25` and `0.5` from the same original notes. Set seed `31` for both variants
+and all four parts. The `amount` range is 0–1, with 0 leaving the notes intact. Check the starts
+and ends of the bass notes against the kick. Listen for a new accent if a velocity crosses a
+sample boundary. Reuse the original notes for every test.
+
+In F10, asking for a plan leaves the project alone. **`humanize_notes` changes the MIDI.**
+Check the visible notes and linked copies first. For an authorized group edit, use one `seed`
+and a `parts` list with `clip_id`, `profile` and `amount` for each clip. Include each linked group
+only once. Set `include_linked` to true only when every copy should change.
+
+### Keep the playing fixed and change the sound
+
+The nine controls below take 0–100%. They default to zero so existing patches keep their sound.
+Factory presets can set higher values. Note the starting values, listen with the three controls
+for one test at zero, then restore one at a time. Restart from the same lead-in for every pass.
+
+| Instrument and preset | Controls | Check in the mix |
+|---|---|---|
+| Drum Designer · Live Pocket | `hands`, `position`, `rebound` | Listen for alternating hands, changes in strike location and the effect of a recent stroke on the next one. |
+| Hybrid Synth · Felt Upright | `sympathy`, `action`, `key_off` | Check the ring under held notes, hammer contact and damper noise in the rest. |
+| Hybrid Synth · Finger Bass | `pluck`, `palm_mute`, `slide` | Check the finger attack, how long the pitch carries and the movement into the next note. Keep `pluck_position` and `glide` fixed. |
+
+In Instrument Rack, use the `drum_` or `synth_` prefix for the corresponding parameters.
+Try **Organic Drums** with its modeled kit alone, its velocity samples alone and both together.
+For **Room Keys**, bring up the electric piano with `ep_level` until the top voice carries.
+Check the next pickup with that layer muted.
+
+### Listen to the room
+
+Try **Intimate Studio** on **Studio Room** (`studio_room`). For a direct insert, start with a
+light blend. For a shared return, put the insert on a bus and set `mix` to 100% after loading
+the preset. Keep the direct outputs. Raise the post-fader sends for drums and keys separately
+in dB. Leave bass dry to start. Mute the return for a dry comparison. Bypassing the insert
+on that bus can double the dry sound.
+
+| Controls | Listening test |
+|---|---|
+| `size` 2–16 m, `distance` 0–100% | Use a single snare hit to judge room length and the apparent distance to the player. |
+| `decay` 0.12–2.5 s, `damping` 0–100% | Shorten the tail if it covers the next beat. Increase damping if cymbals keep ringing above the chord. |
+| `early` 0–100% | Compare the diffuse tail at 0% with just the early reflections at 100%, then blend them. |
+| `low_cut` 20–600 Hz, `width` 0–150% | Clear space for the low line and compare the room in mono and stereo. |
+| `mix` 0–100% | On an insert, compare the blend with the dry input at 0%. Keep a shared return fully wet. |
+
 ## Catalog
 
-The catalog contains 221 entries. Only historical technique entries carry a research round.
+The catalog contains 237 entries. Only historical technique entries carry a research round.
 
 | Kind | IDs | Contents |
 |---|---|---|
@@ -109,10 +181,12 @@ The catalog contains 221 entries. Only historical technique entries carry a rese
 | `guide` | G025–G039 | Writing a brief, planning sections, checking stems and comparing five pairs of prompts |
 | `guide` | G040–G045 | Verse pacing, vocal space, beat dropouts, replies, hook exits and reference comparison |
 | `guide` | G046–G052 | Native synthesis, drum dynamics, layered instruments and vintage processing |
+| `guide` | G053–G060 | Instrument touch, layered drums and keys, room sound and ensemble timing |
 | `prompt` | P001–P028 | Ten melody briefs, four full arrangements and fourteen individual parts |
 | `prompt` | P101–P108 | Eight producer chat exercises linked to techniques |
 | `prompt` | P109–P114 | Six arrangement exercises linked to G040–G045 |
 | `prompt` | P115–P121 | Seven sound design exercises linked to G046–G052 |
+| `prompt` | P122–P129 | Eight listening exercises linked to G053–G060 |
 | `plugin` | V001–V020 | Listening tests for instrument and effect categories |
 
 For example, P108 sketches a 16-bar song. P102 develops smooth R&B chord changes and P103 focuses on hi-hat dynamics. P104 and P106 request a diagnosis before an edit. Reading an example grants no permission to perform it. The catalog has no generator or plugin installer. Check model support, local devices, licenses and allowed operations before using a suggestion. The Codex editor session only exposes built-in devices.

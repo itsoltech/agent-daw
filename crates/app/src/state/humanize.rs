@@ -2,6 +2,8 @@
 //! Only the player's project changes while listening. The shared document, exports,
 //! undo history and the piano roll keep using the originals until Apply.
 
+pub mod ensemble;
+
 use super::{AppState, live, transport};
 use crate::i18n::tr;
 use cadenza_core::{ClipId, NoteId, Tick};
@@ -32,12 +34,14 @@ impl Audition {
 }
 
 struct Variant {
+	ensemble: ensemble::Ensemble,
 	settings: Settings,
 	// Stats and overlays can be requested on every frame. Recompute only on edit.
 	plan: OnceCell<Result<Plan, String>>,
 }
 
 pub(super) struct Comparison {
+	parts: OnceCell<Vec<ensemble::Part>>,
 	clip: ClipId,
 	ids: BTreeSet<NoteId>,
 	variants: [Variant; 3],
@@ -128,9 +132,11 @@ impl AppState {
 			return false;
 		};
 		let mut comparison = Box::new(Comparison {
+			parts: OnceCell::new(),
 			clip,
 			ids,
 			variants: [Audition::Original, Audition::A, Audition::B].map(|which| Variant {
+				ensemble: Default::default(),
 				settings: which.defaults(),
 				plan: OnceCell::new(),
 			}),
@@ -231,6 +237,7 @@ impl AppState {
 			self.notices.error(e);
 			return;
 		}
+		variant.ensemble.invalidate(settings.profile);
 		variant.settings = settings;
 		variant.plan.take();
 	}
@@ -247,7 +254,7 @@ impl AppState {
 	/// Changing slots never re-seeks, restarts or compounds a previous performance.
 	pub fn audition_humanize(&mut self, which: Audition) -> Result<(), String> {
 		let h = self.humanize.as_ref().ok_or(CLOSED)?;
-		let command = h.plan(self.project(), which)?.command(h.clip);
+		let command = h.command(self.project(), which)?;
 		let preview = if let Some(cmd) = command {
 			let mut doc = Document::new(self.project().clone());
 			doc.execute(cmd).map_err(|e| e.to_string())?;
@@ -290,8 +297,8 @@ impl AppState {
 		if which == Audition::Original {
 			return false;
 		}
-		let cmd = match h.plan(self.project(), which) {
-			Ok(plan) => plan.command(h.clip),
+		let cmd = match h.command(self.project(), which) {
+			Ok(cmd) => cmd,
 			Err(e) => {
 				self.notices.error(e);
 				return false;

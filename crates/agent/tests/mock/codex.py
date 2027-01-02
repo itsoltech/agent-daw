@@ -273,6 +273,43 @@ def turn(message, thread_id, names, arrangement_queries):
     elif "List the tracks" in text:
         tracks = json.loads(tool("get_project", {}))["tracks"]
         chunks = [track["name"] for track in tracks] or ["No tracks."]
+    elif "duo" in text and "shared pocket" in text:
+        tracks = json.loads(tool("get_project", {}))["tracks"]
+        assert [t["name"] for t in tracks] == ["Kit", "Keys"]
+        for query, term in [("humanize pocket shared seed", "pocket_drums"),
+                            ("studio room shared return", "studio_room")]:
+            hit = json.loads(tool("knowledge_search", dict(query=query, kind="guide")))["results"][0]
+            assert term in json.loads(tool("knowledge_get", {"id": hit["id"]}))["body"]
+        parts = [dict(clip_id=t["clips"][0]["id"], profile=p, amount=a)
+                 for t, p, a in zip(tracks, ("pocket_drums", "pocket_keys"), (0.6, 0.5))]
+        feel = dict(seed=41, parts=parts)
+        bus = dict(kind="bus", name="Room")
+        if "/advice" in text:
+            assert names.isdisjoint({"humanize_notes", "create_track", "insert_device", "add_send"})
+            tool("humanize_notes", feel, success=False)
+            tool("create_track", bus, success=False)
+            chunks = ["G059 and G058. Try one seed for both parts and quiet sends to a shared wet return."]
+        else:
+            for track, patch, control in zip(tracks, ("Organic Drums", "Room Keys"),
+                                             ("drum_hands", "synth_sympathy")):
+                page = json.loads(tool("get_device_info", dict(device="instrument_rack", param_query=control)))
+                assert page["params"][0]["id"] == control and patch in str(page["presets"])
+                tool("load_preset", dict(track_id=track["id"], device_id=track["instrument"]["id"],
+                                         name=patch, source="factory"))
+            def read(part):
+                return json.loads(tool("get_clip_notes", dict(clip_id=part["clip_id"])))
+            before = list(map(read, parts))
+            tool("humanize_notes", feel)
+            for old, new in zip(before, map(read, parts)):
+                assert old != new and [n["id"] for n in old] == [n["id"] for n in new]
+            room = json.loads(tool("create_track", bus))["track_id"]
+            tool("insert_device", dict(track_id=room, device="studio_room",
+                                       preset="Intimate Studio", params={"mix": 100}))
+            for track, level in zip(tracks, (-18, -16)):
+                tool("add_send", dict(track_id=track["id"], bus_track_id=room, level_db=level,
+                                      pre_fader=False))
+            tool("listen_to_bus", dict(bus_id=room, start_beat=2, end_beat=4))
+            chunks = ["G059 and G058. Both MIDI parts use seed 41. The same room receives both sends."]
     elif "warm piano with subtle tape drift" in text:
         hits = json.loads(tool("knowledge_search", dict(query="warm piano tape", kind="guide")))
         assert hits["results"][0]["id"] == "G046"

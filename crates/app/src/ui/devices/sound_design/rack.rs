@@ -467,7 +467,14 @@ fn macros(ui: &mut Ui, state: &mut AppState, p: Patch) {
 					egui::TextEdit::singleline(&mut query)
 						.hint_text(tr("Search"))
 						.desired_width(ui.available_width()),
-				);
+				)
+				.widget_info(|| {
+					egui::WidgetInfo::labeled(
+						egui::WidgetType::TextEdit,
+						ui.is_enabled(),
+						tr("Search"),
+					)
+				});
 				ui.data_mut(|d| d.insert_temp(search, query.clone()));
 				let query = query.to_lowercase();
 				if ui.selectable_label(code == 0, tr("Off")).clicked() {

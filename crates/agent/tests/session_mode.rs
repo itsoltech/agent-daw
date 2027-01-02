@@ -2,6 +2,8 @@
 //! "app" shares, folds each request into one undo step, keeps the conversation across
 //! requests, and stops, fails and condenses cleanly. No network, no cost.
 
+#[path = "mock/duo.rs"]
+mod duo;
 mod mock;
 
 use std::sync::Mutex;
@@ -342,6 +344,92 @@ async fn requests_edit_the_shared_session_as_one_undo_step_each() {
 	let transcript = std::fs::read_to_string(f.agent.transcript_path()).unwrap();
 	assert!(transcript.contains("\"request_outcome\""));
 	assert!(!transcript.contains("test-key"));
+}
+
+#[tokio::test]
+async fn shared_pocket_and_room_use_one_editor_undo_step() {
+	let before = duo::project();
+	let kit = before.tracks[0].id;
+	let keys = before.tracks[1].id;
+	let play = json!({"seed":41,"parts":[
+		{"clip_id":before.tracks[0].clips[0].id,"profile":"pocket_drums","amount":0.6},
+		{"clip_id":before.tracks[1].clips[0].id,"profile":"pocket_keys","amount":0.5}
+	]})
+	.to_string();
+	let server = MockServer::start(move |request, index| match index {
+		0 => streamed(
+			None,
+			None,
+			&[
+				("p", "humanize_notes", &play),
+				("bus", "create_track", r#"{"kind":"bus","name":"Room"}"#),
+			],
+			"tool_calls",
+			usage(3000, 100, 0, 0.001),
+		),
+		1 => {
+			let output: serde_json::Value =
+				serde_json::from_str(&request.tool_result("bus")).unwrap();
+			let bus = &output["track_id"];
+			let insert = json!({
+				"track_id":bus, "device":"studio_room",
+				"preset":"Intimate Studio", "params":{"mix":100}
+			});
+			let send = |id| json!({"track_id":id,"bus_track_id":bus,"level_db":-18}).to_string();
+			streamed(
+				None,
+				None,
+				&[
+					("fx", "insert_device", &insert.to_string()),
+					("kit", "add_send", &send(kit)),
+					("keys", "add_send", &send(keys)),
+				],
+				"tool_calls",
+				usage(3200, 100, 0, 0.001),
+			)
+		}
+		_ => streamed(
+			None,
+			Some("One shared room."),
+			&[],
+			"stop",
+			usage(3400, 20, 0, 0.001),
+		),
+	})
+	.await;
+	let mut f = fixture(&server, |_| {});
+	f.session
+		.lock()
+		.unwrap()
+		.reset(cadenza_model::Document::new(before.clone()), None);
+	let result = f
+		.agent
+		.run_request(
+			"Humanize the kit and keys together with seed 41. Add a shared Studio Room return.",
+			&context(&f),
+			&Recorder::default(),
+			&CancelToken::new(),
+		)
+		.await
+		.unwrap();
+	assert_eq!(result.status, RequestStatus::Completed);
+	assert!(result.edited);
+	let requests = server.requests();
+	let tool = requests[0].body["tools"]
+		.as_array()
+		.unwrap()
+		.iter()
+		.find(|t| t["function"]["name"] == "humanize_notes")
+		.unwrap();
+	let schema = &tool["function"]["parameters"];
+	assert_eq!(schema["type"], "object");
+	assert!(
+		schema["properties"]["parts"]
+			.to_string()
+			.contains("pocket_bass")
+	);
+	assert!(Recorded::text_of(&requests[0].messages()[0]).contains("pocket_melody"));
+	duo::check_one_edit(&f.session, &before);
 }
 
 /// Cancels the token as soon as the first tool result arrives.

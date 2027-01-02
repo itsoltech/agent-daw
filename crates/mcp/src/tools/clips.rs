@@ -1,10 +1,12 @@
 //! MIDI clips and notes: creation, editing and the humanize/quantize helpers.
 
+use std::collections::BTreeSet;
+
 use cadenza_core::Tick;
 use cadenza_core::{ClipId, NoteId, TrackId};
 use cadenza_model::{
 	Clip, ClipPatch, Command, ModelError, Note, NoteBendPoint, NoteExpression, NotePatch,
-	NoteValuePoint,
+	NoteValuePoint, humanize, links,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -504,6 +506,135 @@ pub struct HumanizeNotesArgs {
 	/// Seed for the deterministic pseudo-random generator: the same seed always
 	/// produces the same result.
 	pub seed: u64,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct HumanizePart {
+	clip_id: ClipId,
+	profile: humanize::Profile,
+	/// Strength, 0 (unchanged) to 1 (full).
+	#[schemars(range(min = 0.0, max = 1.0))]
+	amount: f64,
+}
+
+/// Keep an object at the schema root for function-calling providers. The existing
+/// Rust helper and its callers still use HumanizeNotesArgs for simple jitter.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct HumanizeRequest {
+	/// One seed for the entire phrase.
+	seed: u64,
+	/// For one clip, pair with profile + amount or timing_beats + velocity.
+	clip_id: Option<ClipId>,
+	profile: Option<humanize::Profile>,
+	/// Profile strength, 0 (unchanged) to 1 (full).
+	#[schemars(range(min = 0.0, max = 1.0))]
+	amount: Option<f64>,
+	/// For several clips, pass one entry per independent part instead of single-clip fields.
+	#[schemars(length(min = 1))]
+	parts: Option<Vec<HumanizePart>>,
+	/// Profiles only. Set true only when every linked copy should change.
+	#[serde(default)]
+	include_linked: bool,
+	/// Simple jitter only. Maximum timing offset in beats.
+	#[schemars(range(min = 0.0))]
+	timing_beats: Option<f64>,
+	/// Simple jitter only. Maximum velocity offset (0..1).
+	#[schemars(range(min = 0.0, max = 1.0))]
+	velocity: Option<f32>,
+}
+
+impl HumanizeRequest {
+	pub(crate) fn apply(self, session: &mut Session) -> Result<(), McpError> {
+		let profile = (self.profile, self.amount);
+		let jitter = (self.timing_beats, self.velocity);
+		let parts = match (self.clip_id, self.parts, profile, jitter) {
+			(Some(clip_id), None, (None, None), (Some(timing_beats), Some(velocity)))
+				if !self.include_linked =>
+			{
+				if !timing_beats.is_finite()
+					|| timing_beats < 0.0
+					|| !(0.0..=1.0).contains(&velocity)
+				{
+					return Err(McpError::Invalid(
+						"expected timing_beats >= 0 and velocity in 0..=1".into(),
+					));
+				}
+				let args = HumanizeNotesArgs {
+					clip_id,
+					timing_beats,
+					velocity,
+					seed: self.seed,
+				};
+				return humanize_notes(session, args);
+			}
+			(Some(clip_id), None, (Some(profile), Some(amount)), (None, None)) => {
+				vec![HumanizePart {
+					clip_id,
+					profile,
+					amount,
+				}]
+			}
+			(None, Some(parts), (None, None), (None, None)) if !parts.is_empty() => parts,
+			_ => {
+				return Err(McpError::Invalid(
+					"use seed and exactly one of: nonempty parts, clip_id + profile + amount, or \
+					 clip_id + timing_beats + velocity"
+						.into(),
+				));
+			}
+		};
+
+		// Prepare every patch against the same snapshot. A failed part cannot leave
+		// earlier parts applied, even when there is no outer agent undo group.
+		let project = session.document().project();
+		let mut seen_clips = BTreeSet::new();
+		let mut seen_links = BTreeSet::new();
+		let mut commands = Vec::new();
+		for part in parts {
+			let id = part.clip_id;
+			let (_, clip) = project.find_clip(id).ok_or(ModelError::ClipNotFound(id))?;
+			if !seen_clips.insert(id) || clip.link.is_some_and(|link| !seen_links.insert(link)) {
+				return Err(McpError::Invalid(format!(
+					"clip {id} or a linked copy was already targeted"
+				)));
+			}
+			if !self.include_linked && links::link_count(project, id) > 1 {
+				return Err(McpError::Invalid(format!(
+					"clip {id} has linked copies. Check get_project and use include_linked only to change all copies"
+				)));
+			}
+			if let Some(track) = humanize::frozen_track(project, clip) {
+				return Err(McpError::Invalid(format!(
+					"unfreeze '{}' before editing clip {id}",
+					track.name
+				)));
+			}
+			let settings = humanize::Settings {
+				seed: self.seed,
+				amount: part.amount,
+				..humanize::Settings::preset(part.profile)
+			};
+			let plan = humanize::plan(project, id, &BTreeSet::new(), &settings)
+				.map_err(|message| McpError::Invalid(format!("clip {id}: {message}")))?;
+			if plan.stats.selected == 0 {
+				return Err(McpError::Invalid(format!(
+					"clip {id} has no visible MIDI notes"
+				)));
+			}
+			if let Some(command) = plan.command(id) {
+				commands.push(command);
+			}
+		}
+		if !commands.is_empty() {
+			session.document_mut().execute(Command::Batch {
+				label: "Humanize MIDI".into(),
+				commands,
+			})?;
+		}
+		Ok(())
+	}
 }
 
 /// Deterministic splitmix64 PRNG; no external dependency needed for this.

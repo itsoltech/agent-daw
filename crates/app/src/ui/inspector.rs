@@ -738,39 +738,7 @@ fn channel_controls(ui: &mut Ui, state: &mut AppState, track: Option<TrackId>) {
 		for s in &ch.sends {
 			crate::ui::mixer::send_row(ui, state, t, s, w + 4.0, property_salt(ui));
 		}
-		let buses: Vec<(TrackId, String)> = activity::displayed(state)
-			.tracks
-			.iter()
-			.filter(|b| {
-				b.kind == TrackKind::Bus && b.id != t && !ch.sends.iter().any(|s| s.target == b.id)
-			})
-			.map(|b| (b.id, b.name.clone()))
-			.collect();
-		if !buses.is_empty() {
-			ui.menu_button(
-				RichText::new(tr("+ Send"))
-					.font(theme::small())
-					.color(theme::TEXT_DIM),
-				|ui| {
-					for (bus, name) in buses {
-						if ui.button(name).clicked() {
-							state.apply(Command::AddSend {
-								track: t,
-								send: cadenza_model::Send::new(bus, -12.0),
-								index: None,
-							});
-							ui.close();
-						}
-					}
-				},
-			);
-		} else if ch.sends.is_empty() {
-			ui.label(
-				RichText::new(tr("No buses to send to"))
-					.font(theme::small())
-					.color(theme::TEXT_FAINT),
-			);
-		}
+		crate::ui::mixer::send_menu(ui, state, t, &ch);
 	}
 	section(ui, tr("INSERTS"));
 	activity::insert_targets(ui, state, track, vec2(ui.available_width(), 22.));
@@ -1451,7 +1419,7 @@ fn device_body(ui: &mut Ui, state: &mut AppState, r: DeviceRef) -> bool {
 	}
 	if let Some(
 		id @ ("poly_synth" | "electric_piano" | "drum_machine" | "drum_sampler" | "sampler"
-		| "instrument_rack" | "drum_designer" | "hybrid_synth" | "vintage"),
+		| "instrument_rack" | "drum_designer" | "hybrid_synth" | "vintage" | "studio_room"),
 	) = d.builtin_id()
 	{
 		compact_instrument(ui, state, r, id);
@@ -1785,7 +1753,7 @@ fn compact_instrument(ui: &mut Ui, state: &mut AppState, r: DeviceRef, id: &str)
 		"drum_machine" => drum_machine::compact_height(width),
 		"drum_sampler" => drum_sampler::compact_height(width),
 		"sampler" => sampler::compact_height(width),
-		"instrument_rack" | "hybrid_synth" | "drum_designer" | "vintage" => 460.0,
+		"instrument_rack" | "hybrid_synth" | "drum_designer" | "vintage" | "studio_room" => 460.0,
 		_ => poly_synth::compact_height(width, poly_synth::wavetable_count(state, r)),
 	};
 	let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
@@ -1813,7 +1781,7 @@ fn compact_instrument(ui: &mut Ui, state: &mut AppState, r: DeviceRef, id: &str)
 	};
 	match id {
 		"electric_piano" => electric_piano::electric_piano_body(ui, state, &cx, None),
-		"instrument_rack" | "hybrid_synth" | "drum_designer" | "vintage" => {
+		"instrument_rack" | "hybrid_synth" | "drum_designer" | "vintage" | "studio_room" => {
 			crate::ui::devices::sound_design::body(ui, state, &cx, None, None)
 		}
 		"drum_machine" => drum_machine::drum_machine_body(ui, state, &cx),

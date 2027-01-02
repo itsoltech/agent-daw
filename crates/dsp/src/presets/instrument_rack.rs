@@ -51,6 +51,74 @@ const ATTACKS: &[FactoryZone] = &[
 	FactoryZone::pad(RIDE, 51).decay(115.0).gain(-6.0),
 ];
 
+// Zone endpoints are inclusive. Assign each boundary to the harder layer.
+const ORGANIC: &[FactoryZone] = &[
+	FactoryZone::pad("Studio Kick v1.flac", 36)
+		.gain(-3.0)
+		.decay(240.0)
+		.vel(0.0, 0.33_f32.next_down()),
+	FactoryZone::pad("Studio Kick v2.flac", 36)
+		.gain(-3.0)
+		.decay(240.0)
+		.vel(0.33, 0.67_f32.next_down()),
+	FactoryZone::pad("Studio Kick v3.flac", 36)
+		.gain(-3.0)
+		.decay(240.0)
+		.vel(0.67, 1.0),
+	FactoryZone::pad("Studio Snare v1.flac", 38)
+		.gain(0.6)
+		.vel(0.0, 0.33_f32.next_down()),
+	FactoryZone::pad("Studio Snare v2.flac", 38)
+		.gain(0.6)
+		.vel(0.33, 0.67_f32.next_down()),
+	FactoryZone::pad("Studio Snare v3.flac", 38)
+		.gain(0.6)
+		.vel(0.67, 1.0),
+	FactoryZone::pad("Studio Snare Edge v1.flac", 40).vel(0.0, 0.5_f32.next_down()),
+	FactoryZone::pad("Studio Snare Edge v2.flac", 40).vel(0.5, 1.0),
+	FactoryZone::pad("Studio Side Stick v1.flac", 37)
+		.gain(-1.8)
+		.vel(0.0, 0.5_f32.next_down()),
+	FactoryZone::pad("Studio Side Stick v2.flac", 37)
+		.gain(-1.8)
+		.vel(0.5, 1.0),
+	FactoryZone::pad("Studio Hat Closed v1.flac", 42)
+		.gain(-7.7)
+		.pan(-0.16)
+		.choke(1)
+		.vel(0.0, 0.33_f32.next_down()),
+	FactoryZone::pad("Studio Hat Closed v2.flac", 42)
+		.gain(-7.7)
+		.pan(-0.16)
+		.choke(1)
+		.vel(0.33, 0.67_f32.next_down()),
+	FactoryZone::pad("Studio Hat Closed v3.flac", 42)
+		.gain(-7.7)
+		.pan(-0.16)
+		.choke(1)
+		.vel(0.67, 1.0),
+	FactoryZone::pad("Studio Hat Pedal v1.flac", 44)
+		.gain(-7.8)
+		.pan(-0.16)
+		.choke(1),
+	FactoryZone::pad("Studio Hat Open v1.flac", 46)
+		.gain(-9.0)
+		.pan(-0.16)
+		.choke(1)
+		.vel(0.0, 0.5_f32.next_down()),
+	FactoryZone::pad("Studio Hat Open v2.flac", 46)
+		.gain(-9.0)
+		.pan(-0.16)
+		.choke(1)
+		.vel(0.5, 1.0),
+	FactoryZone::pad("Studio Tom v1.flac", 45)
+		.gain(-7.2)
+		.vel(0.0, 0.5_f32.next_down()),
+	FactoryZone::pad("Studio Tom v2.flac", 45)
+		.gain(-7.2)
+		.vel(0.5, 1.0),
+];
+
 pub(super) const PRESETS: &[FactoryPreset] = &[
 	preset(
 		"Warm Keys",
@@ -399,4 +467,178 @@ pub(super) const PRESETS: &[FactoryPreset] = &[
 		ATTACKS,
 	)
 	.category("Hip-Hop"),
+	sampled(
+		"Organic Drums",
+		"Three recorded velocity layers on kick, snare and closed hats above a modeled body. \
+		 Vary hands and rebound with macro 1, move the strike and tone with 2, \
+		 adjust the sampled layer with 3 and open the drum room with 4.",
+		&[
+			("drum_hat_decay", 78.0),
+			("drum_hat_level", -20.0),
+			("drum_hat_metal", 16.0),
+			("drum_hat_open_decay", 520.0),
+			("drum_hat_tune", -1.0),
+			("drum_kick_beater", 22.0),
+			("drum_kick_body", 71.0),
+			("drum_kick_damping", 47.0),
+			("drum_kick_decay", 432.0),
+			("drum_kick_shell", 0.8),
+			("drum_kick_sweep", 26.0),
+			("drum_kick_tune", -0.75),
+			("drum_level", -1.0),
+			("drum_mute", 0.0),
+			("drum_rim_level", -9.0),
+			("drum_rim_shell", -1.7),
+			("drum_room", 15.0),
+			("drum_seed", 71.0),
+			("drum_snare_body", 70.0),
+			("drum_snare_brightness", 35.0),
+			("drum_snare_damping", 51.0),
+			("drum_snare_level", -4.5),
+			("drum_snare_shell", -1.5),
+			("drum_snare_stick", 23.0),
+			("drum_snare_tune", -0.9),
+			("drum_snare_wire_decay", 244.0),
+			("drum_snare_wires", 32.0),
+			("drum_tone", 33.0),
+			("drum_variation", 61.0),
+			("ep_mute", 1.0),
+			("gain", -2.0),
+			("sample_amp_attack", 0.15),
+			("sample_bus_hp", 185.0),
+			("sample_bus_lp", 14500.0),
+			("sample_gain", 0.0),
+			("sample_level", -1.0),
+			("sample_mode", 1.0),
+			("synth_mute", 1.0),
+			("drum_hands", 58.0),
+			("drum_position", 36.0),
+			("drum_rebound", 48.0),
+			("macro1", 50.0),
+			("macro1_target", target("drum_hands")),
+			("macro1_min", -58.0),
+			("macro1_max", 42.0),
+			("macro1_target2", target("drum_rebound")),
+			("macro1_min2", -48.0),
+			("macro1_max2", 42.0),
+			("macro2", 50.0),
+			("macro2_target", target("drum_position")),
+			("macro2_min", -36.0),
+			("macro2_max", 48.0),
+			("macro2_target2", target("drum_tone")),
+			("macro2_min2", -15.0),
+			("macro2_max2", 18.0),
+			("macro3", 75.0),
+			("macro3_target", target("sample_level")),
+			("macro3_min", -30.0),
+			("macro3_max", 10.0),
+			("macro4_target", target("drum_room")),
+			("macro4_max", 48.0),
+		],
+		ORGANIC,
+	)
+	.category("Acoustic"),
+	preset(
+		"Room Keys",
+		"Soft modeled strings with a quiet electric layer. Hold related notes or use the pedal \
+		 to let the strings ring together. Adjust key mechanics with macro 1, sympathetic \
+		 resonance with 2, electric level with 3 and hammer brightness with 4.",
+		&[
+			("ep_bell", 12.0),
+			("ep_brightness", 24.0),
+			("ep_bus_chorus", 6.0),
+			("ep_bus_hp", 150.0),
+			("ep_fine", -4.0),
+			("ep_level", -15.0),
+			("ep_tremolo_depth", 5.0),
+			("ep_tremolo_rate", 2.4),
+			("gain", 3.0),
+			("synth_additive", 16.0),
+			("synth_attack", 3.0),
+			("synth_bus_hp", 83.0),
+			("synth_cutoff", 2050.0),
+			("synth_damping", 72.0),
+			("synth_decay", 3500.0),
+			("synth_drift", 1.4),
+			("synth_fm_decay", 192.0),
+			("synth_fm_env", 1.1),
+			("synth_fm_index", 0.19),
+			("synth_fm_level", 21.0),
+			("synth_fm_ratio", 1.0),
+			("synth_hammer", 39.0),
+			("synth_level", -1.0),
+			("synth_material", 12.0),
+			("synth_mod_cutoff", 8.0),
+			("synth_mod_partials", 61.0),
+			("synth_osc1_level", 11.0),
+			("synth_osc2_cents", 2.4),
+			("synth_osc2_level", 12.0),
+			("synth_osc2_wave", 0.0),
+			("synth_partial2", 47.0),
+			("synth_partial3", 25.0),
+			("synth_phase_reset", 0.0),
+			("synth_release", 334.0),
+			("synth_resonator", 27.0),
+			("synth_resonator_decay", 920.0),
+			("synth_stretch", 4.0),
+			("synth_string", 44.0),
+			("synth_string_decay", 3960.0),
+			("synth_sustain", 6.0),
+			("synth_velocity_sensitivity", 87.0),
+			("synth_width", 49.0),
+			("synth_sympathy", 43.0),
+			("synth_action", 34.0),
+			("synth_key_off", 24.0),
+			("macro1", 50.0),
+			("macro1_target", target("synth_action")),
+			("macro1_min", -34.0),
+			("macro1_max", 48.0),
+			("macro1_target2", target("synth_key_off")),
+			("macro1_min2", -24.0),
+			("macro1_max2", 46.0),
+			("macro2", 50.0),
+			("macro2_target", target("synth_sympathy")),
+			("macro2_min", -43.0),
+			("macro2_max", 57.0),
+			("macro3_target", target("ep_level")),
+			("macro3_max", 18.0),
+			("macro3_target2", target("ep_bell")),
+			("macro3_max2", 14.0),
+			("macro4_target", target("synth_hammer")),
+			("macro4_max", 32.0),
+			("macro4_target2", target("synth_cutoff")),
+			("macro4_max2", 14.0),
+		],
+	)
+	.category("Keys"),
 ];
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn every_organic_strike_selects_exactly_one_recording() {
+		for key in [36, 37, 38, 40, 42, 44, 45, 46] {
+			let zones: Vec<_> = ORGANIC.iter().filter(|z| z.root_key == key).collect();
+			for velocity in [0.0, 0.33, 0.5, 0.67, 1.0]
+				.into_iter()
+				.chain(zones.iter().flat_map(|z| [z.vel_low, z.vel_high]))
+			{
+				assert_eq!(
+					zones
+						.iter()
+						.filter(|z| (z.vel_low..=z.vel_high).contains(&velocity))
+						.count(),
+					1,
+					"{key} at {velocity}"
+				);
+			}
+			assert!(
+				zones
+					.windows(2)
+					.all(|p| p[0].vel_high.next_up() == p[1].vel_low)
+			);
+		}
+	}
+}

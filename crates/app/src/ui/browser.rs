@@ -12,7 +12,9 @@ use cadenza_model::DeviceKind;
 use egui::{CollapsingHeader, Id, RichText, Sense, Ui};
 
 use crate::state::AppState;
-use crate::state::browser::{BrowserItem, Source, instrument_family, preset_matches};
+use crate::state::browser::{
+	BrowserItem, CATEGORIES, PLUGINS, Source, instrument_family, preset_matches,
+};
 use crate::state::dnd::Payload;
 use crate::state::files::{self, FileFilter, FileKind};
 use crate::theme;
@@ -28,6 +30,7 @@ enum Tab {
 #[derive(Default)]
 pub struct BrowserUi {
 	query: String,
+	category: Option<&'static str>,
 	tab: Tab,
 }
 
@@ -137,11 +140,38 @@ impl BrowserUi {
 			egui::TextEdit::singleline(&mut self.query)
 				.hint_text(tr("Search devices…"))
 				.desired_width(f32::INFINITY),
-		);
+		)
+		.widget_info(|| {
+			egui::WidgetInfo::labeled(
+				egui::WidgetType::TextEdit,
+				ui.is_enabled(),
+				tr("Search devices…"),
+			)
+		});
+		let all = tr("All devices");
+		let category = egui::ComboBox::from_id_salt("browser-device-category")
+			.selected_text(self.category.map_or(all, tr_str))
+			.width(ui.available_width())
+			.show_ui(ui, |ui| {
+				ui.selectable_value(&mut self.category, None, all);
+				for &(title, _) in CATEGORIES {
+					ui.selectable_value(&mut self.category, Some(title), tr_str(title));
+				}
+				ui.separator();
+				ui.selectable_value(&mut self.category, Some(PLUGINS), tr_str(PLUGINS));
+			});
+		category.response.widget_info(|| {
+			egui::WidgetInfo::labeled(
+				egui::WidgetType::ComboBox,
+				ui.is_enabled(),
+				tr("Device category"),
+			)
+		});
 		ui.add_space(2.0);
 		let items: Vec<BrowserItem> = state
 			.browser_items()
 			.iter()
+			.filter(|i| self.category.is_none_or(|c| i.category() == c))
 			.filter(|i| i.matches(&self.query))
 			.cloned()
 			.collect();
@@ -185,9 +215,9 @@ impl BrowserUi {
 							.font(theme::semibold(11.5))
 							.color(theme::TEXT_DIM),
 					)
-					// Reveal matches without changing the unfiltered list's fold state.
-					.id_salt((title, searching))
-					.default_open(searching || !matches!(source, Source::Sampler(_)))
+					.id_salt(title)
+					.default_open(true)
+					.open((!self.query.trim().is_empty()).then_some(true))
 					.show(ui, |ui| {
 						let mut previous = "";
 						for item in list {
@@ -207,9 +237,10 @@ impl BrowserUi {
 						}
 					});
 				}
-				if items.is_empty() {
-					ui.label(RichText::new(tr("No matches")).color(theme::TEXT_FAINT));
-				} else if !searching && !items.iter().any(|i| i.source == Source::Plugin) {
+				if self.query.trim().is_empty()
+					&& self.category.is_none_or(|c| c == PLUGINS)
+					&& !items.iter().any(|i| i.source == Source::Plugin)
+				{
 					ui.add_space(6.0);
 					ui.label(
 						RichText::new(tr(
@@ -217,6 +248,12 @@ impl BrowserUi {
 						))
 						.font(theme::small())
 						.color(theme::TEXT_FAINT),
+					);
+				} else if items.is_empty() {
+					ui.label(
+						RichText::new(tr("No matching devices"))
+							.font(theme::small())
+							.color(theme::TEXT_DIM),
 					);
 				}
 			});

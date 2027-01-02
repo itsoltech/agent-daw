@@ -212,7 +212,7 @@ pub static INFO: DeviceInfo = DeviceInfo {
 		Sampler with editable zones (sample_) and Drum Designer (drum_, muted by default). \
 		Set each layer's key and velocity splits, shift, fine tuning, level, pan, filters, drive and \
 		chorus independently. Four macros each add two ranged offsets. Use track inserts for shared \
-		effects. Try Warm Keys under a vocal, Layer Bass for mono sub or Attack and Body for GM drums.",
+		effects. Try Room Keys for pedal resonance, Layer Bass for mono sub or Organic Drums for GM drums.",
 	params: &PARAMS,
 };
 

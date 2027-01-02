@@ -1,8 +1,45 @@
 //! The device list behind the browser panel: built-in devices and scanned plugins.
 
-use crate::i18n::mark;
 use cadenza_dsp::{DeviceRole, FactoryPreset};
 use cadenza_plugin_host::PluginCatalog;
+
+use crate::i18n::{mark, tr_str};
+
+/// Display order in the browser. Device roles still determine insertion and drops.
+pub const CATEGORIES: &[(&str, &[&str])] = &[
+	(
+		mark("Keys & synths"),
+		&["hybrid_synth", "poly_synth", "electric_piano"],
+	),
+	(
+		mark("Drums"),
+		&["drum_designer", "drum_machine", "drum_sampler"],
+	),
+	(mark("Racks & samplers"), &["instrument_rack", "sampler"]),
+	(
+		mark("Dynamics & gain"),
+		&["compressor", "limiter", "transient_shaper", "gain"],
+	),
+	(mark("EQ & pitch"), &["eq", "pitch_correct"]),
+	(
+		mark("Space & modulation"),
+		&["reverb", "studio_room", "delay", "chorus"],
+	),
+	(
+		mark("Saturation & texture"),
+		&[
+			"saturator",
+			"multiband_saturator",
+			"resonant_saturator",
+			"guitar_amp",
+			"wah",
+			"amp_cab",
+			"rate_reducer",
+			"vintage",
+		],
+	),
+];
+pub const PLUGINS: &str = mark("Plugins");
 
 /// Where a device comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,35 +69,66 @@ impl BrowserItem {
 		matches!(self.source, Source::Sampler(_)).then_some(self.name.as_str())
 	}
 
+	pub fn category(&self) -> &'static str {
+		if self.source == Source::Plugin {
+			return PLUGINS;
+		}
+		CATEGORIES
+			.iter()
+			.find(|(_, ids)| ids.contains(&self.id.as_str()))
+			.map_or("", |(name, _)| name)
+	}
+
 	pub fn matches(&self, query: &str) -> bool {
 		let q = query.trim().to_lowercase();
-		q.is_empty()
-			|| q.split_whitespace().all(|word| {
-				self.name.to_lowercase().contains(word)
-					|| self.detail.to_lowercase().contains(word)
-					|| self.id.to_lowercase().contains(word)
-					|| match self.source {
-						Source::Sampler(category) => instrument_match(category, &self.name, word),
-						Source::Builtin => match self.id.as_str() {
-							"drum_designer" => "snare kick ghost kit cymbal percussion",
-							"hybrid_synth" => {
-								"synthesizer fm additive physical string resonator mono sub"
-							}
-							"instrument_rack" => "layer split multisample macro",
-							"vintage" => "tape vinyl wow flutter lo-fi lofi early sampler",
-							"pitch_correct" => {
-								"vocal tune auto tune autotune auto-tune pitch correction"
-							}
-							"guitar_amp" => {
-								"gitara gitarowy wzmacniacz kolumna przester distortion overdrive crunch cabinet"
-							}
-							"wah" => "wah-wah auto-wah autowah guitar gitara kaczka pedał pedal",
-							_ => "",
-						}
-						.contains(word),
-						Source::Plugin => false,
-					}
-			})
+		if q.is_empty() {
+			return true;
+		}
+		// Exact recorded instrument names have a dedicated device row.
+		// Still allow searching for a longer preset name on a different synth.
+		if self.source == Source::Builtin
+			&& cadenza_dsp::factory_presets("sampler").iter().any(|p| {
+				matches!(p.category, "Acoustic" | "Guitar") && p.name.eq_ignore_ascii_case(&q)
+			}) {
+			return false;
+		}
+		let aliases = match self.id.as_str() {
+			"drum_designer" => "snare kick ghost kit cymbal percussion hands position rebound",
+			"hybrid_synth" => {
+				"synthesizer fm additive physical string resonator mono sub piano sympathy action key off palm mute pluck slide"
+			}
+			"instrument_rack" => "layer split multisample macro velocity",
+			"studio_room" => "reverb ambience early reflections shared return",
+			"vintage" => "tape vinyl wow flutter lo-fi lofi early sampler",
+			"pitch_correct" => "vocal tune auto tune autotune auto-tune pitch correction",
+			"guitar_amp" => {
+				"gitara gitarowy wzmacniacz kolumna przester distortion overdrive crunch cabinet"
+			}
+			"wah" => "wah-wah auto-wah autowah guitar gitara kaczka pedał pedal",
+			_ => "",
+		};
+		let category = self.category();
+		let text = format!(
+			"{} {} {} {} {} {aliases}",
+			self.name,
+			self.detail,
+			self.id,
+			category,
+			tr_str(category)
+		)
+		.to_lowercase();
+		q.split_whitespace().all(|word| {
+			text.contains(word)
+				|| matches!(self.source, Source::Sampler(c) if instrument_match(c, &self.name, word))
+				|| self.source == Source::Builtin
+					&& cadenza_dsp::factory_presets(&self.id)
+						.iter()
+						// Recorded instruments already have dedicated rows.
+						.filter(|p| {
+							self.id != "sampler" || !matches!(p.category, "Acoustic" | "Guitar")
+						})
+						.any(|preset| preset.name.to_lowercase().contains(word))
+		})
 	}
 }
 
@@ -307,14 +375,47 @@ mod tests {
 			all.iter()
 				.any(|i| i.id == "reverb" && i.role == DeviceRole::Effect)
 		);
-		let found: Vec<_> = all.iter().filter(|i| i.matches("REV")).collect();
-		assert_eq!(found.len(), 1);
+		let found: Vec<_> = all
+			.iter()
+			.filter(|i| i.matches("REVERB"))
+			.map(|i| i.id.as_str())
+			.collect();
+		assert_eq!(found, ["reverb", "studio_room"]);
 		assert!(all.iter().all(|i| i.matches("  ")));
 		assert!(!all.iter().any(|i| i.matches("zzz")));
 		for query in ["auto tune", "Auto-Tune", "autotune", "vocal tune"] {
 			assert!(
 				all.iter()
 					.any(|i| i.id == "pitch_correct" && i.matches(query))
+			);
+		}
+	}
+
+	#[test]
+	fn categories_cover_every_builtin_once() {
+		let all: Vec<_> = items(None)
+			.into_iter()
+			.filter(|i| i.source == Source::Builtin)
+			.collect();
+		assert_eq!(
+			all.len(),
+			CATEGORIES.iter().map(|(_, ids)| ids.len()).sum::<usize>()
+		);
+		for item in &all {
+			assert!(!item.category().is_empty(), "{}", item.id);
+			assert!(item.matches(item.category()));
+		}
+		for (id, name) in [
+			("hybrid_synth", "Felt Upright"),
+			("hybrid_synth", "Finger Bass"),
+			("drum_designer", "Live Pocket"),
+			("instrument_rack", "Room Keys"),
+			("instrument_rack", "Organic Drums"),
+			("studio_room", "Intimate Studio"),
+		] {
+			assert!(
+				all.iter().any(|item| item.id == id && item.matches(name)),
+				"{name}"
 			);
 		}
 	}

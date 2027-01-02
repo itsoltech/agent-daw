@@ -1,5 +1,3 @@
-use std::sync::{Arc, Mutex};
-
 use cadenza_dsp::instruments::{
 	drum_designer as dsp,
 	drum_sampler::{PADS, pad_name},
@@ -8,11 +6,21 @@ use cadenza_dsp::{MidiEvent, Processor, Transport};
 use egui::{Key, Modifiers};
 
 use super::*;
-use crate::jobs::Job;
 
 const GHOST: f32 = 0.24;
+const KIT: &[(&str, &str)] = &[
+	("tune", mark("Tune")),
+	("tone", mark("Tone")),
+	("room", mark("Room")),
+	("hands", mark("Hands")),
+	("position", mark("Position")),
+	("rebound", mark("Rebound")),
+	("variation", mark("Variation")),
+	("seed", mark("Seed")),
+	("gain", mark("Gain")),
+];
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Hit {
 	note: u8,
 	velocity: f32,
@@ -136,7 +144,7 @@ pub(super) fn kit(
 	} else {
 		let [a, b] = sections(ui, [296., 336.], h);
 		let width = ui.available_width() - 14.;
-		let rows = 6_usize.div_ceil(columns(width, 6));
+		let rows = KIT.len().div_ceil(columns(width, KIT.len()));
 		[a, b, strip(ui, 36. + ROW * rows as f32)]
 	};
 	grid(ui, state, p, pads, instrument);
@@ -183,23 +191,10 @@ pub(super) fn kit(
 		})
 		.collect();
 	let (display, knobs) = above_knobs(voice, controls.len());
-	waveform(ui, state, p, hit, display, color);
+	show_hits(ui, state, p, hit, display, color);
 	p.knobs(ui, state, knobs, &controls, color);
 	let a = panel(ui, kit, mark("Kit"), theme::TEXT);
-	p.knobs(
-		ui,
-		state,
-		a,
-		&[
-			("tune", mark("Tune")),
-			("tone", mark("Tone")),
-			("room", mark("Room")),
-			("variation", mark("Variation")),
-			("seed", mark("Seed")),
-			("gain", mark("Gain")),
-		],
-		theme::TEXT,
-	);
+	p.knobs(ui, state, a, KIT, theme::TEXT);
 }
 
 fn grid(
@@ -365,42 +360,51 @@ fn grid(
 	}
 }
 
-#[derive(Default)]
-struct Wave {
-	key: Option<(u8, f32, Vec<f32>)>,
-	job: Option<Job<Vec<(f32, f32)>>>,
-	peaks: Vec<(f32, f32)>,
-}
+// A close pair and a pause expose alternation and recovery at a constant velocity.
+const HITS: [usize; 4] = [0, 80, 120, 240];
 
-/// The first strike after reset at this velocity, before track or rack processing.
-/// Only committed edits trigger work. Dragging never starts a render per frame.
-fn waveform(ui: &mut Ui, state: &AppState, p: Patch, hit: Hit, rect: Rect, color: Color32) {
+fn show_hits(ui: &mut Ui, state: &AppState, p: Patch, hit: Hit, rect: Rect, color: Color32) {
 	let painter = plot(ui, rect);
-	let key = p.id("drum-preview");
-	type Shared = Arc<Mutex<Wave>>;
-	let shared = ui.data_mut(|d| d.get_temp_mut_or_default::<Shared>(key).clone());
-	let mut wave = shared.lock().unwrap_or_else(|e| e.into_inner());
+	let id = p.id("four-hits");
+	let mut repeat = ui.data(|d| d.get_temp(id)).unwrap_or(false);
+	let mut overlay = ui.new_child(
+		UiBuilder::new()
+			.max_rect(rect.shrink(4.))
+			.layout(Layout::right_to_left(Align::Min)),
+	);
+	if overlay
+		.add(egui::Button::selectable(repeat, tr("4 hits")).small())
+		.on_hover_text(tr(
+			"Compare four strikes at the same velocity before layer and track effects.",
+		))
+		.clicked()
+	{
+		repeat = !repeat;
+		ui.data_mut(|d| d.insert_temp(id, repeat));
+	}
 	let params = dsp::INFO
 		.params
 		.iter()
 		.map(|param| devices::stored(state, p.cx.r, p.cx.info, p.param(param.id).id))
 		.collect::<Vec<_>>();
-	let patch = (hit.note, hit.velocity, params);
-	if let Some(peaks) = wave.job.as_ref().and_then(Job::poll) {
-		wave.job = None;
-		wave.peaks = peaks.unwrap_or_default();
+	let peaks = waveform(
+		ui,
+		p.id("drum-preview"),
+		rect,
+		(hit, repeat, params),
+		|(hit, repeat, values)| peaks(hit, repeat, &values),
+	);
+	if repeat {
+		for i in HITS[1..].iter().copied() {
+			painter.vline(
+				rect.left() + i as f32 * rect.width() / 400.,
+				rect.y_range(),
+				Stroke::new(1., color.gamma_multiply(0.45)),
+			);
+		}
 	}
-	if wave.job.is_none() && wave.key.as_ref() != Some(&patch) {
-		let values = patch.2.clone();
-		wave.key = Some(patch);
-		wave.job = Some(Job::spawn("drum-wave", None, move || peaks(hit, &values)));
-	}
-	if wave.job.is_some() {
-		ui.ctx()
-			.request_repaint_after(std::time::Duration::from_millis(25));
-	}
-	let width = rect.width() / wave.peaks.len().max(1) as f32;
-	for (i, &(low, high)) in wave.peaks.iter().enumerate() {
+	let width = rect.width() / peaks.len().max(1) as f32;
+	for (i, &(low, high)) in peaks.iter().enumerate() {
 		let y = |v: f32| rect.center().y - v * rect.height() * 0.48;
 		painter.vline(
 			rect.left() + i as f32 * width,
@@ -417,7 +421,7 @@ fn waveform(ui: &mut Ui, state: &AppState, p: Patch, hit: Hit, rect: Rect, color
 	);
 }
 
-fn peaks(hit: Hit, values: &[f32]) -> Vec<(f32, f32)> {
+fn peaks(hit: Hit, repeat: bool, values: &[f32]) -> Peaks {
 	let mut dsp = dsp::DrumDesigner::new();
 	dsp.prepare(48000., 120);
 	for (i, &v) in values.iter().enumerate() {
@@ -435,7 +439,11 @@ fn peaks(hit: Hit, values: &[f32]) -> Vec<(f32, f32)> {
 			dsp.process(
 				&mut left,
 				&mut [0.; 120],
-				if i == 0 { &event } else { &[] },
+				if i == 0 || repeat && HITS.contains(&i) {
+					&event
+				} else {
+					&[]
+				},
 				&Transport::default(),
 			);
 			left.into_iter()

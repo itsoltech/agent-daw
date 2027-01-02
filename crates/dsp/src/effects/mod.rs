@@ -14,6 +14,7 @@ pub mod rate_reducer;
 pub mod resonant_saturator;
 pub mod reverb;
 pub mod saturator;
+pub mod studio_room;
 pub mod transient_shaper;
 pub mod vintage;
 pub mod wah;

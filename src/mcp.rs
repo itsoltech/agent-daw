@@ -73,11 +73,11 @@ struct Humanize {
     length_pct: Option<f64>,
     /// Total spread in milliseconds, -100..100. Negative plays high notes first.
     strum_ms: Option<f64>,
-    /// Boom bap only. Shift GM snare hits in milliseconds, -50..50.
+    /// Boom bap or Pocket Drums. Shift GM snare hits in milliseconds, -50..50.
     snare_ms: Option<f64>,
     /// Share timing variation across simultaneous notes.
     group_chords: Option<bool>,
-    /// Boom bap only. Keep the first kick of the bar on the beat.
+    /// Boom bap or Pocket Drums. Keep the first kick of the bar on the beat.
     protect_downbeat: Option<bool>,
     /// Restrict to these note references, e.g. ["@n1","@n2"]. Intersects pitch and range.
     ids: Option<Vec<String>>,

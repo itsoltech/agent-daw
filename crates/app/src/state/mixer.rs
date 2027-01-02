@@ -142,6 +142,36 @@ pub fn new_bus_from(project: &Project, track: TrackId) -> Option<(Command, Track
 	))
 }
 
+/// Add a parallel room without changing the dry route. Further players
+/// reach this same return via the ordinary send menu.
+pub fn studio_return(project: &Project, source: TrackId) -> Option<Command> {
+	let t = project.track(source)?;
+	if !matches!(t.kind, TrackKind::Instrument | TrackKind::Audio) {
+		return None;
+	}
+	let mut room = edits::new_track(project, TrackKind::Bus);
+	let id = room.id;
+	room.name = "Studio Room".into();
+	let mut n = 2;
+	while project.tracks.iter().any(|other| other.name == room.name) {
+		room.name = format!("Studio Room {n}");
+		n += 1;
+	}
+	let effect = Device::builtin("studio_room", "Studio Room").with_param("mix", 100.);
+	room.channel.inserts.push(effect);
+	Some(Command::Batch {
+		label: format!("{} · Studio Room", tr("Add send")),
+		commands: vec![
+			edits::add_track_at_end(project, room),
+			Command::AddSend {
+				track: source,
+				send: cadenza_model::Send::new(id, -15.),
+				index: None,
+			},
+		],
+	})
+}
+
 /// A device on another strip that can take `source` as its sidechain key.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SidechainTarget {
@@ -349,6 +379,30 @@ mod tests {
 		assert_eq!(p.track(id).unwrap().channel.output, Output::Bus(bus));
 		assert_eq!(doc.history_labels().len(), 1);
 		assert!(new_bus_from(p, bus).is_none(), "not from a bus");
+	}
+
+	#[test]
+	fn studio_return_is_wet_post_fader_and_undone_with_its_send() {
+		let mut p = Project::new("Room");
+		let mut keys = Track::new("Keys", TrackKind::Instrument);
+		let group = Track::new("Studio Room", TrackKind::Bus);
+		let dry = Output::Bus(group.id);
+		keys.channel.output = dry;
+		let source = keys.id;
+		p.tracks = vec![keys, group];
+		let mut doc = Document::new(p.clone());
+		doc.execute(studio_return(&p, source).unwrap()).unwrap();
+		let mix = doc.project();
+		let room = &mix.tracks[2];
+		assert_eq!(room.name, "Studio Room 2");
+		assert_eq!(room.channel.inserts[0].params["mix"], 100.);
+		assert_eq!(mix.tracks[0].channel.output, dry);
+		let send = &mix.tracks[0].channel.sends[0];
+		assert_eq!(send.target, room.id);
+		assert!(!send.pre_fader);
+		assert!(studio_return(mix, room.id).is_none());
+		doc.undo().unwrap();
+		assert_eq!(doc.project(), &p);
 	}
 
 	#[test]

@@ -231,7 +231,7 @@ fn additive(ui: &mut Ui, state: &mut AppState, p: Patch, h: f32) {
 }
 
 fn acoustic(ui: &mut Ui, state: &mut AppState, p: Patch, h: f32) {
-	let [a, b] = sections(ui, [276., 276.], h);
+	let [a, b, touch] = sections(ui, [276., 276., 250.], h.max(250.));
 	let (display, knobs) = above_knobs(panel(ui, a, mark("String"), FM), 4);
 	let painter = plot(ui, display);
 	let r = display.shrink(8.);
@@ -250,7 +250,7 @@ fn acoustic(ui: &mut Ui, state: &mut AppState, p: Patch, h: f32) {
 	let at = pos2(x, r.top() + r.height() * 0.06);
 	painter.circle_filled(at, 4., FM);
 	let resp = ui
-		.interact(display, p.id("pluck"), Sense::click_and_drag())
+		.interact(display, p.id("pluck_position"), Sense::click_and_drag())
 		.on_hover_cursor(CursorIcon::ResizeHorizontal);
 	if let Some(pos) = resp.interact_pointer_pos() {
 		p.gesture(
@@ -270,7 +270,7 @@ fn acoustic(ui: &mut Ui, state: &mut AppState, p: Patch, h: f32) {
 			("string", mark("Level")),
 			("string_decay", mark("Decay")),
 			("damping", mark("Damping")),
-			("pluck_position", mark("Pluck")),
+			("pluck_position", mark("Position")),
 		],
 		FM,
 	);
@@ -306,6 +306,30 @@ fn acoustic(ui: &mut Ui, state: &mut AppState, p: Patch, h: f32) {
 			("hammer", mark("Hammer")),
 		],
 		BODY,
+	);
+	let keys = touch.with_max_y(touch.center().y - GAP * 0.5);
+	let bass = touch.with_min_y(touch.center().y + GAP * 0.5);
+	p.knobs(
+		ui,
+		state,
+		panel(ui, keys, mark("Keys"), OSC),
+		&[
+			("sympathy", mark("Sympathy")),
+			("action", mark("Action")),
+			("key_off", mark("Key Off")),
+		],
+		OSC,
+	);
+	p.knobs(
+		ui,
+		state,
+		panel(ui, bass, mark("Bass"), AMP),
+		&[
+			("pluck", mark("Pluck")),
+			("palm_mute", mark("Palm Mute")),
+			("slide", mark("Slide")),
+		],
+		AMP,
 	);
 }
 

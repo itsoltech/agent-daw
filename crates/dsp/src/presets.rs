@@ -11,6 +11,7 @@ mod instrument_rack;
 mod instruments;
 mod poly_synth;
 mod recordings;
+mod studio_room;
 mod vintage;
 
 pub use drum_sampler::KIT_SAMPLES;
@@ -464,6 +465,7 @@ pub fn factory_presets(id: &str) -> &'static [FactoryPreset] {
 		"compressor" => effects::COMPRESSOR,
 		"limiter" => effects::LIMITER,
 		"reverb" => effects::REVERB,
+		"studio_room" => studio_room::PRESETS,
 		"delay" => effects::DELAY,
 		"chorus" => effects::CHORUS,
 		"saturator" => effects::SATURATOR,

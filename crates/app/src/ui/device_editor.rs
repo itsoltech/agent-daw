@@ -256,7 +256,7 @@ impl DeviceEditorUi {
 			self.synth.release(state);
 		}
 		match cx.info.id {
-			"hybrid_synth" | "instrument_rack" | "drum_designer" | "vintage" => {
+			"hybrid_synth" | "instrument_rack" | "drum_designer" | "vintage" | "studio_room" => {
 				if cx.info.id != "instrument_rack" {
 					self.instrument.zones.release(state);
 					self.instrument.clear();

@@ -1,5 +1,7 @@
 //! Non-destructive comparison of two performances against the piano-roll source.
 //! Only the display samples are view state. Playback and Apply share the model plan.
+mod ensemble;
+
 use std::collections::HashMap;
 
 use cadenza_core::ClipId;
@@ -47,6 +49,10 @@ fn profile_name(profile: Profile) -> &'static str {
 		Profile::Strumming => tr("Strumming"),
 		Profile::Winds => tr("Winds"),
 		Profile::Bowing => tr("Bowing"),
+		Profile::PocketDrums => tr("Pocket Drums"),
+		Profile::PocketKeys => tr("Pocket Keys"),
+		Profile::PocketBass => tr("Pocket Bass"),
+		Profile::PocketMelody => tr("Pocket Melody"),
 	}
 }
 
@@ -118,6 +124,7 @@ impl HumanizeUi {
 								audition(state, which);
 							}
 						});
+						ensemble::show(ui, state, which);
 						ui.add_space(8.0);
 						let settings = state.humanize_settings(which);
 						if self.chart.as_ref().is_none_or(|c| {
@@ -150,7 +157,7 @@ impl HumanizeUi {
 					ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
 						ui.spacing_mut().button_padding = vec2(16.0, 6.0);
 						let can_apply =
-							editing && self.chart.as_ref().is_some_and(|c| c.stats.changed > 0);
+							editing && (self.chart.as_ref().is_some_and(|c| c.stats.changed > 0) || state.humanize_accompaniment_changed(which));
 						ui.add_enabled_ui(can_apply, |ui| {
 							let label = if editing {
 								trf("Apply {variant}", &[("variant", &name(which))])
@@ -252,7 +259,7 @@ fn options(ui: &mut Ui, settings: &mut Settings) {
 				theme::section_label(ui, tr("Profile"));
 				let row_height = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
 				egui::ComboBox::from_id_salt("humanize-profile")
-					.width(132.0)
+					.width(164.0)
 					.height(row_height * Profile::ALL.len() as f32)
 					.selected_text(profile_name(settings.profile))
 					.show_ui(ui, |ui| {
@@ -282,6 +289,14 @@ fn options(ui: &mut Ui, settings: &mut Settings) {
 					settings.seed = settings.seed.wrapping_add(1);
 				}
 			});
+			if settings.profile.is_pocket() {
+				ui.label(
+					RichText::new(tr(
+						"Use the same seed across parts to share a four-bar phrase.",
+					))
+					.color(theme::TEXT_DIM),
+				);
+			}
 			ui.add_space(5.0);
 			ui.separator();
 			ui.add_space(5.0);
@@ -311,7 +326,7 @@ fn options(ui: &mut Ui, settings: &mut Settings) {
 				left.horizontal_wrapped(|ui| {
 					ui.checkbox(&mut settings.group_chords, tr("Group chords"))
 						.on_hover_text(tr("Move chord notes together"));
-					if settings.profile == Profile::BoomBap {
+					if settings.profile.is_drums() {
 						ui.checkbox(&mut settings.protect_downbeat, tr("Protect downbeat"))
 							.on_hover_text(tr("Keep the kick on the downbeat"));
 					}
@@ -334,10 +349,12 @@ fn options(ui: &mut Ui, settings: &mut Settings) {
 						.suffix(" ms")
 						.max_decimals(1),
 				)
-				.on_hover_text(tr(
-					"Spread chord notes from low to high. Negative values reverse the order.",
-				));
-				if settings.profile == Profile::BoomBap {
+				.on_hover_text(if settings.profile == Profile::PocketKeys {
+					tr("Shape short rolls as one chord. Negative values reverse the spread.")
+				} else {
+					tr("Spread chord notes from low to high. Negative values reverse the order.")
+				});
+				if settings.profile.is_drums() {
 					control(
 						right,
 						tr("Snare offset"),
@@ -533,6 +550,7 @@ impl Chart {
 					decimal(format!("{:.1}", stats.rms_velocity)),
 				),
 				(tr("Constrained"), stats.constrained.to_string()),
+				(tr("Lengths changed"), stats.lengths_changed.to_string()),
 			] {
 				ui.label(RichText::new(format!("{label}  {value}")).color(theme::TEXT_DIM));
 			}

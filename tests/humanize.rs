@@ -162,6 +162,101 @@ fn scoped_preview_and_apply_use_clip_local_beats() {
 }
 
 #[test]
+fn cli_help_lists_the_registered_humanize_profiles_without_a_session() {
+    let song = Song(tempfile::tempdir().unwrap());
+    let help = song.process().arg("--help").output().unwrap();
+    assert!(help.status.success());
+    let text = String::from_utf8(help.stdout).unwrap();
+    let profiles = text
+        .split_once("Humanize MIDI")
+        .unwrap()
+        .1
+        .split_once("Profiles:")
+        .unwrap()
+        .1
+        .split_once("Scope:")
+        .unwrap()
+        .0;
+    let registered = song.cli("humanize profiles");
+    let names = registered["data"]["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["profile"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        profiles.split(',').map(str::trim).collect::<Vec<_>>(),
+        names
+    );
+}
+
+#[test]
+fn pocket_roles_round_trip_through_cli_and_mcp_and_undo_the_auditioned_take() {
+    let song = Song::new();
+    let profiles = song.cli("humanize profiles");
+    let mut mcp = Mcp::start(&song);
+    let tools = mcp.rpc("tools/list", json!({}));
+    let schema = tools["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "daw_humanize")
+        .unwrap()["inputSchema"]
+        .to_string();
+    let before = song.notes("@c2");
+    let mut choice = Value::Null;
+    for role in [
+        "pocket_drums",
+        "pocket_keys",
+        "pocket_bass",
+        "pocket_melody",
+    ] {
+        assert!(schema.contains(role));
+        let preset = profiles["data"]["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["profile"] == role)
+            .unwrap();
+        let preview = song.cli(&format!("humanize preview @c2 --profile {role} --pitch 60"));
+        assert_eq!(preview["data"]["settings"], *preset);
+        let comparison = mcp.call(
+            "daw_humanize",
+            &json!({
+                "action":"compare","clip":"@c2","pitch":60,"profile":role,
+                "amount":0.0,"b_profile":role,"b_seed":7
+            }),
+            0,
+        );
+        assert_eq!(comparison["data"]["a"]["stats"]["changed"], 0);
+        let b = &comparison["data"]["b"];
+        assert_eq!(b["stats"]["selected"], 2);
+        assert_eq!(b, &preview["data"]);
+        if role == "pocket_keys" {
+            choice = b.clone();
+        }
+    }
+    let custom = mcp.call(
+        "daw_humanize",
+        &json!({"action":"preview","clip":"@c2","profile":"pocket_drums",
+                "snare_ms":-3.5,"protect_downbeat":false}),
+        0,
+    );
+    assert_eq!(custom["data"]["settings"]["snare_ms"], -3.5);
+    assert_eq!(custom["data"]["settings"]["protect_downbeat"], false);
+    assert_eq!(song.notes("@c2"), before);
+    let result = mcp.call("daw_humanize", &choice["apply"], 0);
+    assert_eq!(result["data"]["changes"], choice["changes"]);
+    assert_eq!(result["rev"], 2);
+    let after = song.notes("@c2");
+    assert_ne!(before, after);
+    assert_eq!(before[1], after[1]);
+    assert_eq!(before[3], after[3]);
+    song.cli("undo");
+    assert_eq!(song.notes("@c2"), before);
+}
+
+#[test]
 fn legacy_humanize_retains_beat_timing_and_seed_sequence() {
     let song = Song::new();
     let old = song.cli("midi humanize @c1 --timing 0.1 --velocity 10 --seed 13");

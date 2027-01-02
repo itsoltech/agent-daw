@@ -9,6 +9,9 @@ use cadenza_core::{BarInfo, ClipId, Meter, NoteId, PPQ, TempoMap, Tick};
 use super::{Plan, Profile, Settings, Stats};
 use crate::{Clip, Note, NotePatch, Project};
 
+#[path = "pocket.rs"]
+mod pocket;
+
 pub(super) fn plan(
 	project: &Project,
 	clip: ClipId,
@@ -46,7 +49,11 @@ pub(super) fn plan(
 
 	let clock = Clock::new(&project.tempo);
 	guard_notes(clip.notes(), &mut edits, clip.length.0);
-	position(project, clip, notes, &mut edits, settings, &clock);
+	if settings.profile.is_pocket() {
+		pocket::position(project, clip, notes, &mut edits, settings, &clock);
+	} else {
+		position(project, clip, notes, &mut edits, settings, &clock);
+	}
 	finish_gates(notes, &mut edits, clip.length.0);
 
 	let mut patches = Vec::with_capacity(stats.selected);
@@ -609,6 +616,10 @@ impl Onset<'_> {
 				0.5 * weight + 10.0 * arc - 4.0,
 				if phase + beat >= bar { -0.45 } else { 0.15 },
 			),
+			Profile::PocketDrums
+			| Profile::PocketKeys
+			| Profile::PocketBass
+			| Profile::PocketMelody => unreachable!("Pocket profiles use the shared phrase"),
 			Profile::Strumming => {
 				// The pick hits the leading string hardest. Downstrokes carry
 				// more weight and ring longer than the lighter return strokes.
@@ -646,3 +657,24 @@ impl Onset<'_> {
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;
+
+impl Edit {
+	fn velocity_delta(&mut self, n: &Note, s: &Settings, delta: f64) {
+		// MIDI zero means note-off. Never wake a silent note or silence an attack.
+		if n.velocity > 0.0 && (s.accents > 0.0 || s.velocity > 0) {
+			let velocity = f64::from(n.velocity) + s.amount * delta / 127.0;
+			self.velocity = velocity.clamp(1.0 / 127.0, 1.0) as f32;
+			self.constrained |= !(1.0 / 127.0..=1.0).contains(&velocity);
+		}
+	}
+
+	fn vary_length(&mut self, n: &Note, s: &Settings, variation: f64) {
+		let delta =
+			(n.length.0 as f64 * variation * s.amount * s.length_pct / 100.0).round() as i64;
+		if self.fixed_length {
+			self.constrained |= delta != 0;
+		} else {
+			self.length = n.length.0.saturating_add(delta).max(1);
+		}
+	}
+}

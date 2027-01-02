@@ -26,10 +26,14 @@ pub enum Profile {
 	Strumming,
 	Winds,
 	Bowing,
+	PocketDrums,
+	PocketKeys,
+	PocketBass,
+	PocketMelody,
 }
 
 impl Profile {
-	pub const ALL: [Self; 11] = [
+	pub const ALL: [Self; 15] = [
 		Self::Natural,
 		Self::BoomBap,
 		Self::Tight,
@@ -41,7 +45,24 @@ impl Profile {
 		Self::Strumming,
 		Self::Winds,
 		Self::Bowing,
+		Self::PocketDrums,
+		Self::PocketKeys,
+		Self::PocketBass,
+		Self::PocketMelody,
 	];
+
+	/// Profiles sharing the same performance at the same song position.
+	pub fn is_pocket(self) -> bool {
+		matches!(
+			self,
+			Self::PocketDrums | Self::PocketKeys | Self::PocketBass | Self::PocketMelody
+		)
+	}
+
+	/// Only drum profiles use GM note numbers and the dedicated kick/snare controls.
+	pub fn is_drums(self) -> bool {
+		matches!(self, Self::BoomBap | Self::PocketDrums)
+	}
 
 	pub fn id(self) -> &'static str {
 		match self {
@@ -56,6 +77,10 @@ impl Profile {
 			Self::Strumming => "strumming",
 			Self::Winds => "winds",
 			Self::Bowing => "bowing",
+			Self::PocketDrums => "pocket_drums",
+			Self::PocketKeys => "pocket_keys",
+			Self::PocketBass => "pocket_bass",
+			Self::PocketMelody => "pocket_melody",
 		}
 	}
 }
@@ -84,7 +109,7 @@ pub struct Settings {
 	/// Total spread in milliseconds. Negative reverses the order (the first
 	/// stroke of each phrase for Strumming).
 	pub strum_ms: f64,
-	/// Additional shift for GM snare hits in the Boom bap profile.
+	/// Additional shift for GM snare hits in drum profiles.
 	pub snare_ms: f64,
 	pub protect_downbeat: bool,
 	pub group_chords: bool,
@@ -193,6 +218,39 @@ impl Settings {
 				velocity: 2,
 				accents: 0.75,
 				length_pct: 10.0,
+				..base
+			},
+			Profile::PocketDrums => Self {
+				timing_ms: 8.0,
+				velocity: 8,
+				accents: 0.8,
+				length_pct: 0.0,
+				snare_ms: 4.0,
+				protect_downbeat: true,
+				group_chords: false,
+				..base
+			},
+			Profile::PocketKeys => Self {
+				timing_ms: 10.0,
+				velocity: 5,
+				accents: 0.9,
+				length_pct: 32.0,
+				strum_ms: 18.0,
+				..base
+			},
+			Profile::PocketBass => Self {
+				timing_ms: 7.0,
+				velocity: 4,
+				accents: 0.8,
+				length_pct: 40.0,
+				..base
+			},
+			Profile::PocketMelody => Self {
+				timing_ms: 10.0,
+				velocity: 5,
+				accents: 0.95,
+				length_pct: 40.0,
+				group_chords: false,
 				..base
 			},
 		}

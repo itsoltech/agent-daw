@@ -1901,6 +1901,86 @@
       "keywords": "mono legato glide portamento pitch envelope slide overlapping notes last key priority hybrid synth"
     },
     {
+      "id": "G053",
+      "kind": "guide",
+      "title": "Live Pocket snare rolls with alternating hands and rebound",
+      "area": "Drum Designer",
+      "review": "Listen for a change of touch between close hits. A strong accent on every other stroke can make a roll sound even more mechanical.",
+      "body": "Try Live Pocket on drum_designer. Play one snare hit on key 38, leave a beat empty, then play four sixteenths on the same key at the same velocity. Land on a stronger hit. Keep the MIDI and seed fixed. Restart from the same place each time.\n\nStart with variation, hands, position and rebound at zero. Try the three strike controls separately. Use hands to hear alternating strokes, position to move the contact towards the rim and rebound to hear how a recent strike softens the next one. Compare the second hit of the run with the isolated hit. If the run starts to sound like pairs, ease back on hands. If the final accent loses its edge, reduce rebound.\n\nRestore variation and try P122 with the kit in the mix. See G047 for written accents and G056 for the layered Rack version.",
+      "source": "Listening guide G053",
+      "keywords": "live pocket drum designer repeated snare machine gun robotic roll doubles alternating hands stick strike position zones rebound memory"
+    },
+    {
+      "id": "G054",
+      "kind": "guide",
+      "title": "Felt Upright piano action, key release and sympathetic resonance",
+      "area": "Hybrid Synth",
+      "review": "Follow a quiet note from the first knock to the silence after it. Check whether lifting the keys adds an unwanted beat.",
+      "body": "On hybrid_synth try Felt Upright dry. Play a soft chord on beat 1, release it on beat 2 and leave a rest. Repeat the chord under the sustain pedal, then lift the pedal during the rest. Leave space before the next chord so you can hear the release.\n\nCompare the same performance with action, key_off and sympathy at zero. Restore action alone to hear the hammer on soft and repeated notes. Test key_off alone. Listen for the key returning as your finger lifts and the dampers landing when you release the pedal. Try sympathy on its own. Strike a note an octave above a held key and compare the ring with the pedal up, halfway down and fully down. Bring the three sounds together at matched loudness. If the chord change blurs, reduce sympathy before shortening the whole piano sound.\n\nTry P123. For a second keyboard layer use G057. Check the dry release before adding a room with G058.",
+      "source": "Listening guide G054",
+      "keywords": "felt upright piano hybrid synth hammer action mechanical noise key off release sympathy sympathetic string resonance sustain pedal damper"
+    },
+    {
+      "id": "G055",
+      "kind": "guide",
+      "title": "Finger Bass pluck, palm mute and slide",
+      "area": "Hybrid Synth",
+      "review": "Check for one clear attack with the kick, a pitched tail on the low note and a distinct arrival after a slide.",
+      "body": "Try Finger Bass on hybrid_synth. Play two short notes on one pitch, then a longer note and an upward move of three semitones. Play the move once with a short gap and once with a small overlap. Keep the kick and the MIDI identical across sound comparisons.\n\nSet pluck, palm_mute and slide to zero. Bring up pluck until you can hear the finger attack on the repeated notes. Keep pluck_position fixed. It sets where the string is excited. Add palm_mute and listen to how much of the long note still carries pitch. Back off if only the click remains.\n\nCompare slide off and on with the same mono glide time. Listen for finger travel and a change in the glide between overlapping notes. After a short gap, check that the new note starts on pitch. If the destination is hard to place against the kick, reduce slide and check glide separately with G052. Use P124 to test the line in mono.",
+      "source": "Listening guide G055",
+      "keywords": "finger bass fingerstyle pluck palm mute muted slide fret string hybrid synth articulation finger noise short decay"
+    },
+    {
+      "id": "G056",
+      "kind": "guide",
+      "title": "Organic Drums with sampled accents over a modeled kit",
+      "area": "Instrument Rack",
+      "review": "Listen just below and above a sample change. A soft pickup should still lead into the accent when both layers play.",
+      "body": "Try Organic Drums on instrument_rack. Check the sample zones on snare key 38. In a fresh clip alternate velocities 0.32 and 0.34 across the first factory split. Then try 0.66 and 0.68 across the next split. If the map has changed, choose values just below and above its actual boundaries. Keep the spacing even.\n\nSolo the sample layer and mark where the attack changes. Switch the solo to the modeled kit and repeat the test. Its strike controls are drum_hands, drum_position and drum_rebound. Hold drum_seed and the macros fixed during comparisons. Clear solo, start with sample_level low and bring it up until the extra detail carries through the beat.\n\nIf the boundary sounds like a sudden accent, lower the sample layer and check the sum in mono before editing velocities. Use P125 to check soft hits, G053 for the modeled strokes and G051 for zone and macro checks.",
+      "source": "Listening guide G056",
+      "keywords": "organic drums instrument rack modeled kit velocity layers samples drum hands position rebound soft hard ghost hits boundary jump"
+    },
+    {
+      "id": "G057",
+      "kind": "guide",
+      "title": "Room Keys piano and electric piano balance",
+      "area": "Instrument Rack",
+      "review": "Follow the top note through a chord change. Check for a second attack or a ringing electric tone that covers the next pickup.",
+      "body": "Try Room Keys on instrument_rack. Play a low chord for two beats and answer with two higher eighth-note chords on beat 3. Leave the last beat free. Keep the same velocities, pedal moves and macro settings for every pass. Start with the track effects bypassed.\n\nSolo the synth layer. Check synth_action on the first chord, synth_key_off in the rest and synth_sympathy under the held notes. Use G054 to isolate each sound. Clear solo and bring up ep_level from a quiet setting. Macro 3 also changes the bell tone, so use the fader to test level alone. Mute the electric piano for every other pass. Stop when you can follow the upper voice and still hear one attack per chord.\n\nTry P126 in mono and stereo at matched loudness. Reduce ep_level if the short chords seem to linger across the gap. A shared Studio Room return is a separate step in G058.",
+      "source": "Listening guide G057",
+      "keywords": "room keys instrument rack piano electric ep layered keyboard balance synth action sympathy key off top note blend"
+    },
+    {
+      "id": "G058",
+      "kind": "guide",
+      "title": "Studio Room early reflections on an insert or shared return",
+      "area": "Mixing",
+      "review": "Check the gap after a snare and the first low note after a chord. Mute the return to hear whether the room obscures either attack.",
+      "body": "For one instrument, try Intimate Studio on a studio_room insert. Start with a low mix and compare with mix at 0%. For several tracks, put the effect on a bus instead. Load the preset, set mix to 100% wet and keep each direct path open. Bring up the post-fader sends from the drum and keyboard tracks. Set each send level in dB. Leave bass dry at first. Mute the return for the dry comparison. Bypassing the bus effect can add a second dry signal.\n\nOn an isolated hit, turn early to 100% to hear the reflections. Try a short room, then increase size from 4 to 7 metres. Hold size still and raise distance to move the player back. Turn early to 0% to hear the diffuse tail. Shorten decay if the tail reaches the next hit. Increase damping if bright cymbals linger.\n\nBlend the two with early. Raise low_cut in Hz if the room clouds the bass. Check width in mono and stereo. Match playback loudness and try P127 with the whole phrase.",
+      "source": "Listening guide G058",
+      "keywords": "studio room intimate studio shared reverb send bus return insert wet dry mix early reflections ambience distance size decay damping low cut width"
+    },
+    {
+      "id": "G059",
+      "kind": "guide",
+      "title": "Humanize drums, keys, bass and melody with one pocket seed",
+      "area": "MIDI performance",
+      "review": "Check where kick and bass meet and where the melody leaves space. The parts can share a phrase while keeping different accents.",
+      "body": "Find a short passage where all four parts play together. Check the MIDI selection, drum mapping and linked clips before any edit. In Humanize, choose a profile for each clip. Use pocket_drums for the kit, pocket_keys for chords, pocket_bass for the low line and pocket_melody for the tune. Use one seed across the phrase. The parts share a pulse at the same song position while each role shapes its own timing and dynamics.\n\nCompare two amounts from the original notes with the same seed in both variants. Use amount from 0 to 1. Compare 0 for the original with 0.35 for a light touch. Check onset shifts, velocities and note lengths. Keep the sounds fixed. If a quiet stroke now triggers a louder sample, try a lower amount. If the next kick has lost its space, check the end of the bass note.\n\nFor a listening plan try P128. In producer chat, humanize_notes edits the visible MIDI notes of each target clip. For an authorized group edit use one seed and a parts list with clip_id, profile and amount for each part. Target a linked group once and use include_linked only if every copy should change. Return to the original before testing another take. For changes to drum tone alone see G053.",
+      "source": "Listening guide G059",
+      "keywords": "humanize midi pocket drums keys bass melody shared seed profile profiles amount ensemble timing groove velocity length phrase microtiming"
+    },
+    {
+      "id": "G060",
+      "kind": "guide",
+      "title": "Make virtual instruments sound like a live band",
+      "area": "Listening workflow",
+      "review": "When the band feels stiff, check the pulse, the sound of repeated notes and the space between players separately.",
+      "body": "Use two bars with a short pickup into a chord and a rest after it. Keep the original as a reference. Listen to the kick and bass together, then add the chords and melody. Decide which problem you hear before changing anything.\n\nIf every part leans on the same subdivision, try a MIDI comparison with G059 and leave the patches alone. If the rhythm works but each repeated hit sounds identical, keep the notes and test one instrument. Try G053 for the snare, G054 for piano releases or G055 for bass attacks. Check layered drums with G056 and keys with G057.\n\nIf the playing works dry but the instruments seem to occupy different spaces, try one shared return with G058. Compare each step at matched loudness through the next downbeat. Keep the simpler version when the pickup is harder to follow. Use P129 to plan the first test.",
+      "source": "Listening guide G060",
+      "keywords": "realistic natural live band virtual instruments sound human feel stiff mechanical performance groove articulation room ensemble playing together"
+    },
+    {
       "id": "V001",
       "kind": "plugin",
       "title": "Blend two oscillator types",
@@ -2309,6 +2389,86 @@
       "body": "Prepare a two-bar mono lead exercise on an empty track with one rising overlap and one separated pair. Keep the same pitches in both bars. Compare legato glide with a short pitch envelope. Explain which version needs a second key held.",
       "source": "Prompt exercise P121",
       "keywords": "producer chat mono legato glide portamento pitch envelope slide overlapping notes last key priority hybrid synth"
+    },
+    {
+      "id": "P122",
+      "kind": "prompt",
+      "title": "Keep a roll from turning into pairs",
+      "area": "Producer chat",
+      "review": "Use G053. Repeat the same lead-in so the first stroke has the same history on each pass.",
+      "body": "My snare plays four even sixteenths on beat 3 and accents beat 4. Every other stroke sticks out. Plan a test with Live Pocket that separates alternating hands from strike position and the effect of the previous hit. Keep the seed, timing and velocities fixed. Which control would you try first? Advice only.",
+      "source": "Prompt exercise P122",
+      "keywords": "producer chat live pocket drum designer repeated snare machine gun robotic roll doubles alternating hands stick strike position zones rebound memory"
+    },
+    {
+      "id": "P123",
+      "kind": "prompt",
+      "title": "Find the extra beat when a chord ends",
+      "area": "Producer chat",
+      "review": "Use G054. Separate the sound of the key mechanism from the note that continues under the pedal.",
+      "body": "I want a soft upright piano. On the first chord I lift my fingers and hear a tap. On the second I lift my fingers on beat 2 and the pedal on beat 3. Plan three comparisons to locate the tap and judge how much resonance to keep. Leave the notes, pedal and project unchanged.",
+      "source": "Prompt exercise P123",
+      "keywords": "producer chat felt upright piano hybrid synth hammer action mechanical noise key off release sympathy sympathetic string resonance sustain pedal damper"
+    },
+    {
+      "id": "P124",
+      "kind": "prompt",
+      "title": "Keep the pitch in a short bass pickup",
+      "area": "Producer chat",
+      "review": "Use G055. Listen to the pluck in isolation and the arrival against the kick in mono.",
+      "body": "The last two eighths before my downbeat repeat one low pitch. The next note rises three semitones and lasts two beats. Show how to test the finger attack and muting separately. What should I listen for on the move up with a gap and with an overlap? Keep the kick steady and give me a plan only.",
+      "source": "Prompt exercise P124",
+      "keywords": "producer chat finger bass fingerstyle pluck palm mute muted slide fret string hybrid synth articulation finger noise short decay"
+    },
+    {
+      "id": "P125",
+      "kind": "prompt",
+      "title": "Trace a sudden jump between two drum hits",
+      "area": "Producer chat",
+      "review": "Use G056. Check which sample zones actually cover the chosen key before picking test velocities.",
+      "body": "A quiet pickup turns into a second accent when I play just a little harder. Suggest two velocities on opposite sides of one sample boundary. Explain how to compare the sample alone, the modeled kit alone and both together. Keep the original drum pattern intact. If the zone limits are unknown, explain where to check them.",
+      "source": "Prompt exercise P125",
+      "keywords": "producer chat organic drums instrument rack modeled kit velocity layers samples drum hands position rebound soft hard ghost hits boundary jump"
+    },
+    {
+      "id": "P126",
+      "kind": "prompt",
+      "title": "Hold the top voice without doubling the attack",
+      "area": "Producer chat",
+      "review": "Use G057. Check the keyboard blend dry before adding any ambience.",
+      "body": "In 4/4 my low chord lasts two beats and two higher eighth-note chords answer on beat 3. Beat 4 needs to stay open for a pickup. Explain how to bring in a quiet electric layer and tell a ringing note from the sound of a key lifting. Include one reason to mute the layer. Advice only.",
+      "source": "Prompt exercise P126",
+      "keywords": "producer chat room keys instrument rack piano electric ep layered keyboard balance synth action sympathy key off top note blend"
+    },
+    {
+      "id": "P127",
+      "kind": "prompt",
+      "title": "Place the kit and piano in the same room",
+      "area": "Producer chat",
+      "review": "Use G058. Check the dry signal with the return muted. Leave the direct tracks playing.",
+      "body": "The piano stops on beat 3, the snare hits on 4 and the bass comes back on 1. Compare a light insert on the piano with a single shared room for piano and kit. Specify the wet mix on the bus, how to set the sends and which control to try if the snare tail covers the bass. Show the routing plan only.",
+      "source": "Prompt exercise P127",
+      "keywords": "producer chat studio room intimate studio shared reverb send bus return insert wet dry mix early reflections ambience distance size decay damping low cut width"
+    },
+    {
+      "id": "P128",
+      "kind": "prompt",
+      "title": "Compare two strengths of the same four-part phrase",
+      "area": "Producer chat",
+      "review": "Use G059. Keep the original selection and seed for each comparison. Give a plan only.",
+      "body": "I have four aligned MIDI clips for a kit, chords, bass and a lead. Pick a pocket profile for each. Show me how to compare amounts 0.25 and 0.5 with seed 31 throughout. Flag any linked copies. Explain how to check for a split kick and bass attack, a new sample accent and a crowded melody pickup. Leave the notes untouched.",
+      "source": "Prompt exercise P128",
+      "keywords": "producer chat humanize midi pocket drums keys bass melody shared seed profile profiles amount ensemble timing groove velocity length phrase microtiming"
+    },
+    {
+      "id": "P129",
+      "kind": "prompt",
+      "title": "Choose a first test for a stiff backing part",
+      "area": "Producer chat",
+      "review": "Use G060. Pick one comparison and state what would make you keep the original.",
+      "body": "The kick and bass land together and the keyboard pickup sits where I want it. The repeated snare sounds identical on every stroke. How can I tell whether the problem is in the strike or the space around it? Keep the timing and dynamics intact. Give me a two-bar listening plan without editing.",
+      "source": "Prompt exercise P129",
+      "keywords": "producer chat realistic natural live band virtual instruments sound human feel stiff mechanical performance groove articulation room ensemble playing together"
     }
   ]
 }
